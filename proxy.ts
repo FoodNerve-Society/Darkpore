@@ -12,6 +12,18 @@ export default function middleware(request: NextRequest) {
   
   // Clone the URL to modify the pathname for rewriting
   const rewriteUrl = new URL(request.url);
+
+  // Redirect singular /writer (and /innovations/writer) routes to /writers (preserving query params)
+  if (url.pathname === '/writer' || url.pathname.startsWith('/writer/')) {
+    const redirectUrl = new URL(request.url);
+    redirectUrl.pathname = url.pathname.replace(/^\/writer(\/|$)/, '/writers$1');
+    return NextResponse.redirect(redirectUrl, 308);
+  }
+  if (url.pathname === '/innovations/writer' || url.pathname.startsWith('/innovations/writer/')) {
+    const redirectUrl = new URL(request.url);
+    redirectUrl.pathname = url.pathname.replace(/^\/innovations\/writer(\/|$)/, '/innovations/writers$1');
+    return NextResponse.redirect(redirectUrl, 308);
+  }
   
   // Determine the correct theme based on routing context
   let theme_id = 'innovations';

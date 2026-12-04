@@ -5,6 +5,11 @@ import { revalidatePath } from 'next/cache';
 import { Resend } from 'resend';
 import { prisma } from '@/lib/db/client';
 import WriterReferralEmail from '@/emails/WriterReferralEmail';
+import {
+  buildStageEmailContent,
+  classifyDraftDropOff,
+  type DraftDropOffStage,
+} from '@/lib/writers/draftStages';
 
 export type WriterRoleTrack = 'student_writer' | 'staff_writer';
 
@@ -56,6 +61,7 @@ export interface SubmitWriterApplicationInput {
   interestedAmbassador: boolean;
   collaborationScore: number;
   hasLaptop: boolean;
+  writingExperience?: string;
   availableStartDate: string;
   plannedDuration: WriterPlannedDuration;
   flatmateOk: boolean;
@@ -88,6 +94,7 @@ export interface SaveWriterDraftInput {
   interestedAmbassador?: boolean;
   collaborationScore?: number | null;
   hasLaptop?: boolean | null;
+  writingExperience?: string;
   availableStartDate?: string;
   plannedDuration?: WriterPlannedDuration | '';
   flatmateOk?: boolean | null;
@@ -116,6 +123,7 @@ export interface WriterDraftData {
   interestedAmbassador: boolean;
   collaborationScore: number | null;
   hasLaptop: boolean | null;
+  writingExperience: string;
   availableStartDate: string;
   plannedDuration: WriterPlannedDuration | '';
   flatmateOk: boolean | null;
@@ -160,6 +168,7 @@ export interface WriterApplicationRecord {
   interestedAmbassador: boolean;
   collaborationScore: number | null;
   hasLaptop: boolean | null;
+  writingExperience: string;
   availableStartDate: string;
   plannedDuration: WriterPlannedDuration | '';
   flatmateOk: boolean | null;
@@ -178,6 +187,7 @@ export interface WriterApplicationRecord {
   currentPage: number;
   reminderSentAt: string | null;
   reminderCount: number;
+  resumeUrl: string | null;
   rating: number | null;
   internalNotes: string | null;
   referrals: WriterReferralRecord[];
@@ -390,6 +400,7 @@ function buildDraftPayload(input: SaveWriterDraftInput) {
   const academicLevel = (input.academicLevel || '').trim();
   const fieldOfStudy = (input.fieldOfStudy || '').trim();
   const lastCgpa = (input.lastCgpa || '').trim() || null;
+  const writingExperience = (input.writingExperience || '').trim();
   const availableStartDate = (input.availableStartDate || '').trim();
   const plannedDuration =
     input.plannedDuration &&
@@ -458,6 +469,7 @@ function buildDraftPayload(input: SaveWriterDraftInput) {
     interestedAmbassador: Boolean(input.interestedAmbassador),
     collaborationScore,
     hasLaptop,
+    writingExperience,
     availableStartDate,
     plannedDuration,
     flatmateOk,
@@ -540,6 +552,7 @@ export async function saveWriterApplicationDraft(
       dbData.interestedAmbassador ||
       dbData.collaborationScore !== null ||
       dbData.hasLaptop !== null ||
+      Boolean(dbData.writingExperience) ||
       Boolean(dbData.availableStartDate) ||
       Boolean(dbData.plannedDuration) ||
       dbData.flatmateOk !== null ||
@@ -644,6 +657,7 @@ export async function getWriterApplicationDraft(
         interestedAmbassador: row.interestedAmbassador,
         collaborationScore: row.collaborationScore,
         hasLaptop: row.hasLaptop,
+        writingExperience: row.writingExperience,
         availableStartDate: row.availableStartDate,
         plannedDuration: (VALID_PLANNED_DURATIONS.has(
           row.plannedDuration as WriterPlannedDuration
@@ -692,6 +706,7 @@ export async function submitWriterApplication(
     const academicLevel = (input.academicLevel || '').trim();
     const fieldOfStudy = (input.fieldOfStudy || '').trim();
     const lastCgpa = (input.lastCgpa || '').trim() || null;
+    const writingExperience = (input.writingExperience || '').trim();
     const availableStartDate = (input.availableStartDate || '').trim();
     const plannedDuration = input.plannedDuration;
     const personalAntiAiText = (input.personalAntiAiText || '').trim();
@@ -769,7 +784,7 @@ export async function submitWriterApplication(
     if (!aiFounderSearchText) {
       return {
         success: false,
-        error: 'Please complete the AI tool search summary prompt.',
+        error: 'Please paste your brief AI check summary of who founded the company.',
       };
     }
 
@@ -783,7 +798,7 @@ export async function submitWriterApplication(
     if (!schoolAgeProofUrl) {
       return {
         success: false,
-        error: 'Please upload proof of your school enrollment and age.',
+        error: 'Please upload your Proof of School & Age document.',
       };
     }
 
@@ -839,6 +854,7 @@ export async function submitWriterApplication(
       interestedAmbassador: Boolean(input.interestedAmbassador),
       collaborationScore,
       hasLaptop: Boolean(input.hasLaptop),
+      writingExperience,
       availableStartDate,
       plannedDuration,
       flatmateOk: Boolean(input.flatmateOk),
@@ -990,13 +1006,19 @@ export async function submitWriterApplication(
               </div>
               <p style="margin: 0 0 6px; font-size: 13px; font-weight: 700; color: #374151;">Personal prompt (50+ words):</p>
               <p style="margin: 0 0 14px; font-size: 14px; color: #111827; background: #FAFBFA; padding: 10px 12px; border-radius: 8px; border: 1px solid #E5E7EB;">${escapeHtml(personalAntiAiText)}</p>
+              ${writingExperience ? `
+              <p style="margin: 0 0 6px; font-size: 13px; font-weight: 700; color: #374151;">Writing / Research Experience:</p>
+              <p style="margin: 0 0 14px; font-size: 14px; color: #111827; background: #FAFBFA; padding: 10px 12px; border-radius: 8px; border: 1px solid #E5E7EB;">${escapeHtml(writingExperience)}</p>
+              ` : ''}
+              ${aiFounderSearchText ? `
               <p style="margin: 0 0 6px; font-size: 13px; font-weight: 700; color: #374151;">AI Founder check:</p>
               <p style="margin: 0 0 18px; font-size: 14px; color: #111827; background: #FAFBFA; padding: 10px 12px; border-radius: 8px; border: 1px solid #E5E7EB;">${escapeHtml(aiFounderSearchText)}</p>
+              ` : ''}
               <div style="display: flex; gap: 10px; flex-wrap: wrap;">
                 <a href="https://foodnerve.com/writers/review" style="background: #1B5E20; color: #ffffff; text-decoration: none; padding: 10px 18px; border-radius: 8px; font-weight: 600; font-size: 14px;">Open Review Dashboard</a>
                 <a href="${waHref}" style="background: #F3F4F6; color: #111827; text-decoration: none; padding: 10px 18px; border-radius: 8px; font-weight: 600; font-size: 14px; border: 1px solid #D1D5DB;">Chat on WhatsApp</a>
                 <a href="${escapeHtml(videoUrl)}" style="color: #1B5E20; padding: 10px 8px; font-weight: 600; font-size: 14px;">Watch 60s Video</a>
-                <a href="${escapeHtml(schoolAgeProofUrl)}" style="color: #1B5E20; padding: 10px 8px; font-weight: 600; font-size: 14px;">View Proof Doc</a>
+                ${schoolAgeProofUrl ? `<a href="${escapeHtml(schoolAgeProofUrl)}" style="color: #1B5E20; padding: 10px 8px; font-weight: 600; font-size: 14px;">View Proof Doc</a>` : ''}
               </div>
             </div>
           `,
@@ -1272,6 +1294,7 @@ export async function getWriterApplicationsAdmin(
         interestedAmbassador: app.interestedAmbassador,
         collaborationScore: app.collaborationScore,
         hasLaptop: app.hasLaptop,
+        writingExperience: app.writingExperience,
         availableStartDate: app.availableStartDate,
         plannedDuration: (VALID_PLANNED_DURATIONS.has(
           app.plannedDuration as WriterPlannedDuration
@@ -1304,6 +1327,10 @@ export async function getWriterApplicationsAdmin(
           ? app.reminderSentAt.toISOString()
           : null,
         reminderCount: app.reminderCount ?? 0,
+        resumeUrl:
+          !app.isCompleted && app.draftToken
+            ? `https://foodnerve.com/writers?resume=${encodeURIComponent(app.id)}&token=${encodeURIComponent(app.draftToken)}`
+            : null,
         rating: app.rating,
         internalNotes: app.internalNotes,
         referrals: app.referrals.map(serializeReferral),
@@ -1412,6 +1439,7 @@ export async function getWriterApplicationsAdmin(
             app.university,
             app.fieldOfStudy,
             app.personalAntiAiText,
+            app.writingExperience,
             app.boyStoryText,
             app.aiFounderSearchText,
           ]
@@ -1455,6 +1483,7 @@ export async function sendWriterDraftReminderEmail(
   success: boolean;
   reminderSentAt?: string;
   reminderCount?: number;
+  stage?: DraftDropOffStage;
   error?: string;
 }> {
   try {
@@ -1474,6 +1503,10 @@ export async function sendWriterDraftReminderEmail(
         fullName: true,
         email: true,
         currentPage: true,
+        boyStoryText: true,
+        aiFounderSearchText: true,
+        videoUrl: true,
+        schoolAgeProofUrl: true,
         isCompleted: true,
         draftToken: true,
       },
@@ -1507,38 +1540,20 @@ export async function sendWriterDraftReminderEmail(
     }
 
     const resumeUrl = `https://foodnerve.com/writers?resume=${encodeURIComponent(row.id)}&token=${encodeURIComponent(token)}`;
-    const firstName = row.fullName.trim().split(/\s+/)[0] || 'there';
-    const currentPage = Math.min(4, Math.max(1, row.currentPage || 1));
     const fromEmail =
       process.env.RESEND_FROM_EMAIL?.trim() || 'FoodNerve <onboarding@resend.dev>';
+    const { subject, html, text, stageInfo } = buildStageEmailContent(
+      row,
+      resumeUrl
+    );
 
     const resend = new Resend(apiKey);
     const emailResult = await resend.emails.send({
       from: fromEmail,
       to: row.email,
-      subject: 'Complete your FoodNerve Writers application (Batch 3)',
-      html: `
-        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #111827; max-width: 560px; margin: 0 auto; padding: 26px; border: 1px solid #E5E7EB; border-radius: 14px; background: #FFFFFF;">
-          <h2 style="margin: 0 0 10px; color: #1B5E20;">Pick up where you left off</h2>
-          <p style="font-size: 15px; line-height: 1.6; color: #374151;">
-            Hi ${escapeHtml(firstName)},
-          </p>
-          <p style="font-size: 15px; line-height: 1.6; color: #374151;">
-            We noticed you started your Batch 3 application to join the FoodNerve Writers team and your answers are saved on <strong>Page ${currentPage} of 4</strong>.
-          </p>
-          <p style="font-size: 15px; line-height: 1.6; color: #374151;">
-            You can continue right from where you stopped using the button below — everything you already filled is still intact.
-          </p>
-          <div style="margin: 22px 0;">
-            <a href="${escapeHtml(resumeUrl)}" style="display: inline-block; background: #1B5E20; color: #FFFFFF; text-decoration: none; padding: 12px 22px; border-radius: 999px; font-weight: 700; font-size: 15px;">
-              Continue My Application &rarr;
-            </a>
-          </div>
-          <p style="font-size: 13px; line-height: 1.6; color: #6B7280; margin-top: 18px;">
-            Questions? Message us directly on WhatsApp at <a href="https://wa.me/2349050737183" style="color: #1B5E20; font-weight: 600;">+234 905 073 7183</a>.
-          </p>
-        </div>
-      `,
+      subject,
+      html,
+      text,
     });
 
     if (emailResult.error) {
@@ -1565,12 +1580,178 @@ export async function sendWriterDraftReminderEmail(
         ? updated.reminderSentAt.toISOString()
         : new Date().toISOString(),
       reminderCount: updated.reminderCount,
+      stage: stageInfo.stage,
     };
   } catch (error) {
     console.error('Error sending writer draft reminder email:', error);
     return {
       success: false,
       error: 'Unexpected error sending reminder email.',
+    };
+  }
+}
+
+export async function sendBulkWriterDraftReminders(
+  passcode: string,
+  scope: 'page3' | 'all_unreminded'
+): Promise<{
+  success: boolean;
+  sentCount: number;
+  skippedCount: number;
+  failedCount: number;
+  errors: string[];
+  error?: string;
+}> {
+  try {
+    if (!passcode || passcode.trim() !== getWritersAdminPasscode()) {
+      return {
+        success: false,
+        sentCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        errors: [],
+        error: 'Invalid admin passcode.',
+      };
+    }
+
+    const apiKey = process.env.RESEND_API_KEY;
+    if (!apiKey) {
+      return {
+        success: false,
+        sentCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        errors: [],
+        error: 'Email delivery (RESEND_API_KEY) is not configured on this server.',
+      };
+    }
+
+    const [incompleteDrafts, completedRows] = await Promise.all([
+      prisma.writerApplication.findMany({
+        where: { isCompleted: false },
+        orderBy: [{ currentPage: 'desc' }, { updatedAt: 'desc' }],
+        select: {
+          id: true,
+          fullName: true,
+          email: true,
+          currentPage: true,
+          boyStoryText: true,
+          aiFounderSearchText: true,
+          videoUrl: true,
+          schoolAgeProofUrl: true,
+          draftToken: true,
+          reminderSentAt: true,
+          reminderCount: true,
+        },
+      }),
+      prisma.writerApplication.findMany({
+        where: { isCompleted: true },
+        select: { email: true },
+      }),
+    ]);
+
+    const completedEmails = new Set(
+      completedRows
+        .map((r) => r.email.trim().toLowerCase())
+        .filter(Boolean)
+    );
+    const seenEmails = new Set<string>();
+    const fromEmail =
+      process.env.RESEND_FROM_EMAIL?.trim() || 'FoodNerve <onboarding@resend.dev>';
+    const resend = new Resend(apiKey);
+    const cooldownCutoff = Date.now() - 12 * 60 * 60 * 1000;
+
+    let sentCount = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+    const errors: string[] = [];
+
+    for (const row of incompleteDrafts) {
+      const cleanEmail = (row.email || '').trim();
+      const normEmail = cleanEmail.toLowerCase();
+      if (!cleanEmail || !isValidEmail(cleanEmail)) {
+        skippedCount += 1;
+        continue;
+      }
+
+      if (completedEmails.has(normEmail) || seenEmails.has(normEmail)) {
+        skippedCount += 1;
+        continue;
+      }
+
+      const stageInfo = classifyDraftDropOff(row);
+      if (scope === 'page3') {
+        if (!stageInfo.isPage3) {
+          skippedCount += 1;
+          continue;
+        }
+        if (row.reminderSentAt && row.reminderSentAt.getTime() >= cooldownCutoff) {
+          skippedCount += 1;
+          continue;
+        }
+      } else if ((row.reminderCount ?? 0) > 0 || row.reminderSentAt !== null) {
+        skippedCount += 1;
+        continue;
+      }
+
+      seenEmails.add(normEmail);
+
+      let token = row.draftToken;
+      if (!token) {
+        token = crypto.randomBytes(16).toString('hex');
+        await prisma.writerApplication.update({
+          where: { id: row.id },
+          data: { draftToken: token },
+        });
+      }
+
+      const resumeUrl = `https://foodnerve.com/writers?resume=${encodeURIComponent(row.id)}&token=${encodeURIComponent(token)}`;
+      const { subject, html, text } = buildStageEmailContent(row, resumeUrl);
+
+      const emailResult = await resend.emails.send({
+        from: fromEmail,
+        to: cleanEmail,
+        subject,
+        html,
+        text,
+      });
+
+      if (emailResult.error) {
+        failedCount += 1;
+        errors.push(`${cleanEmail}: ${emailResult.error.message || 'Resend error'}`);
+      } else {
+        sentCount += 1;
+        await prisma.writerApplication.update({
+          where: { id: row.id },
+          data: {
+            reminderSentAt: new Date(),
+            reminderCount: { increment: 1 },
+          },
+        });
+      }
+
+      // Pace requests gently below Resend's default per-second rate cap.
+      await new Promise((resolve) => setTimeout(resolve, 550));
+    }
+
+    revalidatePath('/innovations/writers/review');
+
+    return {
+      success: sentCount > 0 || failedCount === 0,
+      sentCount,
+      skippedCount,
+      failedCount,
+      errors,
+    };
+  } catch (error) {
+    console.error('Error sending bulk writer draft reminders:', error);
+    return {
+      success: false,
+      sentCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      errors: [],
+      error: 'Unexpected error sending bulk draft reminders.',
     };
   }
 }

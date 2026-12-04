@@ -223,10 +223,10 @@ export default function InlineVideoRecorder({
             recorder = chosenMime
                 ? new MediaRecorder(stream, {
                       mimeType: chosenMime,
-                      videoBitsPerSecond: 1_500_000,
+                      videoBitsPerSecond: 1_200_000,
                   })
                 : new MediaRecorder(stream, {
-                      videoBitsPerSecond: 1_500_000,
+                      videoBitsPerSecond: 1_200_000,
                   });
         } catch {
             try {

@@ -65,6 +65,7 @@ import {
 } from 'lucide-react';
 import {
   getWriterApplicationsAdmin,
+  sendBulkWriterDraftReminders,
   sendWriterDraftReminderEmail,
   updateWriterApplicationReview,
   type WriterAdminStats,
@@ -73,6 +74,11 @@ import {
   type WriterConfirmedPerks,
   type WriterReferralRecord,
 } from '@/lib/actions/writers';
+import {
+  buildStageWhatsAppMessage,
+  classifyDraftDropOff,
+  type DraftStageInfo,
+} from '@/lib/writers/draftStages';
 
 const FONT_DISPLAY = 'var(--font-sora), var(--font-dosis), sans-serif';
 const FONT_BODY = 'var(--font-lexend), var(--font-ysabeau-infant), sans-serif';
@@ -94,6 +100,32 @@ const PALETTE = {
   glassSurface: 'rgba(255, 255, 255, 0.84)',
   glassBorder: 'rgba(15, 23, 42, 0.10)',
   glassBorderStrong: 'rgba(15, 23, 42, 0.16)',
+};
+
+const STAGE_CHIP_STYLE: Record<
+  DraftStageInfo['chipColor'],
+  { bg: string; color: string; border: string }
+> = {
+  error: {
+    bg: 'rgba(220, 38, 38, 0.09)',
+    color: '#B91C1C',
+    border: 'rgba(220, 38, 38, 0.32)',
+  },
+  warning: {
+    bg: 'rgba(217, 119, 6, 0.11)',
+    color: '#92400E',
+    border: 'rgba(217, 119, 6, 0.35)',
+  },
+  info: {
+    bg: 'rgba(37, 99, 235, 0.09)',
+    color: '#1D4ED8',
+    border: 'rgba(37, 99, 235, 0.28)',
+  },
+  default: {
+    bg: 'rgba(100, 116, 139, 0.1)',
+    color: '#334155',
+    border: 'rgba(100, 116, 139, 0.28)',
+  },
 };
 
 const STATUS_META: Record<
@@ -437,6 +469,11 @@ export default function WritersReviewClient() {
   const [saveFeedback, setSaveFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [sendingReminderId, setSendingReminderId] = useState<string | null>(null);
   const [reminderFeedback, setReminderFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [bulkReminderScope, setBulkReminderScope] = useState<'page3' | 'all_unreminded' | null>(null);
+  const [bulkReminderFeedback, setBulkReminderFeedback] = useState<{
+    type: 'success' | 'info' | 'error';
+    text: string;
+  } | null>(null);
   const [proofPreviewFailed, setProofPreviewFailed] = useState<Record<string, boolean>>({});
 
   const syncDraftControls = useCallback((app: WriterApplicationRecord | null) => {
@@ -694,6 +731,54 @@ export default function WritersReviewClient() {
     });
   };
 
+  const draftStageSummary = useMemo(() => {
+    const counts = {
+      video_stuck: 0,
+      proof_stuck: 0,
+      page3_writing: 0,
+      page2_prompt: 0,
+      page1_profile: 0,
+      page3Total: 0,
+      unremindedWithEmail: 0,
+    };
+    if (activeTab !== 'incomplete') return counts;
+    for (const app of applications) {
+      const info = classifyDraftDropOff(app);
+      counts[info.stage] += 1;
+      if (info.isPage3 && app.email) counts.page3Total += 1;
+      if (!app.reminderSentAt && app.reminderCount === 0 && app.email) {
+        counts.unremindedWithEmail += 1;
+      }
+    }
+    return counts;
+  }, [applications, activeTab]);
+
+  const handleSendBulkReminders = async (scope: 'page3' | 'all_unreminded') => {
+    if (!unlockedPasscode) return;
+    setBulkReminderScope(scope);
+    setBulkReminderFeedback(null);
+
+    const res = await sendBulkWriterDraftReminders(unlockedPasscode, scope);
+    setBulkReminderScope(null);
+
+    if (!res.success && res.error) {
+      setBulkReminderFeedback({ type: 'error', text: res.error });
+      return;
+    }
+
+    const summaryText = `Sent ${res.sentCount} stage-tailored email${res.sentCount === 1 ? '' : 's'} (skipped ${res.skippedCount}${
+      res.failedCount > 0 ? `, failed ${res.failedCount}` : ''
+    }).`;
+    setBulkReminderFeedback({
+      type: res.failedCount > 0 ? 'error' : res.sentCount > 0 ? 'success' : 'info',
+      text: res.errors.length > 0 ? `${summaryText} First error: ${res.errors[0]}` : summaryText,
+    });
+
+    if (res.sentCount > 0) {
+      fetchAdminData(unlockedPasscode, filters, false, activeTab);
+    }
+  };
+
   const filteredReferrals = useMemo(() => {
     const q = referralSearch.trim().toLowerCase();
     if (!q) return referrals;
@@ -734,6 +819,7 @@ export default function WritersReviewClient() {
       'WhatsApp',
       'Collab Score',
       'Laptop',
+      'Writing Experience',
       'Flatmate OK',
       'Anti-AI Pasted',
       'Boy Story Pasted',
@@ -760,6 +846,7 @@ export default function WritersReviewClient() {
         a.whatsappPhone || '',
         a.collaborationScore ?? '',
         a.hasLaptop === null ? '' : a.hasLaptop ? 'Yes' : 'No',
+        a.writingExperience || '',
         a.flatmateOk === null ? '' : a.flatmateOk ? 'Yes' : 'No',
         a.personalAntiAiPasted ? 'Pasted' : 'Typed',
         a.boyStoryPasted ? 'Pasted' : 'Typed',
@@ -783,6 +870,7 @@ export default function WritersReviewClient() {
 
   const renderApplicantDetail = (app: WriterApplicationRecord) => {
     const statusMeta = STATUS_META[app.status as WriterApplicationStatus] || STATUS_META.new;
+    const draftStage = !app.isCompleted ? classifyDraftDropOff(app) : null;
     const antiAiWords = countWords(app.personalAntiAiText);
     const boyStoryWords = countWords(app.boyStoryText);
     const founderSearchWords = countWords(app.aiFounderSearchText);
@@ -854,6 +942,20 @@ export default function WritersReviewClient() {
                     }}
                   />
                 )}
+                {draftStage && (
+                  <Chip
+                    label={draftStage.label}
+                    size="small"
+                    sx={{
+                      fontFamily: FONT_BODY,
+                      fontWeight: 700,
+                      fontSize: '0.72rem',
+                      bgcolor: STAGE_CHIP_STYLE[draftStage.chipColor].bg,
+                      color: STAGE_CHIP_STYLE[draftStage.chipColor].color,
+                      border: `1.5px solid ${STAGE_CHIP_STYLE[draftStage.chipColor].border}`,
+                    }}
+                  />
+                )}
                 {app.interestedAmbassador && (
                   <Chip
                     icon={<Award size={13} />}
@@ -886,6 +988,11 @@ export default function WritersReviewClient() {
                 {app.university || 'University —'} · {app.academicLevel || 'Level —'} · {app.fieldOfStudy || 'Course —'}
                 {app.lastCgpa ? ` · CGPA: ${app.lastCgpa}` : ''}
               </Typography>
+              {draftStage && (
+                <Typography sx={{ fontSize: '0.8rem', fontWeight: 600, color: STAGE_CHIP_STYLE[draftStage.chipColor].color, mt: 0.4 }}>
+                  Drop-off stage: {draftStage.shortReason}
+                </Typography>
+              )}
             </Box>
 
             {app.isCompleted ? (
@@ -946,7 +1053,7 @@ export default function WritersReviewClient() {
                   <Button
                     component="a"
                     href={`https://wa.me/${waDigits}?text=${encodeURIComponent(
-                      `Hi ${app.fullName ? app.fullName.split(/\s+/)[0] : 'there'}, we noticed you started your FoodNerve Batch 3 Writers application — need any help finishing up? https://foodnerve.com/writers`
+                      buildStageWhatsAppMessage(app, app.resumeUrl || 'https://foodnerve.com/writers')
                     )}`}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -1270,6 +1377,45 @@ export default function WritersReviewClient() {
             </Box>
           </Grid>
         </Grid>
+
+        {/* Writing & Research Experience */}
+        <Box
+          sx={{
+            p: 2.2,
+            borderRadius: '18px',
+            bgcolor: 'rgba(255, 255, 255, 0.94)',
+            border: `1.5px solid ${app.writingExperience ? PALETTE.emeraldBorder : PALETTE.glassBorder}`,
+          }}
+        >
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 0.9 }}>
+            <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: '0.95rem', color: PALETTE.ink }}>
+              Writing &amp; Research Experience
+            </Typography>
+            <Chip
+              label={app.writingExperience ? `${countWords(app.writingExperience)} words` : 'Optional'}
+              size="small"
+              sx={{
+                fontSize: '0.7rem',
+                fontWeight: 700,
+                bgcolor: app.writingExperience ? PALETTE.emeraldGlass : 'rgba(100, 116, 139, 0.08)',
+                color: app.writingExperience ? PALETTE.forest : PALETTE.inkSubtle,
+                border: `1.5px solid ${app.writingExperience ? PALETTE.emeraldBorder : PALETTE.glassBorder}`,
+              }}
+            />
+          </Stack>
+          <Typography
+            sx={{
+              fontFamily: FONT_PROSE,
+              fontSize: '0.95rem',
+              lineHeight: 1.65,
+              color: app.writingExperience ? PALETTE.ink : PALETTE.inkSubtle,
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+            }}
+          >
+            {app.writingExperience || 'No prior writing experience or links shared.'}
+          </Typography>
+        </Box>
 
         {/* Side-by-Side 3 Writing Prompts */}
         <Box>
@@ -1979,6 +2125,133 @@ export default function WritersReviewClient() {
               {/* TAB 1 & TAB 2: COMPLETED PIPELINE & INCOMPLETE DRAFTS */}
               {(activeTab === 'pipeline' || activeTab === 'incomplete') && (
                 <Box sx={{ p: { xs: 2, sm: 3 } }}>
+                  {activeTab === 'incomplete' && (
+                    <Box
+                      sx={{
+                        p: 2.25,
+                        mb: 2.25,
+                        borderRadius: '16px',
+                        bgcolor: 'rgba(217, 119, 6, 0.06)',
+                        border: `1.5px solid ${PALETTE.amberBorder}`,
+                      }}
+                    >
+                      <Stack
+                        direction={{ xs: 'column', md: 'row' }}
+                        spacing={2}
+                        sx={{ justifyContent: 'space-between', alignItems: { xs: 'flex-start', md: 'center' } }}
+                      >
+                        <Box>
+                          <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: '1rem', color: PALETTE.ink }}>
+                            Stage-Aware Recovery Campaign
+                          </Typography>
+                          <Typography sx={{ fontSize: '0.83rem', color: PALETTE.inkMuted, mt: 0.35 }}>
+                            Each draft receives a custom email &amp; WhatsApp note for where they stopped. Page 3 emails explicitly let them know the 60s video upload is fixed.
+                          </Typography>
+                          <Stack direction="row" spacing={0.85} useFlexGap sx={{ flexWrap: 'wrap', mt: 1.25 }}>
+                            {(
+                              [
+                                ['Stopped at 60s Video', draftStageSummary.video_stuck, 'error'],
+                                ['Stopped at ID Proof', draftStageSummary.proof_stuck, 'warning'],
+                                ['Stopped on Page 3', draftStageSummary.page3_writing, 'error'],
+                                ['Stopped on Page 2', draftStageSummary.page2_prompt, 'info'],
+                                ['Stopped on Page 1', draftStageSummary.page1_profile, 'default'],
+                              ] as Array<[string, number, DraftStageInfo['chipColor']]>
+                            ).map(([label, count, color]) => (
+                              <Chip
+                                key={label}
+                                label={`${label}: ${count}`}
+                                size="small"
+                                sx={{
+                                  fontFamily: FONT_BODY,
+                                  fontWeight: 700,
+                                  fontSize: '0.73rem',
+                                  bgcolor: STAGE_CHIP_STYLE[color].bg,
+                                  color: STAGE_CHIP_STYLE[color].color,
+                                  border: `1.5px solid ${STAGE_CHIP_STYLE[color].border}`,
+                                }}
+                              />
+                            ))}
+                          </Stack>
+                        </Box>
+
+                        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ flexShrink: 0, width: { xs: '100%', md: 'auto' } }}>
+                          <Button
+                            type="button"
+                            variant="contained"
+                            disabled={bulkReminderScope !== null || draftStageSummary.page3Total === 0}
+                            startIcon={
+                              bulkReminderScope === 'page3' ? (
+                                <CircularProgress size={15} color="inherit" />
+                              ) : (
+                                <Send size={15} />
+                              )
+                            }
+                            onClick={() => handleSendBulkReminders('page3')}
+                            sx={{
+                              bgcolor: PALETTE.forest,
+                              color: '#FFFFFF',
+                              fontFamily: FONT_BODY,
+                              fontWeight: 700,
+                              fontSize: '0.82rem',
+                              textTransform: 'none',
+                              borderRadius: '12px',
+                              px: 2,
+                              py: 1,
+                              whiteSpace: 'nowrap',
+                              '&:hover': { bgcolor: PALETTE.emerald },
+                            }}
+                          >
+                            {bulkReminderScope === 'page3'
+                              ? 'Sending Page 3 Emails…'
+                              : `Email All Page 3 Drop-Offs (Video Fix)`}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outlined"
+                            disabled={bulkReminderScope !== null || draftStageSummary.unremindedWithEmail === 0}
+                            startIcon={
+                              bulkReminderScope === 'all_unreminded' ? (
+                                <CircularProgress size={15} color="inherit" />
+                              ) : (
+                                <Mail size={15} />
+                              )
+                            }
+                            onClick={() => handleSendBulkReminders('all_unreminded')}
+                            sx={{
+                              borderColor: PALETTE.amberBorder,
+                              borderWidth: '1.5px',
+                              color: '#92400E',
+                              bgcolor: '#FFFFFF',
+                              fontFamily: FONT_BODY,
+                              fontWeight: 700,
+                              fontSize: '0.82rem',
+                              textTransform: 'none',
+                              borderRadius: '12px',
+                              px: 2,
+                              py: 1,
+                              whiteSpace: 'nowrap',
+                              '&:hover': { bgcolor: PALETTE.amberGlass, borderColor: PALETTE.amber },
+                            }}
+                          >
+                            {bulkReminderScope === 'all_unreminded'
+                              ? 'Sending Unreminded…'
+                              : 'Email All Unreminded Drafts'}
+                          </Button>
+                        </Stack>
+                      </Stack>
+
+                      {bulkReminderFeedback && (
+                        <Alert
+                          severity={bulkReminderFeedback.type}
+                          onClose={() => setBulkReminderFeedback(null)}
+                          sx={{ mt: 1.5, borderRadius: '12px' }}
+                        >
+                          {bulkReminderFeedback.text}
+                        </Alert>
+                      )}
+                    </Box>
+                  )}
+
                   {/* Filter & Search Bar */}
                   <Box
                     sx={{
@@ -2182,6 +2455,7 @@ export default function WritersReviewClient() {
                           {applications.map((app) => {
                             const isSelected = app.id === selectedId;
                             const sMeta = STATUS_META[app.status as WriterApplicationStatus] || STATUS_META.new;
+                            const draftStage = !app.isCompleted ? classifyDraftDropOff(app) : null;
                             const anyPasted = app.personalAntiAiPasted || app.boyStoryPasted;
                             return (
                               <Box
@@ -2246,6 +2520,20 @@ export default function WritersReviewClient() {
                                 </Stack>
 
                                 <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center', mt: 1 }}>
+                                  {draftStage && (
+                                    <Chip
+                                      label={draftStage.label}
+                                      size="small"
+                                      sx={{
+                                        height: 21,
+                                        fontSize: '0.68rem',
+                                        fontWeight: 700,
+                                        bgcolor: STAGE_CHIP_STYLE[draftStage.chipColor].bg,
+                                        color: STAGE_CHIP_STYLE[draftStage.chipColor].color,
+                                        border: `1px solid ${STAGE_CHIP_STYLE[draftStage.chipColor].border}`,
+                                      }}
+                                    />
+                                  )}
                                   {app.roleTrack && (
                                     <Chip
                                       label={app.roleTrack === 'staff_writer' ? 'Staff' : 'Student'}

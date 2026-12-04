@@ -27,7 +27,6 @@ import {
     ChevronUp,
     ArrowRight,
     ArrowLeft,
-    Lock,
 } from 'lucide-react';
 import { plusJakartaSans } from '@/theme/fonts';
 import PremiumTextField from '@/components/PremiumTextField';
@@ -133,7 +132,7 @@ const TRACK_OPTIONS: PremiumDropdownOption<WriterRoleTrack>[] = [
     {
         id: 'student_writer',
         label: 'Student Writer',
-        secondaryLabel: 'Undergraduate (UNILAG, LASU, LASUSTECH)',
+        secondaryLabel: 'Student at a higher institution within Lagos',
     },
     {
         id: 'staff_writer',
@@ -293,6 +292,55 @@ function uploadWithProgress(
     });
 }
 
+function uploadToCloudinaryWithProgress(
+    uploadUrl: string,
+    file: File,
+    params: { apiKey: string; timestamp: number; signature: string; folder: string },
+    onProgress: (pct: number) => void
+): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('api_key', params.apiKey);
+        formData.append('timestamp', String(params.timestamp));
+        formData.append('signature', params.signature);
+        formData.append('folder', params.folder);
+
+        xhr.open('POST', uploadUrl, true);
+        xhr.upload.onprogress = (evt) => {
+            if (evt.lengthComputable && evt.total > 0) {
+                onProgress(Math.round((evt.loaded / evt.total) * 100));
+            }
+        };
+        xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+                try {
+                    const parsed = JSON.parse(xhr.responseText) as { secure_url?: string };
+                    if (!parsed.secure_url) {
+                        reject(new Error('Cloudinary did not return a file URL.'));
+                        return;
+                    }
+                    onProgress(100);
+                    resolve(parsed.secure_url);
+                } catch {
+                    reject(new Error('Invalid response from upload service.'));
+                }
+            } else {
+                let errMsg = `Upload failed (${xhr.status})`;
+                try {
+                    const parsedErr = JSON.parse(xhr.responseText) as { error?: { message?: string } };
+                    if (parsedErr?.error?.message) errMsg = parsedErr.error.message;
+                } catch {}
+                reject(new Error(errMsg));
+            }
+        };
+        xhr.onerror = () => reject(new Error('Network error during video/file upload'));
+        xhr.onabort = () => reject(new Error('Upload cancelled'));
+        xhr.send(formData);
+    });
+}
+
 function renderCleanDropdownOption(opt: PremiumDropdownOption<any>, isSelected: boolean) {
     return (
         <Box
@@ -366,7 +414,6 @@ function QuestionCard({
     title,
     required = true,
     filled = false,
-    locked = false,
     helper,
     rightMeta,
     children,
@@ -374,38 +421,21 @@ function QuestionCard({
     title: string;
     required?: boolean;
     filled?: boolean;
-    locked?: boolean;
     helper?: string;
     rightMeta?: React.ReactNode;
     children: React.ReactNode;
 }) {
-    const contentRef = useRef<HTMLDivElement | null>(null);
-
-    useEffect(() => {
-        if (contentRef.current) {
-            (contentRef.current as HTMLDivElement & { inert: boolean }).inert = Boolean(locked);
-        }
-    }, [locked]);
-
-    const isFilledActive = filled && !locked;
-
     return (
         <Box
-            aria-disabled={locked || undefined}
             sx={{
-                bgcolor: isFilledActive ? '#EDF7ED' : '#FFFFFF',
-                border: locked
-                    ? '1.5px dashed rgba(17, 24, 39, 0.14)'
-                    : `1.5px solid ${isFilledActive ? 'rgba(27, 94, 32, 0.34)' : 'rgba(17, 24, 39, 0.10)'}`,
+                bgcolor: filled ? '#EDF7ED' : '#FFFFFF',
+                border: `1.5px solid ${filled ? 'rgba(27, 94, 32, 0.34)' : 'rgba(17, 24, 39, 0.10)'}`,
                 borderRadius: '18px',
                 p: { xs: 2.5, sm: 3.25 },
-                opacity: locked ? 0.52 : 1,
-                boxShadow: locked
-                    ? 'none'
-                    : isFilledActive
-                      ? '0 3px 14px rgba(27, 94, 32, 0.07)'
-                      : '0 2px 10px rgba(17, 24, 39, 0.035)',
-                transition: 'background-color 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease, opacity 0.22s ease',
+                boxShadow: filled
+                    ? '0 3px 14px rgba(27, 94, 32, 0.07)'
+                    : '0 2px 10px rgba(17, 24, 39, 0.035)',
+                transition: 'background-color 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease',
             }}
         >
             <Box
@@ -434,24 +464,7 @@ function QuestionCard({
                     )}
                 </Typography>
 
-                {locked ? (
-                    <Box
-                        sx={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 0.5,
-                            color: MUTED,
-                            fontSize: '0.75rem',
-                            fontWeight: 600,
-                            flexShrink: 0,
-                        }}
-                    >
-                        <Lock size={13} />
-                        <span>Complete previous field</span>
-                    </Box>
-                ) : (
-                    rightMeta
-                )}
+                {rightMeta}
             </Box>
 
             {helper && (
@@ -468,15 +481,7 @@ function QuestionCard({
                 </Typography>
             )}
 
-            <Box
-                ref={contentRef}
-                sx={{
-                    pointerEvents: locked ? 'none' : 'auto',
-                    userSelect: locked ? 'none' : 'auto',
-                }}
-            >
-                {children}
-            </Box>
+            {children}
         </Box>
     );
 }
@@ -509,6 +514,7 @@ export default function WritersApplicationClient({
     // Page 2 — Fit & Voice (no preselected defaults)
     const [collaborationScore, setCollaborationScore] = useState<number | null>(null);
     const [hasLaptopOption, setHasLaptopOption] = useState<'yes' | 'no' | ''>('');
+    const [writingExperience, setWritingExperience] = useState('');
     const [personalAntiAiText, setPersonalAntiAiText] = useState('');
     const [personalAntiAiPasted, setPersonalAntiAiPasted] = useState(false);
 
@@ -597,6 +603,7 @@ export default function WritersApplicationClient({
             interestedAmbassador,
             collaborationScore,
             hasLaptop: hasLaptopOption === 'yes' ? true : hasLaptopOption === 'no' ? false : null,
+            writingExperience,
             availableStartDate,
             plannedDuration,
             flatmateOk: flatmateOption === 'yes' ? true : flatmateOption === 'no' ? false : null,
@@ -625,6 +632,7 @@ export default function WritersApplicationClient({
             interestedAmbassador,
             collaborationScore,
             hasLaptopOption,
+            writingExperience,
             availableStartDate,
             plannedDuration,
             flatmateOption,
@@ -675,6 +683,7 @@ export default function WritersApplicationClient({
                     Boolean(payload.interestedAmbassador) ||
                     payload.collaborationScore !== null ||
                     payload.hasLaptop !== null ||
+                    Boolean(payload.writingExperience?.trim()) ||
                     Boolean(payload.availableStartDate) ||
                     Boolean(payload.plannedDuration) ||
                     payload.flatmateOk !== null ||
@@ -815,6 +824,7 @@ export default function WritersApplicationClient({
                 setInterestedAmbassador(d.interestedAmbassador);
                 setCollaborationScore(d.collaborationScore);
                 setHasLaptopOption(d.hasLaptop === true ? 'yes' : d.hasLaptop === false ? 'no' : '');
+                setWritingExperience(d.writingExperience || '');
                 setPersonalAntiAiText(d.personalAntiAiText);
                 setPersonalAntiAiPasted(d.personalAntiAiPasted);
                 setAvailableStartDate(d.availableStartDate);
@@ -883,6 +893,7 @@ export default function WritersApplicationClient({
         interestedAmbassador,
         collaborationScore,
         hasLaptopOption,
+        writingExperience,
         personalAntiAiText,
         personalAntiAiPasted,
         availableStartDate,
@@ -901,36 +912,7 @@ export default function WritersApplicationClient({
 
     const personalWordCount = countWords(personalAntiAiText);
     const boyWordCount = countWords(boyStoryText);
-    const aiSearchWordCount = countWords(aiFounderSearchText);
     const allPerksChecked = Object.values(confirmedPerks).every(Boolean);
-
-    // Sequential per-field gating flags (within each page, you must complete each required card before unlocking the next)
-    const p1RoleDone = Boolean(roleTrack);
-    const p1NameDone = p1RoleDone && fullName.trim().length >= 2;
-    const p1EmailDone = p1NameDone && isValidEmail(email);
-    const p1WhatsappDone = p1EmailDone && whatsappPhone.replace(/\D/g, '').length >= 10;
-    const p1DobDone = p1WhatsappDone && Boolean(dateOfBirth);
-    const p1GenderDone = p1DobDone && Boolean(gender);
-    const p1UniDone =
-        p1GenderDone &&
-        Boolean(universityOption) &&
-        (universityOption !== 'Other' || customUniversity.trim().length > 0);
-    const p1LevelDone = p1UniDone && Boolean(academicLevel);
-    const p1FieldDone = p1LevelDone && fieldOfStudy.trim().length >= 2;
-
-    const p2CollabDone =
-        collaborationScore !== null && collaborationScore >= 1 && collaborationScore <= 10;
-    const p2LaptopDone = p2CollabDone && (hasLaptopOption === 'yes' || hasLaptopOption === 'no');
-    const p2PersonalDone = p2LaptopDone && personalWordCount >= 50;
-
-    const p3StartDone = Boolean(availableStartDate);
-    const p3DurationDone = p3StartDone && Boolean(plannedDuration);
-    const p3FlatmateDone = p3DurationDone && (flatmateOption === 'yes' || flatmateOption === 'no');
-    const p3BoyDone = p3FlatmateDone && boyWordCount >= 15;
-    const p3AiDone = p3BoyDone && aiSearchWordCount >= 5;
-    const p3VideoDone =
-        p3AiDone && Boolean(videoUrl.trim()) && isValidHttpUrl(videoUrl) && !videoUploading;
-    const p3ProofDone = p3VideoDone && Boolean(schoolAgeProofUrl.trim()) && !proofUploading;
 
     const scrollToTop = () => {
         if (formTopRef.current) {
@@ -972,7 +954,9 @@ export default function WritersApplicationClient({
             if (!plannedDuration) return 'Please choose how long you plan to work with us.';
             if (!flatmateOption) return 'Please indicate whether you can live with a flatmate.';
             if (boyWordCount < 15) return 'Please write at least 15 words for the story prompt.';
-            if (aiSearchWordCount < 5) return 'Please paste your brief (~20-word) AI search summary.';
+            if (countWords(aiFounderSearchText) < 5) {
+                return 'Please paste your ~20-word AI check summary of who founded the company.';
+            }
             if (videoUploading) return 'Please wait for your video upload to finish.';
             if (!videoUrl.trim() || !isValidHttpUrl(videoUrl)) {
                 return videoTab === 'link'
@@ -980,7 +964,9 @@ export default function WritersApplicationClient({
                     : 'Please record or upload your 60-second video, or paste a Google Drive / YouTube link.';
             }
             if (proofUploading) return 'Please wait for your proof document upload to finish.';
-            if (!schoolAgeProofUrl.trim()) return 'Please upload your proof of school and age.';
+            if (!schoolAgeProofUrl.trim() || !isValidHttpUrl(schoolAgeProofUrl)) {
+                return 'Please upload your Proof of School & Age document (PDF or image, max 10 MB).';
+            }
         }
         return null;
     };
@@ -1032,6 +1018,7 @@ export default function WritersApplicationClient({
         setInterestedAmbassador(false);
         setCollaborationScore(null);
         setHasLaptopOption('');
+        setWritingExperience('');
         setPersonalAntiAiText('');
         setPersonalAntiAiPasted(false);
         setAvailableStartDate('');
@@ -1090,14 +1077,33 @@ export default function WritersApplicationClient({
                 body: JSON.stringify({ filename: file.name, contentType, fileSize: file.size, kind: 'video' }),
             });
             const data = await res.json();
-            if (!res.ok || !data.uploadUrl || !data.publicUrl) {
+            if (!res.ok || !data.uploadUrl) {
                 throw new Error(data.error || 'Could not start video upload.');
             }
-            await uploadWithProgress(data.uploadUrl, file, contentType, setVideoProgress);
-            setVideoUrl(data.publicUrl);
+            let uploadedUrl = '';
+            if (data.provider === 'cloudinary') {
+                uploadedUrl = await uploadToCloudinaryWithProgress(
+                    data.uploadUrl,
+                    file,
+                    {
+                        apiKey: data.apiKey,
+                        timestamp: data.timestamp,
+                        signature: data.signature,
+                        folder: data.folder,
+                    },
+                    setVideoProgress
+                );
+            } else {
+                if (!data.publicUrl) {
+                    throw new Error('Could not start video upload.');
+                }
+                await uploadWithProgress(data.uploadUrl, file, contentType, setVideoProgress);
+                uploadedUrl = data.publicUrl;
+            }
+            setVideoUrl(uploadedUrl);
             setVideoFileName(file.name);
             setPageError(null);
-            void flushDraftSave({ videoUrl: data.publicUrl, videoMethod: 'r2_upload' });
+            void flushDraftSave({ videoUrl: uploadedUrl, videoMethod: 'r2_upload' });
             return true;
         } catch (err: any) {
             setVideoError(`${err?.message || 'Upload failed.'} Choose Google Drive / YouTube link above instead.`);
@@ -1130,14 +1136,33 @@ export default function WritersApplicationClient({
                 body: JSON.stringify({ filename: file.name, contentType, fileSize: file.size, kind: 'proof_doc' }),
             });
             const data = await res.json();
-            if (!res.ok || !data.uploadUrl || !data.publicUrl) {
+            if (!res.ok || !data.uploadUrl) {
                 throw new Error(data.error || 'Direct upload unavailable');
             }
-            await uploadWithProgress(data.uploadUrl, file, contentType, setProofProgress);
-            setSchoolAgeProofUrl(data.publicUrl);
+            let uploadedUrl = '';
+            if (data.provider === 'cloudinary') {
+                uploadedUrl = await uploadToCloudinaryWithProgress(
+                    data.uploadUrl,
+                    file,
+                    {
+                        apiKey: data.apiKey,
+                        timestamp: data.timestamp,
+                        signature: data.signature,
+                        folder: data.folder,
+                    },
+                    setProofProgress
+                );
+            } else {
+                if (!data.publicUrl) {
+                    throw new Error('Direct upload unavailable');
+                }
+                await uploadWithProgress(data.uploadUrl, file, contentType, setProofProgress);
+                uploadedUrl = data.publicUrl;
+            }
+            setSchoolAgeProofUrl(uploadedUrl);
             setProofFileName(file.name);
             setPageError(null);
-            void flushDraftSave({ schoolAgeProofUrl: data.publicUrl });
+            void flushDraftSave({ schoolAgeProofUrl: uploadedUrl });
         } catch (primaryErr: any) {
             if (file.size < 4 * 1024 * 1024) {
                 try {
@@ -1269,6 +1294,7 @@ export default function WritersApplicationClient({
                 interestedAmbassador,
                 collaborationScore,
                 hasLaptop: hasLaptopOption === 'yes',
+                writingExperience: writingExperience.trim(),
                 availableStartDate,
                 plannedDuration,
                 flatmateOk: flatmateOption === 'yes',
@@ -1596,12 +1622,12 @@ export default function WritersApplicationClient({
                                         : {}),
                                 }}
                             >
-                                {/* PAGE 1: Sequential single-column Google Forms stack */}
+                                {/* PAGE 1: Single-column Google Forms stack (all fields visible upfront) */}
                                 {page === 1 && (
                                     <>
                                         <QuestionCard
                                             title="Which role are you applying for?"
-                                            filled={p1RoleDone}
+                                            filled={Boolean(roleTrack)}
                                         >
                                             <PremiumDropdown
                                                 fullWidth
@@ -1621,7 +1647,6 @@ export default function WritersApplicationClient({
                                         <QuestionCard
                                             title="Full Name"
                                             filled={fullName.trim().length >= 2}
-                                            locked={!p1RoleDone}
                                         >
                                             <PremiumTextField
                                                 fullWidth
@@ -1638,7 +1663,6 @@ export default function WritersApplicationClient({
                                         <QuestionCard
                                             title="Email"
                                             filled={isValidEmail(email)}
-                                            locked={!p1NameDone}
                                         >
                                             <PremiumTextField
                                                 fullWidth
@@ -1656,7 +1680,6 @@ export default function WritersApplicationClient({
                                         <QuestionCard
                                             title="WhatsApp Phone Number"
                                             filled={whatsappPhone.replace(/\D/g, '').length >= 10}
-                                            locked={!p1EmailDone}
                                         >
                                             <PremiumTextField
                                                 fullWidth
@@ -1674,7 +1697,6 @@ export default function WritersApplicationClient({
                                         <QuestionCard
                                             title="Date of Birth"
                                             filled={Boolean(dateOfBirth)}
-                                            locked={!p1WhatsappDone}
                                         >
                                             <PremiumDatePicker
                                                 fullWidth
@@ -1696,7 +1718,6 @@ export default function WritersApplicationClient({
                                         <QuestionCard
                                             title="Gender"
                                             filled={Boolean(gender)}
-                                            locked={!p1DobDone}
                                         >
                                             <PremiumDropdown
                                                 fullWidth
@@ -1719,7 +1740,6 @@ export default function WritersApplicationClient({
                                                 Boolean(universityOption) &&
                                                 (universityOption !== 'Other' || customUniversity.trim().length > 0)
                                             }
-                                            locked={!p1GenderDone}
                                         >
                                             <Box sx={{ display: 'grid', gap: 1.5 }}>
                                                 <PremiumDropdown
@@ -1753,7 +1773,6 @@ export default function WritersApplicationClient({
                                         <QuestionCard
                                             title="Current Level / Graduate Status"
                                             filled={Boolean(academicLevel)}
-                                            locked={!p1UniDone}
                                         >
                                             <PremiumDropdown
                                                 fullWidth
@@ -1773,7 +1792,6 @@ export default function WritersApplicationClient({
                                         <QuestionCard
                                             title="Field of Study / Course"
                                             filled={fieldOfStudy.trim().length >= 2}
-                                            locked={!p1LevelDone}
                                         >
                                             <PremiumTextField
                                                 fullWidth
@@ -1791,7 +1809,6 @@ export default function WritersApplicationClient({
                                             title="Last GPA or CGPA"
                                             required={false}
                                             filled={lastCgpa.trim().length > 0}
-                                            locked={!p1FieldDone}
                                         >
                                             <PremiumTextField
                                                 fullWidth
@@ -1806,7 +1823,6 @@ export default function WritersApplicationClient({
                                             title="FoodNerve Society Campus Ambassador"
                                             required={false}
                                             filled={interestedAmbassador}
-                                            locked={!p1FieldDone}
                                             helper="Students who work well with us can also represent FoodNerve Society on campus."
                                         >
                                             <PremiumSwitch
@@ -1825,7 +1841,7 @@ export default function WritersApplicationClient({
                                         <QuestionCard
                                             title="How well do you work with people?"
                                             helper="1 = Shy, 10 = Confident"
-                                            filled={p2CollabDone}
+                                            filled={collaborationScore !== null && collaborationScore >= 1 && collaborationScore <= 10}
                                         >
                                             <Box
                                                 sx={{
@@ -1868,7 +1884,6 @@ export default function WritersApplicationClient({
                                         <QuestionCard
                                             title="Do you have a working laptop?"
                                             filled={Boolean(hasLaptopOption)}
-                                            locked={!p2CollabDone}
                                         >
                                             <PremiumDropdown
                                                 fullWidth
@@ -1889,10 +1904,26 @@ export default function WritersApplicationClient({
                                         </QuestionCard>
 
                                         <QuestionCard
+                                            title="Writing or Research Experience"
+                                            required={false}
+                                            helper="Optional — share any articles, campus publications, blogs, research work, or links to pieces you've written. No formal experience required; clear writers without published clips are welcome."
+                                            filled={writingExperience.trim().length > 0}
+                                        >
+                                            <PremiumTextField
+                                                fullWidth
+                                                multiline
+                                                minRows={3}
+                                                colorTheme={BRAND}
+                                                label="Your writing experience or links (optional)"
+                                                value={writingExperience}
+                                                onChange={(e) => setWritingExperience(e.target.value)}
+                                            />
+                                        </QuestionCard>
+
+                                        <QuestionCard
                                             title="Tell us something true about your personal life that AI could never know about you."
                                             helper="Minimum 50 words. Write naturally as yourself."
-                                            filled={p2PersonalDone}
-                                            locked={!p2LaptopDone}
+                                            filled={personalWordCount >= 50}
                                             rightMeta={
                                                 <Typography
                                                     sx={{
@@ -1940,7 +1971,7 @@ export default function WritersApplicationClient({
                                         <QuestionCard
                                             title="When are you available to start?"
                                             helper="We onboard on a rolling basis."
-                                            filled={p3StartDone}
+                                            filled={Boolean(availableStartDate)}
                                         >
                                             <PremiumDatePicker
                                                 fullWidth
@@ -1958,7 +1989,6 @@ export default function WritersApplicationClient({
                                         <QuestionCard
                                             title="How long do you plan to work with us?"
                                             filled={Boolean(plannedDuration)}
-                                            locked={!p3StartDone}
                                         >
                                             <PremiumDropdown
                                                 fullWidth
@@ -1978,7 +2008,6 @@ export default function WritersApplicationClient({
                                         <QuestionCard
                                             title="Are you able to live with a flatmate?"
                                             filled={Boolean(flatmateOption)}
-                                            locked={!p3DurationDone}
                                         >
                                             <PremiumDropdown
                                                 fullWidth
@@ -1999,7 +2028,6 @@ export default function WritersApplicationClient({
                                             title="Tell us about one boy or young man you grew up with whose life turned out completely differently from what everyone expected — what changed his path?"
                                             helper="Use a first name or nickname and one specific moment you witnessed yourself."
                                             filled={boyWordCount >= 15}
-                                            locked={!p3FlatmateDone}
                                             rightMeta={
                                                 <Typography sx={{ fontSize: '0.8rem', color: MUTED, flexShrink: 0 }}>
                                                     {boyWordCount} words
@@ -2027,11 +2055,12 @@ export default function WritersApplicationClient({
 
                                         <QuestionCard
                                             title="Use any AI tool to find out who founded this company (Darkpore Media Africa / FoodNerve) and paste a brief summary (~20 words)."
-                                            filled={aiSearchWordCount >= 5}
-                                            locked={!p3BoyDone}
+                                            required
+                                            helper="Paste a concise 1-sentence summary (~20 words) from ChatGPT, Gemini, Claude, or Perplexity."
+                                            filled={countWords(aiFounderSearchText) >= 5}
                                             rightMeta={
                                                 <Typography sx={{ fontSize: '0.8rem', color: MUTED, flexShrink: 0 }}>
-                                                    {aiSearchWordCount} words
+                                                    {countWords(aiFounderSearchText)} words
                                                 </Typography>
                                             }
                                         >
@@ -2040,7 +2069,7 @@ export default function WritersApplicationClient({
                                                 multiline
                                                 minRows={2}
                                                 colorTheme={BRAND}
-                                                label="Paste your ~20-word verified summary"
+                                                label="Paste your ~20-word summary"
                                                 value={aiFounderSearchText}
                                                 onChange={(e) => {
                                                     setAiFounderSearchText(e.target.value);
@@ -2053,7 +2082,6 @@ export default function WritersApplicationClient({
                                             title="Name one thing almost everyone in Nigeria believes about education or success that you think is completely wrong — and why (60-second video)."
                                             helper="Record directly with your camera right here, upload a video file, or paste a Google Drive / YouTube Unlisted link."
                                             filled={Boolean(videoUrl.trim()) && isValidHttpUrl(videoUrl)}
-                                            locked={!p3AiDone}
                                         >
                                             <Box sx={{ display: 'grid', gap: 1.75 }}>
                                                 <PremiumDropdown
@@ -2161,9 +2189,9 @@ export default function WritersApplicationClient({
 
                                         <QuestionCard
                                             title="Proof of School & Age"
-                                            helper="Upload a Student ID, course form, admission letter, or ID document showing age (PDF or image, max 10 MB)."
+                                            required
+                                            helper="Upload a Student ID, course form, admission letter, or ID document (PDF or image, max 10 MB)."
                                             filled={Boolean(schoolAgeProofUrl.trim())}
-                                            locked={!p3VideoDone}
                                         >
                                             <Box
                                                 component="label"
@@ -2210,7 +2238,6 @@ export default function WritersApplicationClient({
                                             filled={referrals.some(
                                                 (r) => r.friendName.trim() || r.friendEmail.trim() || r.friendWhatsapp.trim()
                                             )}
-                                            locked={!p3ProofDone}
                                         >
                                             <Box sx={{ display: 'grid', gap: 1.75 }}>
                                                 {referrals.map((row, idx) => {

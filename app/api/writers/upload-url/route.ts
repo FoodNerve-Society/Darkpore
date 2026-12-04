@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import cloudinary from '@/lib/cloudinary';
 import { r2Client } from '@/lib/storage';
 
 type UploadKind = 'video' | 'proof_doc';
@@ -92,6 +93,30 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME?.trim();
+    const apiKey = process.env.CLOUDINARY_API_KEY?.trim();
+    const apiSecret = process.env.CLOUDINARY_API_SECRET?.trim();
+
+    if (cloudName && apiKey && apiSecret) {
+      const timestamp = Math.floor(Date.now() / 1000);
+      const folder = policy.folder;
+      const signature = cloudinary.utils.api_sign_request(
+        { folder, timestamp },
+        apiSecret
+      );
+      const resourceType = kind === 'video' ? 'video' : 'auto';
+
+      return NextResponse.json({
+        provider: 'cloudinary' as const,
+        uploadUrl: `https://api.cloudinary.com/v1_1/${cloudName}/${resourceType}/upload`,
+        apiKey,
+        timestamp,
+        signature,
+        folder,
+        method: 'post' as const,
+      });
+    }
+
     const bucketName = process.env.R2_BUCKET_NAME;
     const accountId = process.env.R2_ACCOUNT_ID;
     if (
@@ -101,7 +126,7 @@ export async function POST(req: NextRequest) {
       !process.env.R2_SECRET_ACCESS_KEY
     ) {
       return NextResponse.json(
-        { error: 'Cloudflare R2 storage is not configured on the server.' },
+        { error: 'File upload storage is not configured on the server.' },
         { status: 500 }
       );
     }
@@ -134,6 +159,7 @@ export async function POST(req: NextRequest) {
       : `https://${accountId}.r2.cloudflarestorage.com/${bucketName}/${key}`;
 
     return NextResponse.json({
+      provider: 'r2' as const,
       uploadUrl,
       publicUrl,
       key,
