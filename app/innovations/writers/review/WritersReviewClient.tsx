@@ -1,0 +1,2336 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import Link from 'next/link';
+import {
+  Alert,
+  Box,
+  Button,
+  Chip,
+  CircularProgress,
+  Container,
+  Drawer,
+  FormControlLabel,
+  Grid,
+  IconButton,
+  InputAdornment,
+  MenuItem,
+  Paper,
+  Stack,
+  Switch,
+  Tab,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  Tabs,
+  TextField,
+  Tooltip,
+  Typography,
+  useMediaQuery,
+  useTheme,
+} from '@mui/material';
+import {
+  ArrowLeft,
+  Award,
+  Check,
+  CheckCircle2,
+  Clock,
+  Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  FileText,
+  Filter,
+  Laptop,
+  Lock,
+  LogOut,
+  Mail,
+  MessageCircle,
+  RefreshCw,
+  Save,
+  Search,
+  Send,
+  Sparkles,
+  Star,
+  UserCheck,
+  Users,
+  Video,
+  X,
+} from 'lucide-react';
+import {
+  getWriterApplicationsAdmin,
+  sendWriterDraftReminderEmail,
+  updateWriterApplicationReview,
+  type WriterAdminStats,
+  type WriterApplicationRecord,
+  type WriterApplicationStatus,
+  type WriterConfirmedPerks,
+  type WriterReferralRecord,
+} from '@/lib/actions/writers';
+
+const FONT_DISPLAY = 'var(--font-sora), var(--font-dosis), sans-serif';
+const FONT_BODY = 'var(--font-lexend), var(--font-ysabeau-infant), sans-serif';
+const FONT_PROSE = 'var(--font-source-serif), Georgia, serif';
+
+const PALETTE = {
+  ground: '#F8FAFC',
+  ink: '#0F172A',
+  inkMuted: '#475569',
+  inkSubtle: '#64748B',
+  forest: '#064E3B',
+  emerald: '#059669',
+  emeraldBright: '#10B981',
+  emeraldGlass: 'rgba(16, 185, 129, 0.10)',
+  emeraldBorder: 'rgba(16, 185, 129, 0.30)',
+  amber: '#D97706',
+  amberGlass: 'rgba(217, 119, 6, 0.11)',
+  amberBorder: 'rgba(217, 119, 6, 0.32)',
+  glassSurface: 'rgba(255, 255, 255, 0.84)',
+  glassBorder: 'rgba(15, 23, 42, 0.10)',
+  glassBorderStrong: 'rgba(15, 23, 42, 0.16)',
+};
+
+const STATUS_META: Record<
+  WriterApplicationStatus,
+  { label: string; bg: string; color: string; border: string }
+> = {
+  draft: {
+    label: 'Incomplete Draft',
+    bg: 'rgba(217, 119, 6, 0.12)',
+    color: '#92400E',
+    border: 'rgba(217, 119, 6, 0.34)',
+  },
+  new: {
+    label: 'New',
+    bg: 'rgba(59, 130, 246, 0.10)',
+    color: '#1D4ED8',
+    border: 'rgba(59, 130, 246, 0.28)',
+  },
+  reviewing: {
+    label: 'Reviewing',
+    bg: 'rgba(217, 119, 6, 0.12)',
+    color: '#B45309',
+    border: 'rgba(217, 119, 6, 0.32)',
+  },
+  shortlisted: {
+    label: 'Shortlisted',
+    bg: 'rgba(16, 185, 129, 0.14)',
+    color: '#047857',
+    border: 'rgba(16, 185, 129, 0.38)',
+  },
+  invited: {
+    label: 'Invited',
+    bg: 'rgba(139, 92, 246, 0.12)',
+    color: '#6D28D9',
+    border: 'rgba(139, 92, 246, 0.30)',
+  },
+  on_site: {
+    label: 'On-Site',
+    bg: 'rgba(6, 78, 59, 0.12)',
+    color: '#064E3B',
+    border: 'rgba(6, 78, 59, 0.34)',
+  },
+  retained: {
+    label: 'Retained',
+    bg: 'rgba(5, 150, 105, 0.18)',
+    color: '#065F46',
+    border: 'rgba(5, 150, 105, 0.45)',
+  },
+  rejected: {
+    label: 'Rejected',
+    bg: 'rgba(100, 116, 139, 0.12)',
+    color: '#475569',
+    border: 'rgba(100, 116, 139, 0.26)',
+  },
+};
+
+const DURATION_LABELS: Record<string, string> = {
+  '1_week': '1 Week',
+  '2_weeks': '2 Weeks',
+  '3_weeks': '3 Weeks',
+  '4_weeks': '4 Weeks',
+  '4_plus_weeks': '4+ Weeks / Staff',
+};
+
+const PERK_ITEMS: Array<{ key: keyof WriterConfirmedPerks; label: string }> = [
+  { key: 'weeklyPayFriday', label: '₦25,000/week paid every Friday on verified output' },
+  { key: 'onsiteIkoroduWeekendsFree', label: 'On-site Ikorodu Mon–Fri (weekends free)' },
+  { key: 'sharedFlatSolarStarlink', label: 'Rent-free shared flat · 24/7 solar · Starlink' },
+  { key: 'selfCateredKitchen', label: 'Self-catered equipped kitchen (no cook provided)' },
+  {
+    key: 'bookSprintToRetainedAndAmbassador',
+    label: 'Book sprint → retained FoodNerve writer & Ambassador path',
+  },
+];
+
+function countWords(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).length;
+}
+
+function formatWhatsappWaMe(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('234')) return digits;
+  if (digits.startsWith('0') && digits.length === 11) {
+    return `234${digits.slice(1)}`;
+  }
+  if (digits.length === 10 && (digits.startsWith('7') || digits.startsWith('8') || digits.startsWith('9'))) {
+    return `234${digits}`;
+  }
+  return digits;
+}
+
+function formatDisplayDate(isoOrDate: string | null | undefined): string {
+  if (!isoOrDate) return '—';
+  const parsed = new Date(isoOrDate);
+  if (Number.isNaN(parsed.getTime())) return isoOrDate;
+  return parsed.toLocaleDateString('en-NG', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  return parsed.toLocaleString('en-NG', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function computeAgeLabel(dob: string): string | null {
+  if (!dob) return null;
+  const birth = new Date(dob);
+  if (Number.isNaN(birth.getTime())) return null;
+  const now = new Date();
+  let age = now.getFullYear() - birth.getFullYear();
+  const monthDiff = now.getMonth() - birth.getMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < birth.getDate())) {
+    age -= 1;
+  }
+  return age > 10 && age < 90 ? `${age} yrs` : null;
+}
+
+function isDirectPlayableVideo(app: WriterApplicationRecord): boolean {
+  if (app.videoMethod === 'r2_upload') return true;
+  const cleanUrl = app.videoUrl.split('?')[0].toLowerCase();
+  return /\.(mp4|mov|webm|m4v)$/.test(cleanUrl);
+}
+
+function isImageUrl(url: string): boolean {
+  const cleanUrl = url.split('?')[0].toLowerCase();
+  return /\.(jpg|jpeg|png|webp|gif)$/.test(cleanUrl);
+}
+
+function buildShortlistInviteLink(app: WriterApplicationRecord): string {
+  const waNumber = formatWhatsappWaMe(app.whatsappPhone);
+  const firstName = app.fullName.trim().split(/\s+/)[0] || 'there';
+  const trackLabel = app.roleTrack === 'staff_writer' ? 'Staff Writer' : 'Student Writer';
+  const startLabel = app.availableStartDate ? formatDisplayDate(app.availableStartDate) : 'your preferred start date';
+  const message = [
+    `Hello ${firstName},`,
+    ``,
+    `Congratulations — your FoodNerve × Darkpore ${trackLabel} Residency application has been shortlisted.`,
+    ``,
+    `We noted your availability from ${startLabel} (${DURATION_LABELS[app.plannedDuration] || app.plannedDuration}).`,
+    ``,
+    `Next steps:`,
+    `1. Reply to confirm your availability for a quick 10-minute WhatsApp/voice editorial check-in.`,
+    `2. Once confirmed, we will share the Ikorodu apartment onboarding checklist and Friday reporting schedule.`,
+    ``,
+    `Warm regards,`,
+    `FoodNerve Editorial Team`,
+  ].join('\n');
+
+  return `https://wa.me/${waNumber}?text=${encodeURIComponent(message)}`;
+}
+
+function buildReferralPingLink(referral: WriterReferralRecord): string {
+  const waNumber = formatWhatsappWaMe(referral.friendWhatsapp || '');
+  const firstName = referral.friendName.trim().split(/\s+/)[0] || 'there';
+  const referrerFirst = referral.referrerName.trim().split(/\s+/)[0] || 'a friend';
+  const message = [
+    `Hi ${firstName}, ${referrerFirst} shared your contact with the FoodNerve × Darkpore Writers Residency team.`,
+    `We have rolling paid slots (₦25,000/week, rent-free Ikorodu flat with Starlink & 24/7 solar).`,
+    `If you'd like to apply, visit https://foodnerve.com/writers`,
+  ].join(' ');
+  return `https://wa.me/${waNumber}?text=${encodeURIComponent(message)}`;
+}
+
+const GLASS_CARD_SX = {
+  bgcolor: PALETTE.glassSurface,
+  backdropFilter: 'blur(18px)',
+  WebkitBackdropFilter: 'blur(18px)',
+  border: `1.5px solid ${PALETTE.glassBorder}`,
+  borderRadius: '20px',
+  boxShadow: '0 10px 32px rgba(15, 23, 42, 0.045)',
+};
+
+interface FilterState {
+  roleTrack: 'all' | 'student_writer' | 'staff_writer';
+  university: string;
+  duration: string;
+  status: string;
+  ambassadorOnly: boolean;
+  search: string;
+}
+
+const DEFAULT_FILTERS: FilterState = {
+  roleTrack: 'all',
+  university: '',
+  duration: 'all',
+  status: 'all',
+  ambassadorOnly: false,
+  search: '',
+};
+
+const REVIEWER_NAME_KEY = 'writers_reviewer_first_name';
+const reviewerNameListeners = new Set<() => void>();
+
+function subscribeReviewerName(cb: () => void) {
+  reviewerNameListeners.add(cb);
+  return () => {
+    reviewerNameListeners.delete(cb);
+  };
+}
+
+function getReviewerNameSnapshot(): string {
+  try {
+    return window.localStorage.getItem(REVIEWER_NAME_KEY) || 'Raphael';
+  } catch {
+    return 'Raphael';
+  }
+}
+
+function getReviewerNameServerSnapshot(): string {
+  return 'Raphael';
+}
+
+export default function WritersReviewClient() {
+  const theme = useTheme();
+  const isDesktop = useMediaQuery(theme.breakpoints.up('lg'));
+
+  const [passcode, setPasscode] = useState('');
+  const reviewerName = useSyncExternalStore(
+    subscribeReviewerName,
+    getReviewerNameSnapshot,
+    getReviewerNameServerSnapshot
+  );
+  const [showPasscode, setShowPasscode] = useState(false);
+
+  const updateReviewerName = (val: string) => {
+    try {
+      window.localStorage.setItem(REVIEWER_NAME_KEY, val);
+    } catch {}
+    reviewerNameListeners.forEach((cb) => cb());
+  };
+  const [unlockedPasscode, setUnlockedPasscode] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [applications, setApplications] = useState<WriterApplicationRecord[]>([]);
+  const [referrals, setReferrals] = useState<WriterReferralRecord[]>([]);
+  const [stats, setStats] = useState<WriterAdminStats | null>(null);
+
+  const [activeTab, setActiveTab] = useState<'pipeline' | 'incomplete' | 'referrals'>('pipeline');
+  const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
+  const [referralSearch, setReferralSearch] = useState('');
+
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectedIdRef = useRef<string | null>(null);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+
+  // Per-applicant review draft state
+  const [draftStatus, setDraftStatus] = useState<WriterApplicationStatus>('new');
+  const [draftRating, setDraftRating] = useState<number | null>(null);
+  const [draftNotes, setDraftNotes] = useState('');
+  const [savingReview, setSavingReview] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [sendingReminderId, setSendingReminderId] = useState<string | null>(null);
+  const [reminderFeedback, setReminderFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [proofPreviewFailed, setProofPreviewFailed] = useState<Record<string, boolean>>({});
+
+  const syncDraftControls = useCallback((app: WriterApplicationRecord | null) => {
+    if (!app) return;
+    setDraftStatus((app.status as WriterApplicationStatus) || 'new');
+    setDraftRating(app.rating ?? null);
+    setDraftNotes(app.internalNotes ?? '');
+    setSaveFeedback(null);
+    setReminderFeedback(null);
+  }, []);
+
+  const fetchAdminData = useCallback(
+    async (
+      code: string,
+      activeFilters: FilterState,
+      isInitialUnlock = false,
+      tab: 'pipeline' | 'incomplete' | 'referrals' = activeTab
+    ) => {
+      setLoading(true);
+      if (isInitialUnlock) setAuthError(null);
+
+      const res = await getWriterApplicationsAdmin(
+        code,
+        {
+          completion: tab === 'incomplete' ? 'incomplete' : 'completed',
+          roleTrack: activeFilters.roleTrack !== 'all' ? activeFilters.roleTrack : undefined,
+          university: activeFilters.university.trim() || undefined,
+          duration: activeFilters.duration !== 'all' ? activeFilters.duration : undefined,
+          status: activeFilters.status !== 'all' ? activeFilters.status : undefined,
+          ambassadorOnly: activeFilters.ambassadorOnly || undefined,
+          search: activeFilters.search.trim() || undefined,
+        },
+        reviewerName
+      );
+
+      setLoading(false);
+
+      if (!res.authorized) {
+        setAuthError(('error' in res ? res.error : undefined) || 'Invalid passcode.');
+        if (isInitialUnlock) setUnlockedPasscode(null);
+        return false;
+      }
+
+      setUnlockedPasscode(code);
+      setApplications(res.applications);
+      setReferrals(res.referrals);
+      setStats(res.stats);
+
+      const currentId = selectedIdRef.current;
+      const nextApp =
+        res.applications.find((a) => a.id === currentId) ?? res.applications[0] ?? null;
+      const nextId = nextApp?.id ?? null;
+      selectedIdRef.current = nextId;
+      setSelectedId(nextId);
+      syncDraftControls(nextApp);
+      return true;
+    },
+    [reviewerName, activeTab, syncDraftControls]
+  );
+
+  // Sync unlocked server filters smoothly when filter controls or active tab change
+  useEffect(() => {
+    if (!unlockedPasscode) return;
+    const timer = window.setTimeout(() => {
+      fetchAdminData(unlockedPasscode, filters, false, activeTab);
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [unlockedPasscode, filters, activeTab, fetchAdminData]);
+
+  const selectedApplicant = useMemo(
+    () => applications.find((a) => a.id === selectedId) ?? null,
+    [applications, selectedId]
+  );
+
+  const handleUnlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passcode.trim()) {
+      setAuthError('Enter your review passcode.');
+      return;
+    }
+    await fetchAdminData(passcode.trim(), filters, true);
+  };
+
+  const handleSelectApplicant = (id: string) => {
+    selectedIdRef.current = id;
+    setSelectedId(id);
+    const chosen = applications.find((a) => a.id === id) ?? null;
+    syncDraftControls(chosen);
+    if (!isDesktop) {
+      setMobileDrawerOpen(true);
+    }
+  };
+
+  const handleSaveReview = async () => {
+    if (!unlockedPasscode || !selectedApplicant) return;
+    setSavingReview(true);
+    setSaveFeedback(null);
+
+    const res = await updateWriterApplicationReview(unlockedPasscode, selectedApplicant.id, {
+      status: draftStatus,
+      rating: draftRating,
+      internalNotes: draftNotes,
+    });
+
+    setSavingReview(false);
+
+    if (!res.success) {
+      setSaveFeedback({ type: 'error', text: res.error || 'Failed to save review.' });
+      return;
+    }
+
+    setApplications((prev) =>
+      prev.map((app) =>
+        app.id === selectedApplicant.id
+          ? {
+              ...app,
+              status: draftStatus,
+              rating: draftRating,
+              internalNotes: draftNotes,
+              updatedAt: new Date().toISOString(),
+            }
+          : app
+      )
+    );
+    setSaveFeedback({ type: 'success', text: 'Review saved.' });
+    // Refresh KPI counts silently
+    fetchAdminData(unlockedPasscode, filters, false);
+  };
+
+  const handleSendDraftReminder = async (app: WriterApplicationRecord) => {
+    if (!unlockedPasscode) return;
+    setSendingReminderId(app.id);
+    setReminderFeedback(null);
+
+    const res = await sendWriterDraftReminderEmail(unlockedPasscode, app.id);
+    setSendingReminderId(null);
+
+    if (!res.success) {
+      setReminderFeedback({
+        type: 'error',
+        text: res.error || 'Failed to send reminder email.',
+      });
+      return;
+    }
+
+    setApplications((prev) =>
+      prev.map((item) =>
+        item.id === app.id
+          ? {
+              ...item,
+              reminderSentAt: res.reminderSentAt || new Date().toISOString(),
+              reminderCount: res.reminderCount ?? item.reminderCount + 1,
+            }
+          : item
+      )
+    );
+    setReminderFeedback({
+      type: 'success',
+      text: `Completion reminder sent to ${app.email}.`,
+    });
+  };
+
+  const filteredReferrals = useMemo(() => {
+    const q = referralSearch.trim().toLowerCase();
+    if (!q) return referrals;
+    return referrals.filter((r) =>
+      [r.friendName, r.friendEmail || '', r.friendWhatsapp || '', r.referrerName, r.referrerEmail || '']
+        .join(' ')
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [referrals, referralSearch]);
+
+  const universityBreakdown = useMemo(() => {
+    const base = stats?.byUniversity ?? {};
+    const orderedKeys = ['UNILAG', 'LASU', 'LASUSTECH'];
+    const entries: Array<[string, number]> = orderedKeys.map((u) => [u, base[u] ?? 0]);
+    for (const [k, v] of Object.entries(base)) {
+      if (!orderedKeys.includes(k)) entries.push([k, v]);
+    }
+    return entries;
+  }, [stats]);
+
+  const exportCsv = () => {
+    const headers = [
+      'Full Name',
+      'Completed',
+      'Current Page',
+      'Track',
+      'Status',
+      'Rating',
+      'University',
+      'Level',
+      'Course',
+      'CGPA',
+      'Ambassador',
+      'Start Date',
+      'Duration',
+      'Email',
+      'WhatsApp',
+      'Collab Score',
+      'Laptop',
+      'Flatmate OK',
+      'Anti-AI Pasted',
+      'Boy Story Pasted',
+      'Reminders Sent',
+      'Timestamp',
+    ];
+    const escapeCell = (val: unknown) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const rows = applications.map((a) =>
+      [
+        a.fullName || 'Unnamed Draft',
+        a.isCompleted ? 'Yes' : 'No',
+        a.currentPage,
+        a.roleTrack || '',
+        a.status,
+        a.rating ?? '',
+        a.university || '',
+        a.academicLevel || '',
+        a.fieldOfStudy || '',
+        a.lastCgpa ?? '',
+        a.interestedAmbassador ? 'Yes' : 'No',
+        a.availableStartDate || '',
+        a.plannedDuration || '',
+        a.email || '',
+        a.whatsappPhone || '',
+        a.collaborationScore ?? '',
+        a.hasLaptop === null ? '' : a.hasLaptop ? 'Yes' : 'No',
+        a.flatmateOk === null ? '' : a.flatmateOk ? 'Yes' : 'No',
+        a.personalAntiAiPasted ? 'Pasted' : 'Typed',
+        a.boyStoryPasted ? 'Pasted' : 'Typed',
+        a.reminderCount ?? 0,
+        a.submittedAt || a.updatedAt,
+      ]
+        .map(escapeCell)
+        .join(',')
+    );
+    const csv = [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `foodnerve-writers-applicants-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
+  const renderApplicantDetail = (app: WriterApplicationRecord) => {
+    const statusMeta = STATUS_META[app.status as WriterApplicationStatus] || STATUS_META.new;
+    const antiAiWords = countWords(app.personalAntiAiText);
+    const boyStoryWords = countWords(app.boyStoryText);
+    const founderSearchWords = countWords(app.aiFounderSearchText);
+    const ageLabel = computeAgeLabel(app.dateOfBirth);
+    const waDigits = formatWhatsappWaMe(app.whatsappPhone);
+    const playableVideo = isDirectPlayableVideo(app);
+    const proofIsImage = isImageUrl(app.schoolAgeProofUrl) && !proofPreviewFailed[app.id];
+
+    return (
+      <Stack spacing={2.5} sx={{ fontFamily: FONT_BODY }}>
+        {/* Applicant Identity Header */}
+        <Box
+          sx={{
+            p: { xs: 2, sm: 2.5 },
+            borderRadius: '18px',
+            bgcolor: 'rgba(6, 78, 59, 0.04)',
+            border: `1.5px solid ${PALETTE.emeraldBorder}`,
+          }}
+        >
+          <Stack
+            direction={{ xs: 'column', sm: 'row' }}
+            spacing={1.5}
+            sx={{ justifyContent: 'space-between', alignItems: { xs: 'flex-start', sm: 'center' }, mb: 1.5 }}
+          >
+            <Box>
+              <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center', mb: 0.6 }}>
+                <Chip
+                  label={
+                    app.roleTrack === 'staff_writer'
+                      ? 'Staff Writer'
+                      : app.roleTrack === 'student_writer'
+                        ? 'Student Writer'
+                        : 'Track not chosen'
+                  }
+                  size="small"
+                  sx={{
+                    fontFamily: FONT_BODY,
+                    fontWeight: 700,
+                    fontSize: '0.72rem',
+                    bgcolor: app.roleTrack === 'staff_writer' ? 'rgba(15, 23, 42, 0.08)' : PALETTE.emeraldGlass,
+                    color: app.roleTrack === 'staff_writer' ? PALETTE.ink : PALETTE.forest,
+                    border: `1.5px solid ${app.roleTrack === 'staff_writer' ? PALETTE.glassBorderStrong : PALETTE.emeraldBorder}`,
+                  }}
+                />
+                <Chip
+                  label={statusMeta.label}
+                  size="small"
+                  sx={{
+                    fontFamily: FONT_BODY,
+                    fontWeight: 700,
+                    fontSize: '0.72rem',
+                    bgcolor: statusMeta.bg,
+                    color: statusMeta.color,
+                    border: `1.5px solid ${statusMeta.border}`,
+                  }}
+                />
+                {!app.isCompleted && (
+                  <Chip
+                    icon={<Clock size={12} />}
+                    label={`Page ${app.currentPage} / 4`}
+                    size="small"
+                    sx={{
+                      fontFamily: FONT_BODY,
+                      fontWeight: 700,
+                      fontSize: '0.72rem',
+                      bgcolor: 'rgba(15, 23, 42, 0.06)',
+                      color: PALETTE.ink,
+                      border: `1.5px solid ${PALETTE.glassBorderStrong}`,
+                    }}
+                  />
+                )}
+                {app.interestedAmbassador && (
+                  <Chip
+                    icon={<Award size={13} />}
+                    label="Ambassador Opt-In"
+                    size="small"
+                    sx={{
+                      fontFamily: FONT_BODY,
+                      fontWeight: 700,
+                      fontSize: '0.72rem',
+                      bgcolor: PALETTE.amberGlass,
+                      color: '#92400E',
+                      border: `1.5px solid ${PALETTE.amberBorder}`,
+                    }}
+                  />
+                )}
+              </Stack>
+
+              <Typography
+                sx={{
+                  fontFamily: FONT_DISPLAY,
+                  fontWeight: 800,
+                  fontSize: { xs: '1.3rem', sm: '1.5rem' },
+                  color: PALETTE.ink,
+                  letterSpacing: '-0.02em',
+                }}
+              >
+                {app.fullName || 'Unnamed Draft'}
+              </Typography>
+              <Typography sx={{ fontSize: '0.86rem', color: PALETTE.inkMuted, mt: 0.25 }}>
+                {app.university || 'University —'} · {app.academicLevel || 'Level —'} · {app.fieldOfStudy || 'Course —'}
+                {app.lastCgpa ? ` · CGPA: ${app.lastCgpa}` : ''}
+              </Typography>
+            </Box>
+
+            {app.isCompleted ? (
+              <Button
+                component="a"
+                href={buildShortlistInviteLink(app)}
+                target="_blank"
+                rel="noopener noreferrer"
+                variant="contained"
+                startIcon={<MessageCircle size={16} />}
+                sx={{
+                  bgcolor: PALETTE.emerald,
+                  color: '#FFFFFF',
+                  fontFamily: FONT_BODY,
+                  fontWeight: 700,
+                  fontSize: '0.82rem',
+                  textTransform: 'none',
+                  borderRadius: '12px',
+                  px: 2,
+                  py: 1,
+                  whiteSpace: 'nowrap',
+                  boxShadow: '0 6px 18px rgba(5, 150, 105, 0.22)',
+                  '&:hover': { bgcolor: PALETTE.forest },
+                }}
+              >
+                1-Click WhatsApp Shortlist Invite
+              </Button>
+            ) : (
+              <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+                <Button
+                  type="button"
+                  variant="contained"
+                  disabled={!app.email || sendingReminderId === app.id}
+                  startIcon={sendingReminderId === app.id ? <CircularProgress size={15} color="inherit" /> : <Send size={15} />}
+                  onClick={() => handleSendDraftReminder(app)}
+                  sx={{
+                    bgcolor: PALETTE.amber,
+                    color: '#FFFFFF',
+                    fontFamily: FONT_BODY,
+                    fontWeight: 700,
+                    fontSize: '0.82rem',
+                    textTransform: 'none',
+                    borderRadius: '12px',
+                    px: 2,
+                    py: 1,
+                    whiteSpace: 'nowrap',
+                    boxShadow: '0 6px 18px rgba(217, 119, 6, 0.22)',
+                    '&:hover': { bgcolor: '#B45309' },
+                  }}
+                >
+                  {sendingReminderId === app.id
+                    ? 'Sending Reminder…'
+                    : app.reminderCount > 0
+                      ? `Send Reminder Again (${app.reminderCount} sent)`
+                      : 'Send Reminder Email'}
+                </Button>
+                {waDigits && (
+                  <Button
+                    component="a"
+                    href={`https://wa.me/${waDigits}?text=${encodeURIComponent(
+                      `Hi ${app.fullName ? app.fullName.split(/\s+/)[0] : 'there'}, we noticed you started your FoodNerve Batch 3 Writers application — need any help finishing up? https://foodnerve.com/writers`
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    variant="outlined"
+                    startIcon={<MessageCircle size={15} />}
+                    sx={{
+                      borderColor: PALETTE.emeraldBorder,
+                      borderWidth: '1.5px',
+                      color: PALETTE.forest,
+                      fontFamily: FONT_BODY,
+                      fontWeight: 700,
+                      fontSize: '0.82rem',
+                      textTransform: 'none',
+                      borderRadius: '12px',
+                    }}
+                  >
+                    WhatsApp Follow-Up
+                  </Button>
+                )}
+              </Stack>
+            )}
+          </Stack>
+
+          {!app.isCompleted && (reminderFeedback || app.reminderSentAt) && (
+            <Stack spacing={1} sx={{ mb: 1.5 }}>
+              {app.reminderSentAt && (
+                <Typography sx={{ fontSize: '0.78rem', fontWeight: 600, color: '#92400E' }}>
+                  Last email reminder sent: {formatDateTime(app.reminderSentAt)} ({app.reminderCount} total)
+                </Typography>
+              )}
+              {reminderFeedback && (
+                <Alert
+                  severity={reminderFeedback.type}
+                  sx={{ py: 0.25, px: 1.5, borderRadius: '10px', fontSize: '0.82rem' }}
+                >
+                  {reminderFeedback.text}
+                </Alert>
+              )}
+            </Stack>
+          )}
+
+          {/* Compact Metadata Grid */}
+          <Grid container spacing={1.2}>
+            {[
+              { label: 'Email', value: app.email || 'Not entered yet' },
+              {
+                label: 'WhatsApp',
+                value: app.whatsappPhone || 'Not entered yet',
+                href: waDigits ? `https://wa.me/${waDigits}` : undefined,
+              },
+              {
+                label: 'DOB & Gender',
+                value: `${app.dateOfBirth ? formatDisplayDate(app.dateOfBirth) : '—'}${ageLabel ? ` (${ageLabel})` : ''} · ${app.gender || '—'}`,
+              },
+              {
+                label: 'Start & Duration',
+                value: `${app.availableStartDate ? formatDisplayDate(app.availableStartDate) : '—'} · ${
+                  app.plannedDuration ? DURATION_LABELS[app.plannedDuration] || app.plannedDuration : '—'
+                }`,
+              },
+              {
+                label: 'Readiness',
+                value: `Collab ${app.collaborationScore !== null ? `${app.collaborationScore}/10` : '—'} · Laptop: ${
+                  app.hasLaptop === null ? '—' : app.hasLaptop ? 'Yes' : 'No'
+                } · Flatmate: ${app.flatmateOk === null ? '—' : app.flatmateOk ? 'Yes' : 'No'}`,
+              },
+              {
+                label: app.isCompleted ? 'Submitted' : `Last Active (Page ${app.currentPage}/4)`,
+                value: formatDateTime(app.isCompleted ? app.submittedAt || app.createdAt : app.updatedAt),
+              },
+            ].map((item) => (
+              <Grid key={item.label} size={{ xs: 12, sm: 6 }}>
+                <Box
+                  sx={{
+                    px: 1.5,
+                    py: 1,
+                    borderRadius: '12px',
+                    bgcolor: 'rgba(255, 255, 255, 0.85)',
+                    border: `1.5px solid ${PALETTE.glassBorder}`,
+                  }}
+                >
+                  <Typography sx={{ fontSize: '0.72rem', fontWeight: 700, color: PALETTE.inkSubtle }}>
+                    {item.label}
+                  </Typography>
+                  {item.href ? (
+                    <Typography
+                      component="a"
+                      href={item.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      sx={{
+                        fontSize: '0.84rem',
+                        fontWeight: 700,
+                        color: PALETTE.emerald,
+                        textDecoration: 'none',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 0.5,
+                        '&:hover': { textDecoration: 'underline' },
+                      }}
+                    >
+                      {item.value} <ExternalLink size={12} />
+                    </Typography>
+                  ) : (
+                    <Typography sx={{ fontSize: '0.84rem', fontWeight: 600, color: PALETTE.ink, wordBreak: 'break-word' }}>
+                      {item.value}
+                    </Typography>
+                  )}
+                </Box>
+              </Grid>
+            ))}
+          </Grid>
+        </Box>
+
+        {/* Video Audition & School/Age Proof Row */}
+        <Grid container spacing={2}>
+          <Grid size={{ xs: 12, md: 7 }}>
+            <Box
+              sx={{
+                p: 2,
+                borderRadius: '18px',
+                bgcolor: 'rgba(255, 255, 255, 0.92)',
+                border: `1.5px solid ${PALETTE.glassBorder}`,
+                height: '100%',
+              }}
+            >
+              <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 1.2, gap: 1 }}>
+                <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                  <Video size={17} color={PALETTE.emerald} />
+                  <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: '0.95rem', color: PALETTE.ink }}>
+                    60s Contrarian Video Audition
+                  </Typography>
+                </Stack>
+                <Chip
+                  label={app.videoMethod === 'r2_upload' ? 'Direct Video' : 'External / Drive'}
+                  size="small"
+                  sx={{
+                    fontSize: '0.7rem',
+                    fontWeight: 700,
+                    bgcolor: PALETTE.emeraldGlass,
+                    color: PALETTE.forest,
+                    border: `1.5px solid ${PALETTE.emeraldBorder}`,
+                  }}
+                />
+              </Stack>
+
+              {app.videoUrl ? (
+                <Stack spacing={1.2}>
+                  {playableVideo ? (
+                    <Box
+                      component="video"
+                      controls
+                      preload="metadata"
+                      src={app.videoUrl}
+                      sx={{
+                        width: '100%',
+                        maxHeight: 280,
+                        borderRadius: '12px',
+                        bgcolor: '#0F172A',
+                        border: `1.5px solid ${PALETTE.glassBorder}`,
+                      }}
+                    />
+                  ) : (
+                    <Box
+                      sx={{
+                        p: 2,
+                        borderRadius: '12px',
+                        bgcolor: 'rgba(15, 23, 42, 0.03)',
+                        border: `1.5px solid ${PALETTE.glassBorder}`,
+                      }}
+                    >
+                      <Typography sx={{ fontSize: '0.84rem', color: PALETTE.inkMuted, mb: 1 }}>
+                        Submitted via external link ({app.videoMethod.replace(/_/g, ' ')}). Open in a new tab to review.
+                      </Typography>
+                      <Typography
+                        sx={{
+                          fontSize: '0.76rem',
+                          color: PALETTE.inkSubtle,
+                          wordBreak: 'break-all',
+                        }}
+                      >
+                        {app.videoUrl}
+                      </Typography>
+                    </Box>
+                  )}
+
+                  <Button
+                    component="a"
+                    href={app.videoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    variant="outlined"
+                    size="small"
+                    startIcon={<ExternalLink size={14} />}
+                    sx={{
+                      alignSelf: 'flex-start',
+                      borderRadius: '10px',
+                      borderColor: PALETTE.emeraldBorder,
+                      borderWidth: '1.5px',
+                      color: PALETTE.forest,
+                      fontWeight: 700,
+                      textTransform: 'none',
+                    }}
+                  >
+                    Open Video in New Tab
+                  </Button>
+                </Stack>
+              ) : (
+                <Typography sx={{ fontSize: '0.84rem', color: PALETTE.inkSubtle }}>No video URL attached.</Typography>
+              )}
+            </Box>
+          </Grid>
+
+          <Grid size={{ xs: 12, md: 5 }}>
+            <Box
+              sx={{
+                p: 2,
+                borderRadius: '18px',
+                bgcolor: 'rgba(255, 255, 255, 0.92)',
+                border: `1.5px solid ${PALETTE.glassBorder}`,
+                height: '100%',
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                gap: 1.5,
+              }}
+            >
+              <Box>
+                <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1.2 }}>
+                  <FileText size={17} color={PALETTE.emerald} />
+                  <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: '0.95rem', color: PALETTE.ink }}>
+                    School &amp; Age Proof
+                  </Typography>
+                </Stack>
+
+                {app.schoolAgeProofUrl ? (
+                  proofIsImage ? (
+                    <Box
+                      component="img"
+                      src={app.schoolAgeProofUrl}
+                      alt={`${app.fullName} school and age verification document`}
+                      onError={() =>
+                        setProofPreviewFailed((prev) => ({
+                          ...prev,
+                          [app.id]: true,
+                        }))
+                      }
+                      sx={{
+                        width: '100%',
+                        maxHeight: 200,
+                        objectFit: 'cover',
+                        borderRadius: '12px',
+                        border: `1.5px solid ${PALETTE.glassBorder}`,
+                        mb: 1.2,
+                      }}
+                    />
+                  ) : (
+                    <Box
+                      sx={{
+                        p: 2,
+                        borderRadius: '12px',
+                        bgcolor: 'rgba(15, 23, 42, 0.03)',
+                        border: `1.5px solid ${PALETTE.glassBorder}`,
+                        mb: 1.2,
+                      }}
+                    >
+                      <Typography sx={{ fontSize: '0.84rem', fontWeight: 600, color: PALETTE.ink, mb: 0.4 }}>
+                        Verification Document Attached
+                      </Typography>
+                      <Typography sx={{ fontSize: '0.75rem', color: PALETTE.inkSubtle, wordBreak: 'break-all' }}>
+                        {app.schoolAgeProofUrl}
+                      </Typography>
+                    </Box>
+                  )
+                ) : (
+                  <Typography sx={{ fontSize: '0.84rem', color: PALETTE.inkSubtle }}>No document uploaded.</Typography>
+                )}
+              </Box>
+
+              {app.schoolAgeProofUrl && (
+                <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+                  <Button
+                    component="a"
+                    href={app.schoolAgeProofUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    variant="outlined"
+                    size="small"
+                    startIcon={<ExternalLink size={14} />}
+                    sx={{
+                      borderRadius: '10px',
+                      borderColor: PALETTE.emeraldBorder,
+                      borderWidth: '1.5px',
+                      color: PALETTE.forest,
+                      fontWeight: 700,
+                      textTransform: 'none',
+                    }}
+                  >
+                    View Proof
+                  </Button>
+                  <Button
+                    component="a"
+                    href={app.schoolAgeProofUrl}
+                    download
+                    variant="outlined"
+                    size="small"
+                    startIcon={<Download size={14} />}
+                    sx={{
+                      borderRadius: '10px',
+                      borderColor: PALETTE.glassBorderStrong,
+                      borderWidth: '1.5px',
+                      color: PALETTE.ink,
+                      fontWeight: 700,
+                      textTransform: 'none',
+                    }}
+                  >
+                    Download
+                  </Button>
+                </Stack>
+              )}
+            </Box>
+          </Grid>
+        </Grid>
+
+        {/* Side-by-Side 3 Writing Prompts */}
+        <Box>
+          <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: '0.98rem', color: PALETTE.ink, mb: 1.2 }}>
+            Editorial Prompts Comparison
+          </Typography>
+          <Grid container spacing={1.8}>
+            {[
+              {
+                title: 'Personal Prompt (50+ words)',
+                text: app.personalAntiAiText,
+                words: antiAiWords,
+                targetLabel: `${antiAiWords} words (50 min)`,
+                pasteState: app.personalAntiAiPasted ? 'Pasted' : 'Typed',
+                isPasted: app.personalAntiAiPasted,
+              },
+              {
+                title: 'Boy Story (Lived Observation)',
+                text: app.boyStoryText,
+                words: boyStoryWords,
+                targetLabel: `${boyStoryWords} words`,
+                pasteState: app.boyStoryPasted ? 'Pasted' : 'Typed',
+                isPasted: app.boyStoryPasted,
+              },
+              {
+                title: '20-Word AI Founder Search',
+                text: app.aiFounderSearchText,
+                words: founderSearchWords,
+                targetLabel: `${founderSearchWords} words (~20 target)`,
+                pasteState: null,
+                isPasted: false,
+              },
+            ].map((prompt) => (
+              <Grid key={prompt.title} size={{ xs: 12, md: 4 }}>
+                <Box
+                  sx={{
+                    p: 2,
+                    borderRadius: '16px',
+                    bgcolor: 'rgba(255, 255, 255, 0.94)',
+                    border: `1.5px solid ${prompt.isPasted ? PALETTE.amberBorder : PALETTE.glassBorder}`,
+                    height: '100%',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 1.2,
+                  }}
+                >
+                  <Stack direction="row" spacing={1} sx={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                    <Typography sx={{ fontFamily: FONT_BODY, fontWeight: 700, fontSize: '0.84rem', color: PALETTE.ink }}>
+                      {prompt.title}
+                    </Typography>
+                    {prompt.pasteState && (
+                      <Chip
+                        label={prompt.pasteState}
+                        size="small"
+                        sx={{
+                          height: 22,
+                          fontSize: '0.68rem',
+                          fontWeight: 700,
+                          bgcolor: prompt.isPasted ? PALETTE.amberGlass : PALETTE.emeraldGlass,
+                          color: prompt.isPasted ? '#B45309' : PALETTE.forest,
+                          border: `1.5px solid ${prompt.isPasted ? PALETTE.amberBorder : PALETTE.emeraldBorder}`,
+                        }}
+                      />
+                    )}
+                  </Stack>
+
+                  <Typography
+                    sx={{
+                      fontFamily: FONT_PROSE,
+                      fontSize: '0.96rem',
+                      lineHeight: 1.68,
+                      color: PALETTE.ink,
+                      flex: 1,
+                      whiteSpace: 'pre-wrap',
+                    }}
+                  >
+                    {prompt.text || '—'}
+                  </Typography>
+
+                  <Typography sx={{ fontSize: '0.73rem', fontWeight: 600, color: PALETTE.inkSubtle }}>
+                    {prompt.targetLabel}
+                  </Typography>
+                </Box>
+              </Grid>
+            ))}
+          </Grid>
+        </Box>
+
+        {/* All 5 Confirmed Perks Checkmarks */}
+        <Box
+          sx={{
+            p: 2,
+            borderRadius: '16px',
+            bgcolor: 'rgba(255, 255, 255, 0.9)',
+            border: `1.5px solid ${PALETTE.glassBorder}`,
+          }}
+        >
+          <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: '0.92rem', color: PALETTE.ink, mb: 1.2 }}>
+            Confirmed Residency Perks &amp; Terms ({Object.values(app.confirmedPerks || {}).filter(Boolean).length}/5)
+          </Typography>
+          <Grid container spacing={1}>
+            {PERK_ITEMS.map((perk) => {
+              const checked = Boolean(app.confirmedPerks?.[perk.key]);
+              return (
+                <Grid key={perk.key} size={{ xs: 12, sm: 6 }}>
+                  <Stack
+                    direction="row"
+                    spacing={1}
+                    sx={{
+                      alignItems: 'center',
+                      p: 1,
+                      borderRadius: '12px',
+                      bgcolor: checked ? 'rgba(16, 185, 129, 0.07)' : 'rgba(100, 116, 139, 0.06)',
+                      border: `1.5px solid ${checked ? PALETTE.emeraldBorder : PALETTE.glassBorder}`,
+                    }}
+                  >
+                    <CheckCircle2 size={16} color={checked ? PALETTE.emerald : PALETTE.inkSubtle} style={{ flexShrink: 0 }} />
+                    <Typography sx={{ fontSize: '0.8rem', fontWeight: 600, color: checked ? PALETTE.ink : PALETTE.inkSubtle }}>
+                      {perk.label}
+                    </Typography>
+                  </Stack>
+                </Grid>
+              );
+            })}
+          </Grid>
+        </Box>
+
+        {/* Editorial Decision & Review Controls */}
+        <Box
+          sx={{
+            p: { xs: 2, sm: 2.5 },
+            borderRadius: '18px',
+            bgcolor: 'rgba(255, 255, 255, 0.95)',
+            border: `1.5px solid ${PALETTE.emeraldBorder}`,
+          }}
+        >
+          <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: '0.98rem', color: PALETTE.ink, mb: 1.8 }}>
+            Shortlist Decision &amp; Notes
+          </Typography>
+
+          <Grid container spacing={2}>
+            <Grid size={{ xs: 12, sm: 6 }}>
+              <Typography sx={{ fontSize: '0.78rem', fontWeight: 700, color: PALETTE.inkMuted, mb: 0.7 }}>
+                Star Rating (1–5)
+              </Typography>
+              <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                {[1, 2, 3, 4, 5].map((star) => {
+                  const active = (draftRating ?? 0) >= star;
+                  return (
+                    <IconButton
+                      key={star}
+                      type="button"
+                      aria-label={`Rate ${star} out of 5 stars`}
+                      onClick={() => setDraftRating(draftRating === star ? null : star)}
+                      sx={{
+                        width: 40,
+                        height: 40,
+                        borderRadius: '11px',
+                        bgcolor: active ? PALETTE.amberGlass : 'rgba(15, 23, 42, 0.03)',
+                        border: `1.5px solid ${active ? PALETTE.amberBorder : PALETTE.glassBorder}`,
+                        color: active ? PALETTE.amber : PALETTE.inkSubtle,
+                      }}
+                    >
+                      <Star size={18} fill={active ? PALETTE.amber : 'none'} />
+                    </IconButton>
+                  );
+                })}
+                {draftRating !== null && (
+                  <Button
+                    size="small"
+                    onClick={() => setDraftRating(null)}
+                    sx={{ fontSize: '0.75rem', color: PALETTE.inkSubtle, textTransform: 'none' }}
+                  >
+                    Clear
+                  </Button>
+                )}
+              </Stack>
+            </Grid>
+
+            <Grid size={{ xs: 12, sm: 6 }}>
+              <TextField
+                select
+                fullWidth
+                size="small"
+                label="Pipeline Status"
+                value={draftStatus}
+                onChange={(e) => setDraftStatus(e.target.value as WriterApplicationStatus)}
+                slotProps={{ input: { sx: { borderRadius: '12px', fontSize: '16px' } } }}
+              >
+                {Object.entries(STATUS_META).map(([key, meta]) => (
+                  <MenuItem key={key} value={key}>
+                    {meta.label}
+                  </MenuItem>
+                ))}
+              </TextField>
+            </Grid>
+
+            <Grid size={{ xs: 12 }}>
+              <TextField
+                fullWidth
+                multiline
+                minRows={3}
+                label="Internal Editorial Notes"
+                placeholder="Observations on voice, story authenticity, video clarity, or preferred sprint week..."
+                value={draftNotes}
+                onChange={(e) => setDraftNotes(e.target.value)}
+                slotProps={{ input: { sx: { borderRadius: '14px', fontSize: '16px' } } }}
+              />
+            </Grid>
+          </Grid>
+
+          <Stack
+            direction={{ xs: 'column', sm: 'row' }}
+            spacing={1.5}
+            sx={{ justifyContent: 'space-between', alignItems: { xs: 'stretch', sm: 'center' }, mt: 2 }}
+          >
+            <Box>
+              {saveFeedback && (
+                <Alert
+                  severity={saveFeedback.type}
+                  sx={{ py: 0.25, px: 1.5, borderRadius: '10px', fontSize: '0.82rem' }}
+                >
+                  {saveFeedback.text}
+                </Alert>
+              )}
+            </Box>
+            <Button
+              type="button"
+              variant="contained"
+              disabled={savingReview}
+              startIcon={savingReview ? <CircularProgress size={16} color="inherit" /> : <Save size={16} />}
+              onClick={handleSaveReview}
+              sx={{
+                bgcolor: PALETTE.forest,
+                color: '#FFFFFF',
+                borderRadius: '12px',
+                px: 3,
+                py: 1.1,
+                fontFamily: FONT_BODY,
+                fontWeight: 700,
+                textTransform: 'none',
+                '&:hover': { bgcolor: PALETTE.emerald },
+              }}
+            >
+              {savingReview ? 'Saving...' : 'Save Review'}
+            </Button>
+          </Stack>
+        </Box>
+      </Stack>
+    );
+  };
+
+  return (
+    <Box
+      sx={{
+        minHeight: '100svh',
+        bgcolor: PALETTE.ground,
+        position: 'relative',
+        overflowX: 'hidden',
+        pt: { xs: 13, md: 16 },
+        pb: 12,
+        fontFamily: FONT_BODY,
+        backgroundImage: [
+          'radial-gradient(ellipse 75% 50% at 15% 5%, rgba(16, 185, 129, 0.12) 0%, transparent 65%)',
+          'radial-gradient(ellipse 60% 45% at 85% 12%, rgba(217, 119, 6, 0.08) 0%, transparent 60%)',
+        ].join(', '),
+      }}
+    >
+      <Container maxWidth="xl" sx={{ px: { xs: 2, sm: 3, md: 5 } }}>
+        {!unlockedPasscode ? (
+          <Paper
+            elevation={0}
+            component="form"
+            onSubmit={handleUnlock}
+            sx={{
+              ...GLASS_CARD_SX,
+              maxWidth: 460,
+              mx: 'auto',
+              mt: { xs: 2, sm: 5 },
+              p: { xs: 3, sm: 4 },
+              textAlign: 'center',
+              borderRadius: '24px',
+              border: `1.5px solid ${PALETTE.emeraldBorder}`,
+            }}
+          >
+            <Box
+              sx={{
+                width: 56,
+                height: 56,
+                borderRadius: '16px',
+                bgcolor: PALETTE.forest,
+                color: '#FDE68A',
+                display: 'grid',
+                placeItems: 'center',
+                mx: 'auto',
+                mb: 2,
+                border: '1.5px solid rgba(255, 255, 255, 0.18)',
+              }}
+            >
+              <Lock size={24} />
+            </Box>
+
+            <Typography
+              sx={{
+                fontFamily: FONT_DISPLAY,
+                fontWeight: 800,
+                fontSize: '1.55rem',
+                color: PALETTE.ink,
+                letterSpacing: '-0.02em',
+                mb: 0.75,
+              }}
+            >
+              Shortlist Review Desk
+            </Typography>
+            <Typography sx={{ color: PALETTE.inkMuted, fontSize: '0.9rem', lineHeight: 1.55, mb: 3 }}>
+              Private FoodNerve × Darkpore editorial desk for triaging residency writers, inspecting audition videos, and tracking voluntary referrals.
+            </Typography>
+
+            {authError && (
+              <Alert severity="error" sx={{ mb: 2, borderRadius: '12px', textAlign: 'left' }}>
+                {authError}
+              </Alert>
+            )}
+
+            <Box sx={{ mb: 2, textAlign: 'left' }}>
+              <Stack direction="row" spacing={0.75} sx={{ mb: 1, flexWrap: 'wrap', alignItems: 'center' }}>
+                <Typography sx={{ fontSize: '0.76rem', fontWeight: 700, color: PALETTE.inkMuted, mr: 0.5 }}>
+                  Signing in as:
+                </Typography>
+                {['Raphael', 'Adefolami'].map((preset) => {
+                  const active = reviewerName.trim().toLowerCase() === preset.toLowerCase();
+                  return (
+                    <Chip
+                      key={preset}
+                      label={preset}
+                      size="small"
+                      onClick={() => updateReviewerName(preset)}
+                      sx={{
+                        fontFamily: FONT_BODY,
+                        fontWeight: 700,
+                        fontSize: '0.72rem',
+                        cursor: 'pointer',
+                        bgcolor: active ? PALETTE.emeraldGlass : 'rgba(15, 23, 42, 0.04)',
+                        color: active ? PALETTE.forest : PALETTE.inkMuted,
+                        border: `1.5px solid ${active ? PALETTE.emeraldBorder : PALETTE.glassBorder}`,
+                      }}
+                    />
+                  );
+                })}
+              </Stack>
+              <TextField
+                label="Your First Name (shown on public live status)"
+                fullWidth
+                size="small"
+                value={reviewerName}
+                onChange={(e) => updateReviewerName(e.target.value)}
+                slotProps={{ input: { sx: { borderRadius: '13px', fontSize: '15px' } } }}
+              />
+            </Box>
+
+            <TextField
+              type={showPasscode ? 'text' : 'password'}
+              label="Editorial Passcode"
+              fullWidth
+              required
+              autoComplete="current-password"
+              value={passcode}
+              onChange={(e) => setPasscode(e.target.value)}
+              sx={{ mb: 2.2 }}
+              slotProps={{
+                input: {
+                  sx: { borderRadius: '13px', fontSize: '16px' },
+                  endAdornment: (
+                    <InputAdornment position="end">
+                      <IconButton
+                        aria-label={showPasscode ? 'Hide passcode' : 'Show passcode'}
+                        onClick={() => setShowPasscode((prev) => !prev)}
+                        edge="end"
+                      >
+                        {showPasscode ? <EyeOff size={18} /> : <Eye size={18} />}
+                      </IconButton>
+                    </InputAdornment>
+                  ),
+                },
+              }}
+            />
+
+            <Button
+              type="submit"
+              variant="contained"
+              fullWidth
+              disabled={loading}
+              sx={{
+                bgcolor: PALETTE.emerald,
+                color: '#FFFFFF',
+                borderRadius: '13px',
+                py: 1.35,
+                fontFamily: FONT_BODY,
+                fontWeight: 700,
+                fontSize: '0.95rem',
+                textTransform: 'none',
+                boxShadow: '0 8px 22px rgba(5, 150, 105, 0.24)',
+                '&:hover': { bgcolor: PALETTE.forest },
+              }}
+            >
+              {loading ? <CircularProgress size={20} color="inherit" /> : 'Unlock Review Desk'}
+            </Button>
+          </Paper>
+        ) : (
+          <Stack spacing={3}>
+            {/* Top Command Header */}
+            <Stack
+              direction={{ xs: 'column', md: 'row' }}
+              spacing={2}
+              sx={{ justifyContent: 'space-between', alignItems: { xs: 'flex-start', md: 'center' } }}
+            >
+              <Box>
+                <Button
+                  component={Link}
+                  href="/innovations/writers"
+                  startIcon={<ArrowLeft size={15} />}
+                  size="small"
+                  sx={{ color: PALETTE.inkMuted, px: 0, mb: 0.4, textTransform: 'none', fontWeight: 600 }}
+                >
+                  Back to public application page
+                </Button>
+                <Typography
+                  sx={{
+                    fontFamily: FONT_DISPLAY,
+                    fontWeight: 800,
+                    fontSize: { xs: '1.65rem', sm: '2.1rem' },
+                    color: PALETTE.ink,
+                    letterSpacing: '-0.025em',
+                  }}
+                >
+                  Writers Residency Shortlist Desk
+                </Typography>
+              </Box>
+
+              <Stack direction="row" spacing={1.2} useFlexGap sx={{ flexWrap: 'wrap' }}>
+                <Button
+                  variant="outlined"
+                  startIcon={loading ? <CircularProgress size={14} /> : <RefreshCw size={15} />}
+                  disabled={loading}
+                  onClick={() => fetchAdminData(unlockedPasscode, filters, false)}
+                  sx={{
+                    borderRadius: '12px',
+                    borderColor: PALETTE.glassBorderStrong,
+                    borderWidth: '1.5px',
+                    color: PALETTE.ink,
+                    fontWeight: 700,
+                    textTransform: 'none',
+                    bgcolor: 'rgba(255,255,255,0.75)',
+                  }}
+                >
+                  Refresh
+                </Button>
+                <Button
+                  variant="contained"
+                  startIcon={<Download size={15} />}
+                  onClick={exportCsv}
+                  disabled={applications.length === 0}
+                  sx={{
+                    borderRadius: '12px',
+                    bgcolor: PALETTE.emerald,
+                    fontWeight: 700,
+                    textTransform: 'none',
+                    '&:hover': { bgcolor: PALETTE.forest },
+                  }}
+                >
+                  Export CSV
+                </Button>
+                <Button
+                  variant="outlined"
+                  startIcon={<LogOut size={15} />}
+                  onClick={() => {
+                    setUnlockedPasscode(null);
+                    setPasscode('');
+                    setApplications([]);
+                    setReferrals([]);
+                    setStats(null);
+                  }}
+                  sx={{
+                    borderRadius: '12px',
+                    borderColor: PALETTE.glassBorderStrong,
+                    borderWidth: '1.5px',
+                    color: PALETTE.inkMuted,
+                    fontWeight: 700,
+                    textTransform: 'none',
+                  }}
+                >
+                  Lock
+                </Button>
+              </Stack>
+            </Stack>
+
+            {/* KPI Summary Row */}
+            <Grid container spacing={1.8}>
+              {[
+                {
+                  label: 'Completed Apps',
+                  value: String(stats?.completedCount ?? 0),
+                  sub: `${stats?.incompleteCount ?? 0} incomplete (${stats?.incompleteWithEmailCount ?? 0} w/ email)`,
+                  accent: PALETTE.ink,
+                  icon: <Users size={18} color={PALETTE.emerald} />,
+                },
+                {
+                  label: 'Shortlisted',
+                  value: String(stats?.shortlisted ?? 0),
+                  sub: 'Ready for WhatsApp check-in',
+                  accent: PALETTE.emerald,
+                  icon: <Sparkles size={18} color={PALETTE.emerald} />,
+                },
+                {
+                  label: 'Invited / On-Site',
+                  value: String(stats?.invitedOrOnSite ?? 0),
+                  sub: 'Active Ikorodu residency cohort',
+                  accent: PALETTE.forest,
+                  icon: <UserCheck size={18} color={PALETTE.forest} />,
+                },
+                {
+                  label: 'Student vs Staff',
+                  value: `${stats?.studentCount ?? 0} / ${stats?.staffCount ?? 0}`,
+                  sub: 'Student Writers · Staff Writers',
+                  accent: PALETTE.ink,
+                  icon: <Laptop size={18} color={PALETTE.emerald} />,
+                },
+                {
+                  label: 'Ambassador Opt-Ins',
+                  value: String(stats?.ambassadorCount ?? 0),
+                  sub: 'FoodNerve Society campus leads',
+                  accent: PALETTE.amber,
+                  icon: <Award size={18} color={PALETTE.amber} />,
+                },
+                {
+                  label: 'Referral Emails Sent',
+                  value: String(stats?.referralEmailsSent ?? 0),
+                  sub: `${referrals.length} total referrals logged`,
+                  accent: PALETTE.emerald,
+                  icon: <Mail size={18} color={PALETTE.emerald} />,
+                },
+              ].map((kpi) => (
+                <Grid key={kpi.label} size={{ xs: 6, sm: 4, lg: 2 }}>
+                  <Paper
+                    elevation={0}
+                    sx={{
+                      ...GLASS_CARD_SX,
+                      p: 2,
+                      height: '100%',
+                    }}
+                  >
+                    <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 0.8 }}>
+                      <Typography sx={{ fontSize: '0.75rem', fontWeight: 700, color: PALETTE.inkMuted }}>
+                        {kpi.label}
+                      </Typography>
+                      {kpi.icon}
+                    </Stack>
+                    <Typography
+                      sx={{
+                        fontFamily: FONT_DISPLAY,
+                        fontWeight: 800,
+                        fontSize: { xs: '1.45rem', sm: '1.75rem' },
+                        color: kpi.accent,
+                        lineHeight: 1.15,
+                        mb: 0.4,
+                      }}
+                    >
+                      {kpi.value}
+                    </Typography>
+                    <Typography sx={{ fontSize: '0.74rem', color: PALETTE.inkSubtle }}>{kpi.sub}</Typography>
+                  </Paper>
+                </Grid>
+              ))}
+            </Grid>
+
+            {/* Campus Breakdown Interactive Chips */}
+            <Paper
+              elevation={0}
+              sx={{
+                ...GLASS_CARD_SX,
+                px: 2.2,
+                py: 1.4,
+                borderRadius: '16px',
+              }}
+            >
+              <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, color: PALETTE.inkMuted, mr: 0.5 }}>
+                  Campus Breakdown:
+                </Typography>
+                <Chip
+                  label={`All Campuses (${stats?.total ?? applications.length})`}
+                  size="small"
+                  clickable
+                  onClick={() => setFilters((prev) => ({ ...prev, university: '' }))}
+                  sx={{
+                    fontWeight: 700,
+                    bgcolor: !filters.university ? PALETTE.forest : 'rgba(15,23,42,0.05)',
+                    color: !filters.university ? '#FFFFFF' : PALETTE.ink,
+                    border: `1.5px solid ${!filters.university ? PALETTE.forest : PALETTE.glassBorder}`,
+                  }}
+                />
+                {universityBreakdown.map(([uni, count]) => {
+                  const selected = filters.university.toLowerCase() === uni.toLowerCase();
+                  return (
+                    <Chip
+                      key={uni}
+                      label={`${uni}: ${count}`}
+                      size="small"
+                      clickable
+                      onClick={() =>
+                        setFilters((prev) => ({
+                          ...prev,
+                          university: selected ? '' : uni,
+                        }))
+                      }
+                      sx={{
+                        fontWeight: 700,
+                        bgcolor: selected ? PALETTE.emeraldGlass : 'rgba(255,255,255,0.85)',
+                        color: selected ? PALETTE.forest : PALETTE.ink,
+                        border: `1.5px solid ${selected ? PALETTE.emeraldBorder : PALETTE.glassBorder}`,
+                      }}
+                    />
+                  );
+                })}
+              </Stack>
+            </Paper>
+
+            {/* Main Three-Tab Shell */}
+            <Paper elevation={0} sx={{ ...GLASS_CARD_SX, overflow: 'hidden', borderRadius: '22px' }}>
+              <Tabs
+                value={activeTab}
+                onChange={(_, val) => {
+                  setActiveTab(val);
+                  if (filters.status !== 'all') {
+                    setFilters((prev) => ({ ...prev, status: 'all' }));
+                  }
+                }}
+                variant="scrollable"
+                scrollButtons="auto"
+                sx={{
+                  bgcolor: 'rgba(6, 78, 59, 0.04)',
+                  borderBottom: `1.5px solid ${PALETTE.glassBorder}`,
+                  px: 1.5,
+                  '& .MuiTabs-indicator': { bgcolor: PALETTE.emerald, height: 3, borderRadius: '3px 3px 0 0' },
+                  '& .MuiTab-root': {
+                    fontFamily: FONT_BODY,
+                    fontWeight: 700,
+                    textTransform: 'none',
+                    fontSize: '0.92rem',
+                    py: 1.8,
+                    color: PALETTE.inkMuted,
+                    '&.Mui-selected': { color: PALETTE.forest },
+                  },
+                }}
+              >
+                <Tab
+                  value="pipeline"
+                  icon={<Users size={16} />}
+                  iconPosition="start"
+                  label={`Completed (${stats?.completedCount ?? 0})`}
+                />
+                <Tab
+                  value="incomplete"
+                  icon={<Clock size={16} />}
+                  iconPosition="start"
+                  label={`Incomplete Drafts (${stats?.incompleteCount ?? 0})`}
+                />
+                <Tab
+                  value="referrals"
+                  icon={<Mail size={16} />}
+                  iconPosition="start"
+                  label={`Referrals Tracker (${referrals.length})`}
+                />
+              </Tabs>
+
+              {/* TAB 1 & TAB 2: COMPLETED PIPELINE & INCOMPLETE DRAFTS */}
+              {(activeTab === 'pipeline' || activeTab === 'incomplete') && (
+                <Box sx={{ p: { xs: 2, sm: 3 } }}>
+                  {/* Filter & Search Bar */}
+                  <Box
+                    sx={{
+                      p: 2,
+                      mb: 2.5,
+                      borderRadius: '16px',
+                      bgcolor: 'rgba(248, 250, 252, 0.85)',
+                      border: `1.5px solid ${PALETTE.glassBorder}`,
+                    }}
+                  >
+                    <Grid container spacing={1.5} sx={{ alignItems: 'center' }}>
+                      <Grid size={{ xs: 12, md: 4 }}>
+                        <TextField
+                          fullWidth
+                          size="small"
+                          placeholder="Search name, email, school, or prompt..."
+                          value={filters.search}
+                          onChange={(e) => setFilters((prev) => ({ ...prev, search: e.target.value }))}
+                          slotProps={{
+                            input: {
+                              sx: { borderRadius: '12px', bgcolor: '#FFFFFF', fontSize: '16px' },
+                              startAdornment: (
+                                <InputAdornment position="start">
+                                  <Search size={16} color={PALETTE.inkSubtle} />
+                                </InputAdornment>
+                              ),
+                              endAdornment: filters.search ? (
+                                <InputAdornment position="end">
+                                  <IconButton
+                                    aria-label="Clear search"
+                                    size="small"
+                                    onClick={() => setFilters((prev) => ({ ...prev, search: '' }))}
+                                  >
+                                    <X size={14} />
+                                  </IconButton>
+                                </InputAdornment>
+                              ) : undefined,
+                            },
+                          }}
+                        />
+                      </Grid>
+
+                      <Grid size={{ xs: 12, sm: 4, md: 2 }}>
+                        <TextField
+                          select
+                          fullWidth
+                          size="small"
+                          label="Role Track"
+                          value={filters.roleTrack}
+                          onChange={(e) =>
+                            setFilters((prev) => ({
+                              ...prev,
+                              roleTrack: e.target.value as FilterState['roleTrack'],
+                            }))
+                          }
+                          slotProps={{ input: { sx: { borderRadius: '12px', bgcolor: '#FFFFFF', fontSize: '16px' } } }}
+                        >
+                          <MenuItem value="all">All Tracks</MenuItem>
+                          <MenuItem value="student_writer">Student Writer</MenuItem>
+                          <MenuItem value="staff_writer">Staff Writer</MenuItem>
+                        </TextField>
+                      </Grid>
+
+                      <Grid size={{ xs: 12, sm: 4, md: 2 }}>
+                        <TextField
+                          select
+                          fullWidth
+                          size="small"
+                          label="Status"
+                          value={filters.status}
+                          onChange={(e) => setFilters((prev) => ({ ...prev, status: e.target.value }))}
+                          slotProps={{ input: { sx: { borderRadius: '12px', bgcolor: '#FFFFFF', fontSize: '16px' } } }}
+                        >
+                          <MenuItem value="all">All Statuses</MenuItem>
+                          {Object.entries(STATUS_META).map(([key, meta]) => (
+                            <MenuItem key={key} value={key}>
+                              {meta.label}
+                            </MenuItem>
+                          ))}
+                        </TextField>
+                      </Grid>
+
+                      <Grid size={{ xs: 12, sm: 4, md: 2 }}>
+                        <TextField
+                          select
+                          fullWidth
+                          size="small"
+                          label="Planned Duration"
+                          value={filters.duration}
+                          onChange={(e) => setFilters((prev) => ({ ...prev, duration: e.target.value }))}
+                          slotProps={{ input: { sx: { borderRadius: '12px', bgcolor: '#FFFFFF', fontSize: '16px' } } }}
+                        >
+                          <MenuItem value="all">All Durations</MenuItem>
+                          {Object.entries(DURATION_LABELS).map(([key, label]) => (
+                            <MenuItem key={key} value={key}>
+                              {label}
+                            </MenuItem>
+                          ))}
+                        </TextField>
+                      </Grid>
+
+                      <Grid size={{ xs: 12, md: 2 }}>
+                        <TextField
+                          select
+                          fullWidth
+                          size="small"
+                          label="School Filter"
+                          value={filters.university || 'all'}
+                          onChange={(e) =>
+                            setFilters((prev) => ({
+                              ...prev,
+                              university: e.target.value === 'all' ? '' : e.target.value,
+                            }))
+                          }
+                          slotProps={{ input: { sx: { borderRadius: '12px', bgcolor: '#FFFFFF', fontSize: '16px' } } }}
+                        >
+                          <MenuItem value="all">All Schools</MenuItem>
+                          <MenuItem value="UNILAG">UNILAG</MenuItem>
+                          <MenuItem value="LASU">LASU</MenuItem>
+                          <MenuItem value="LASUSTECH">LASUSTECH</MenuItem>
+                          <MenuItem value="other">Other Campuses</MenuItem>
+                          {universityBreakdown
+                            .filter(([uni]) => !['UNILAG', 'LASU', 'LASUSTECH'].includes(uni))
+                            .map(([uni]) => (
+                              <MenuItem key={uni} value={uni}>
+                                {uni}
+                              </MenuItem>
+                            ))}
+                        </TextField>
+                      </Grid>
+
+                      <Grid size={{ xs: 12 }}>
+                        <Stack
+                          direction="row"
+                          spacing={1.5}
+                          sx={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap' }}
+                        >
+                          <FormControlLabel
+                            control={
+                              <Switch
+                                checked={filters.ambassadorOnly}
+                                onChange={(e) =>
+                                  setFilters((prev) => ({ ...prev, ambassadorOnly: e.target.checked }))
+                                }
+                                color="success"
+                              />
+                            }
+                            label={
+                              <Typography sx={{ fontSize: '0.84rem', fontWeight: 700, color: PALETTE.ink }}>
+                                FoodNerve Society Ambassador Opt-Ins Only
+                              </Typography>
+                            }
+                          />
+
+                          {(filters.roleTrack !== 'all' ||
+                            filters.university ||
+                            filters.duration !== 'all' ||
+                            filters.status !== 'all' ||
+                            filters.ambassadorOnly ||
+                            filters.search) && (
+                            <Button
+                              size="small"
+                              startIcon={<Filter size={14} />}
+                              onClick={() => setFilters(DEFAULT_FILTERS)}
+                              sx={{ fontWeight: 700, color: PALETTE.emerald, textTransform: 'none' }}
+                            >
+                              Reset Filters
+                            </Button>
+                          )}
+                        </Stack>
+                      </Grid>
+                    </Grid>
+                  </Box>
+
+                  {/* Split Workbench */}
+                  {applications.length === 0 ? (
+                    <Box
+                      sx={{
+                        py: 7,
+                        px: 3,
+                        textAlign: 'center',
+                        borderRadius: '18px',
+                        bgcolor: 'rgba(248, 250, 252, 0.7)',
+                        border: `1.5px solid ${PALETTE.glassBorder}`,
+                      }}
+                    >
+                      <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: '1.08rem', color: PALETTE.ink, mb: 0.6 }}>
+                        {activeTab === 'incomplete'
+                          ? 'No incomplete drafts match these filters'
+                          : 'No completed writer applications match these filters'}
+                      </Typography>
+                      <Typography sx={{ fontSize: '0.88rem', color: PALETTE.inkMuted }}>
+                        Reset filters or wait for new activity from foodnerve.com/writers.
+                      </Typography>
+                    </Box>
+                  ) : (
+                    <Grid container spacing={2.5} sx={{ alignItems: 'flex-start' }}>
+                      {/* Left Queue */}
+                      <Grid size={{ xs: 12, lg: 4 }}>
+                        <Stack spacing={1.25} sx={{ maxHeight: { lg: '78vh' }, overflowY: { lg: 'auto' }, pr: { lg: 0.5 } }}>
+                          {applications.map((app) => {
+                            const isSelected = app.id === selectedId;
+                            const sMeta = STATUS_META[app.status as WriterApplicationStatus] || STATUS_META.new;
+                            const anyPasted = app.personalAntiAiPasted || app.boyStoryPasted;
+                            return (
+                              <Box
+                                key={app.id}
+                                role="button"
+                                tabIndex={0}
+                                onClick={() => handleSelectApplicant(app.id)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    handleSelectApplicant(app.id);
+                                  }
+                                }}
+                                sx={{
+                                  p: 1.8,
+                                  borderRadius: '16px',
+                                  cursor: 'pointer',
+                                  transition: 'all 160ms ease',
+                                  bgcolor: isSelected ? 'rgba(16, 185, 129, 0.08)' : 'rgba(255, 255, 255, 0.92)',
+                                  border: `1.5px solid ${isSelected ? PALETTE.emerald : PALETTE.glassBorder}`,
+                                  boxShadow: isSelected
+                                    ? '0 6px 20px rgba(5, 150, 105, 0.14)'
+                                    : '0 2px 8px rgba(15, 23, 42, 0.03)',
+                                  '&:hover': {
+                                    borderColor: isSelected ? PALETTE.emerald : PALETTE.emeraldBorder,
+                                  },
+                                }}
+                              >
+                                <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 1, mb: 0.6 }}>
+                                  <Box sx={{ minWidth: 0 }}>
+                                    <Typography
+                                      sx={{
+                                        fontFamily: FONT_DISPLAY,
+                                        fontWeight: 700,
+                                        fontSize: '0.96rem',
+                                        color: PALETTE.ink,
+                                        overflow: 'hidden',
+                                        textOverflow: 'ellipsis',
+                                        whiteSpace: 'nowrap',
+                                      }}
+                                    >
+                                      {app.fullName || 'Unnamed Draft'}
+                                    </Typography>
+                                    <Typography sx={{ fontSize: '0.78rem', color: PALETTE.inkMuted }}>
+                                      {app.isCompleted
+                                        ? `${app.university || '—'} · ${app.academicLevel || '—'}`
+                                        : `Stopped on Page ${app.currentPage}/4 · ${app.university || app.email || 'In progress'}`}
+                                    </Typography>
+                                  </Box>
+                                  <Chip
+                                    label={sMeta.label}
+                                    size="small"
+                                    sx={{
+                                      height: 22,
+                                      fontSize: '0.68rem',
+                                      fontWeight: 700,
+                                      bgcolor: sMeta.bg,
+                                      color: sMeta.color,
+                                      border: `1.5px solid ${sMeta.border}`,
+                                    }}
+                                  />
+                                </Stack>
+
+                                <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center', mt: 1 }}>
+                                  {app.roleTrack && (
+                                    <Chip
+                                      label={app.roleTrack === 'staff_writer' ? 'Staff' : 'Student'}
+                                      size="small"
+                                      sx={{ height: 21, fontSize: '0.68rem', fontWeight: 700 }}
+                                    />
+                                  )}
+                                  {app.plannedDuration && (
+                                    <Chip
+                                      label={DURATION_LABELS[app.plannedDuration] || app.plannedDuration}
+                                      size="small"
+                                      sx={{ height: 21, fontSize: '0.68rem', fontWeight: 600 }}
+                                    />
+                                  )}
+                                  {!app.isCompleted && (
+                                    <Chip
+                                      label={
+                                        app.reminderCount > 0
+                                          ? `Reminded (${app.reminderCount}×)`
+                                          : app.email
+                                            ? 'Email saved'
+                                            : 'No email yet'
+                                      }
+                                      size="small"
+                                      sx={{
+                                        height: 21,
+                                        fontSize: '0.68rem',
+                                        fontWeight: 700,
+                                        bgcolor: app.email ? PALETTE.amberGlass : 'rgba(100, 116, 139, 0.12)',
+                                        color: app.email ? '#92400E' : PALETTE.inkSubtle,
+                                      }}
+                                    />
+                                  )}
+                                  {app.rating ? (
+                                    <Chip
+                                      icon={<Star size={11} fill={PALETTE.amber} color={PALETTE.amber} />}
+                                      label={`${app.rating}/5`}
+                                      size="small"
+                                      sx={{
+                                        height: 21,
+                                        fontSize: '0.68rem',
+                                        fontWeight: 700,
+                                        bgcolor: PALETTE.amberGlass,
+                                        color: '#92400E',
+                                      }}
+                                    />
+                                  ) : null}
+                                  {anyPasted && (
+                                    <Tooltip title="At least one essay prompt detected paste activity">
+                                      <Chip
+                                        label="Pasted Flag"
+                                        size="small"
+                                        sx={{
+                                          height: 21,
+                                          fontSize: '0.68rem',
+                                          fontWeight: 700,
+                                          bgcolor: PALETTE.amberGlass,
+                                          color: '#B45309',
+                                        }}
+                                      />
+                                    </Tooltip>
+                                  )}
+                                  {app.interestedAmbassador && (
+                                    <Chip
+                                      label="Ambassador"
+                                      size="small"
+                                      sx={{
+                                        height: 21,
+                                        fontSize: '0.68rem',
+                                        fontWeight: 700,
+                                        bgcolor: PALETTE.emeraldGlass,
+                                        color: PALETTE.forest,
+                                      }}
+                                    />
+                                  )}
+                                </Stack>
+                              </Box>
+                            );
+                          })}
+                        </Stack>
+                      </Grid>
+
+                      {/* Right Detail Panel (Desktop) */}
+                      {isDesktop && selectedApplicant && (
+                        <Grid size={{ lg: 8 }}>{renderApplicantDetail(selectedApplicant)}</Grid>
+                      )}
+                    </Grid>
+                  )}
+                </Box>
+              )}
+
+              {/* TAB 2: REFERRALS TRACKER */}
+              {activeTab === 'referrals' && (
+                <Box sx={{ p: { xs: 2, sm: 3 } }}>
+                  <Stack
+                    direction={{ xs: 'column', sm: 'row' }}
+                    spacing={1.5}
+                    sx={{ justifyContent: 'space-between', alignItems: { xs: 'stretch', sm: 'center' }, mb: 2.5 }}
+                  >
+                    <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+                      <Chip
+                        label={`Total Logged: ${referrals.length}`}
+                        size="small"
+                        sx={{ fontWeight: 700, bgcolor: 'rgba(15,23,42,0.06)', border: `1.5px solid ${PALETTE.glassBorder}` }}
+                      />
+                      <Chip
+                        label={`Emails Sent: ${referrals.filter((r) => r.inviteStatus === 'email_sent').length}`}
+                        size="small"
+                        sx={{
+                          fontWeight: 700,
+                          bgcolor: PALETTE.emeraldGlass,
+                          color: PALETTE.forest,
+                          border: `1.5px solid ${PALETTE.emeraldBorder}`,
+                        }}
+                      />
+                      <Chip
+                        label={`Recorded Only: ${referrals.filter((r) => r.inviteStatus !== 'email_sent').length}`}
+                        size="small"
+                        sx={{
+                          fontWeight: 700,
+                          bgcolor: PALETTE.amberGlass,
+                          color: '#92400E',
+                          border: `1.5px solid ${PALETTE.amberBorder}`,
+                        }}
+                      />
+                    </Stack>
+
+                    <TextField
+                      size="small"
+                      placeholder="Search friend or referrer..."
+                      value={referralSearch}
+                      onChange={(e) => setReferralSearch(e.target.value)}
+                      sx={{ minWidth: { sm: 260 } }}
+                      slotProps={{
+                        input: {
+                          sx: { borderRadius: '12px', fontSize: '16px' },
+                          startAdornment: (
+                            <InputAdornment position="start">
+                              <Search size={15} color={PALETTE.inkSubtle} />
+                            </InputAdornment>
+                          ),
+                        },
+                      }}
+                    />
+                  </Stack>
+
+                  {filteredReferrals.length === 0 ? (
+                    <Box
+                      sx={{
+                        py: 6,
+                        textAlign: 'center',
+                        borderRadius: '16px',
+                        bgcolor: 'rgba(248, 250, 252, 0.7)',
+                        border: `1.5px solid ${PALETTE.glassBorder}`,
+                      }}
+                    >
+                      <Typography sx={{ color: PALETTE.inkMuted, fontWeight: 600 }}>
+                        No friend referrals recorded yet.
+                      </Typography>
+                    </Box>
+                  ) : (
+                    <TableContainer
+                      sx={{
+                        borderRadius: '16px',
+                        border: `1.5px solid ${PALETTE.glassBorder}`,
+                        bgcolor: '#FFFFFF',
+                      }}
+                    >
+                      <Table size="small">
+                        <TableHead>
+                          <TableRow sx={{ bgcolor: 'rgba(6, 78, 59, 0.04)' }}>
+                            {['Friend Name', 'WhatsApp', 'Email', 'Referred By', 'Invite Status', 'Timestamp'].map((col) => (
+                              <TableCell
+                                key={col}
+                                sx={{
+                                  fontFamily: FONT_BODY,
+                                  fontWeight: 800,
+                                  fontSize: '0.76rem',
+                                  color: PALETTE.inkMuted,
+                                  py: 1.5,
+                                }}
+                              >
+                                {col}
+                              </TableCell>
+                            ))}
+                          </TableRow>
+                        </TableHead>
+                        <TableBody>
+                          {filteredReferrals.map((ref) => {
+                            const emailSent = ref.inviteStatus === 'email_sent';
+                            const hasWa = Boolean(ref.friendWhatsapp && formatWhatsappWaMe(ref.friendWhatsapp));
+                            return (
+                              <TableRow key={ref.id} hover>
+                                <TableCell sx={{ fontWeight: 700, color: PALETTE.ink }}>{ref.friendName}</TableCell>
+                                <TableCell>
+                                  {hasWa ? (
+                                    <Button
+                                      component="a"
+                                      href={buildReferralPingLink(ref)}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      size="small"
+                                      startIcon={<MessageCircle size={13} />}
+                                      sx={{
+                                        borderRadius: '9px',
+                                        bgcolor: PALETTE.emeraldGlass,
+                                        color: PALETTE.forest,
+                                        border: `1.5px solid ${PALETTE.emeraldBorder}`,
+                                        fontWeight: 700,
+                                        fontSize: '0.74rem',
+                                        textTransform: 'none',
+                                        px: 1.2,
+                                      }}
+                                    >
+                                      {ref.friendWhatsapp}
+                                    </Button>
+                                  ) : (
+                                    <Typography sx={{ fontSize: '0.8rem', color: PALETTE.inkSubtle }}>—</Typography>
+                                  )}
+                                </TableCell>
+                                <TableCell sx={{ fontSize: '0.82rem', color: PALETTE.ink }}>
+                                  {ref.friendEmail || '—'}
+                                </TableCell>
+                                <TableCell>
+                                  <Typography sx={{ fontSize: '0.82rem', fontWeight: 700, color: PALETTE.ink }}>
+                                    {ref.referrerName}
+                                  </Typography>
+                                  {ref.referrerEmail && (
+                                    <Typography sx={{ fontSize: '0.73rem', color: PALETTE.inkSubtle }}>
+                                      {ref.referrerEmail}
+                                    </Typography>
+                                  )}
+                                </TableCell>
+                                <TableCell>
+                                  <Chip
+                                    icon={emailSent ? <Check size={12} /> : <Clock size={12} />}
+                                    label={emailSent ? 'email_sent' : ref.inviteStatus || 'recorded'}
+                                    size="small"
+                                    sx={{
+                                      fontSize: '0.72rem',
+                                      fontWeight: 700,
+                                      bgcolor: emailSent ? PALETTE.emeraldGlass : 'rgba(100, 116, 139, 0.10)',
+                                      color: emailSent ? PALETTE.forest : PALETTE.inkMuted,
+                                      border: `1.5px solid ${emailSent ? PALETTE.emeraldBorder : PALETTE.glassBorder}`,
+                                    }}
+                                  />
+                                </TableCell>
+                                <TableCell sx={{ fontSize: '0.78rem', color: PALETTE.inkMuted, whiteSpace: 'nowrap' }}>
+                                  {formatDateTime(ref.emailSentAt || ref.createdAt)}
+                                </TableCell>
+                              </TableRow>
+                            );
+                          })}
+                        </TableBody>
+                      </Table>
+                    </TableContainer>
+                  )}
+                </Box>
+              )}
+            </Paper>
+          </Stack>
+        )}
+      </Container>
+
+      {/* Mobile / Tablet Slide-over Detail Drawer */}
+      <Drawer
+        anchor="right"
+        open={!isDesktop && mobileDrawerOpen && Boolean(selectedApplicant)}
+        onClose={() => setMobileDrawerOpen(false)}
+        slotProps={{
+          paper: {
+            sx: {
+              width: { xs: '100%', sm: 560 },
+              p: { xs: 2, sm: 3 },
+              bgcolor: PALETTE.ground,
+            },
+          },
+        }}
+      >
+        <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
+          <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: '1.1rem', color: PALETTE.ink }}>
+            Applicant Review
+          </Typography>
+          <IconButton aria-label="Close applicant detail" onClick={() => setMobileDrawerOpen(false)}>
+            <X size={20} />
+          </IconButton>
+        </Stack>
+        {selectedApplicant && renderApplicantDetail(selectedApplicant)}
+      </Drawer>
+    </Box>
+  );
+}

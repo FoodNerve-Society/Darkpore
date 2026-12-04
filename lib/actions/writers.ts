@@ -1,0 +1,1621 @@
+'use server';
+
+import crypto from 'crypto';
+import { revalidatePath } from 'next/cache';
+import { Resend } from 'resend';
+import { prisma } from '@/lib/db/client';
+import WriterReferralEmail from '@/emails/WriterReferralEmail';
+
+export type WriterRoleTrack = 'student_writer' | 'staff_writer';
+
+export type WriterPlannedDuration =
+  | '1_week'
+  | '2_weeks'
+  | '3_weeks'
+  | '4_weeks'
+  | '4_plus_weeks';
+
+export type WriterApplicationStatus =
+  | 'draft'
+  | 'new'
+  | 'reviewing'
+  | 'shortlisted'
+  | 'invited'
+  | 'on_site'
+  | 'retained'
+  | 'rejected';
+
+export interface WriterReferralInput {
+  friendName: string;
+  friendWhatsapp?: string;
+  friendEmail?: string;
+  inviteStatus?: string;
+}
+
+export interface WriterConfirmedPerks {
+  weeklyPayFriday: boolean;
+  onsiteIkoroduWeekendsFree: boolean;
+  sharedFlatSolarStarlink: boolean;
+  selfCateredKitchen: boolean;
+  bookSprintToRetainedAndAmbassador: boolean;
+}
+
+export interface SubmitWriterApplicationInput {
+  applicationId?: string;
+  draftToken?: string;
+  roleTrack: WriterRoleTrack;
+  fullName: string;
+  email: string;
+  whatsappPhone: string;
+  dateOfBirth: string;
+  gender: string;
+  university: string;
+  academicLevel: string;
+  fieldOfStudy: string;
+  lastCgpa?: string;
+  interestedAmbassador: boolean;
+  collaborationScore: number;
+  hasLaptop: boolean;
+  availableStartDate: string;
+  plannedDuration: WriterPlannedDuration;
+  flatmateOk: boolean;
+  personalAntiAiText: string;
+  personalAntiAiPasted: boolean;
+  boyStoryText: string;
+  boyStoryPasted: boolean;
+  aiFounderSearchText: string;
+  videoMethod: 'r2_upload' | 'google_drive' | 'external_link';
+  videoUrl: string;
+  schoolAgeProofUrl: string;
+  confirmedPerks: WriterConfirmedPerks;
+  referrals?: WriterReferralInput[];
+}
+
+export interface SaveWriterDraftInput {
+  applicationId?: string;
+  draftToken?: string;
+  currentPage?: number;
+  roleTrack?: WriterRoleTrack | '';
+  fullName?: string;
+  email?: string;
+  whatsappPhone?: string;
+  dateOfBirth?: string;
+  gender?: string;
+  university?: string;
+  academicLevel?: string;
+  fieldOfStudy?: string;
+  lastCgpa?: string;
+  interestedAmbassador?: boolean;
+  collaborationScore?: number | null;
+  hasLaptop?: boolean | null;
+  availableStartDate?: string;
+  plannedDuration?: WriterPlannedDuration | '';
+  flatmateOk?: boolean | null;
+  personalAntiAiText?: string;
+  personalAntiAiPasted?: boolean;
+  boyStoryText?: string;
+  boyStoryPasted?: boolean;
+  aiFounderSearchText?: string;
+  videoMethod?: 'r2_upload' | 'google_drive' | 'external_link' | '';
+  videoUrl?: string;
+  schoolAgeProofUrl?: string;
+  confirmedPerks?: WriterConfirmedPerks;
+}
+
+export interface WriterDraftData {
+  roleTrack: WriterRoleTrack | '';
+  fullName: string;
+  email: string;
+  whatsappPhone: string;
+  dateOfBirth: string;
+  gender: string;
+  university: string;
+  academicLevel: string;
+  fieldOfStudy: string;
+  lastCgpa: string;
+  interestedAmbassador: boolean;
+  collaborationScore: number | null;
+  hasLaptop: boolean | null;
+  availableStartDate: string;
+  plannedDuration: WriterPlannedDuration | '';
+  flatmateOk: boolean | null;
+  personalAntiAiText: string;
+  personalAntiAiPasted: boolean;
+  boyStoryText: string;
+  boyStoryPasted: boolean;
+  aiFounderSearchText: string;
+  videoMethod: 'r2_upload' | 'google_drive' | 'external_link' | '';
+  videoUrl: string;
+  schoolAgeProofUrl: string;
+  confirmedPerks: WriterConfirmedPerks;
+  currentPage: number;
+  updatedAt: string;
+}
+
+export interface WriterReferralRecord {
+  id: string;
+  applicationId: string | null;
+  referrerName: string;
+  referrerEmail: string | null;
+  friendName: string;
+  friendWhatsapp: string | null;
+  friendEmail: string | null;
+  inviteStatus: string;
+  emailSentAt: string | null;
+  createdAt: string;
+}
+
+export interface WriterApplicationRecord {
+  id: string;
+  roleTrack: WriterRoleTrack | '';
+  fullName: string;
+  email: string;
+  whatsappPhone: string;
+  dateOfBirth: string;
+  gender: string;
+  university: string;
+  academicLevel: string;
+  fieldOfStudy: string;
+  lastCgpa: string | null;
+  interestedAmbassador: boolean;
+  collaborationScore: number | null;
+  hasLaptop: boolean | null;
+  availableStartDate: string;
+  plannedDuration: WriterPlannedDuration | '';
+  flatmateOk: boolean | null;
+  personalAntiAiText: string;
+  personalAntiAiPasted: boolean;
+  boyStoryText: string;
+  boyStoryPasted: boolean;
+  aiFounderSearchText: string;
+  videoMethod: 'r2_upload' | 'google_drive' | 'external_link' | '';
+  videoUrl: string;
+  schoolAgeProofUrl: string;
+  confirmedPerks: WriterConfirmedPerks;
+  status: WriterApplicationStatus;
+  isCompleted: boolean;
+  submittedAt: string | null;
+  currentPage: number;
+  reminderSentAt: string | null;
+  reminderCount: number;
+  rating: number | null;
+  internalNotes: string | null;
+  referrals: WriterReferralRecord[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WriterAdminStats {
+  total: number;
+  completedCount: number;
+  incompleteCount: number;
+  incompleteWithEmailCount: number;
+  shortlisted: number;
+  invitedOrOnSite: number;
+  studentCount: number;
+  staffCount: number;
+  ambassadorCount: number;
+  referralEmailsSent: number;
+  byUniversity: Record<string, number>;
+}
+
+const VALID_ROLE_TRACKS = new Set<WriterRoleTrack>([
+  'student_writer',
+  'staff_writer',
+]);
+
+const VALID_PLANNED_DURATIONS = new Set<WriterPlannedDuration>([
+  '1_week',
+  '2_weeks',
+  '3_weeks',
+  '4_weeks',
+  '4_plus_weeks',
+]);
+
+const VALID_VIDEO_METHODS = new Set<
+  'r2_upload' | 'google_drive' | 'external_link'
+>([
+  'r2_upload',
+  'google_drive',
+  'external_link',
+]);
+
+const VALID_STATUSES = new Set<WriterApplicationStatus>([
+  'draft',
+  'new',
+  'reviewing',
+  'shortlisted',
+  'invited',
+  'on_site',
+  'retained',
+  'rejected',
+]);
+
+const DEFAULT_PERKS: WriterConfirmedPerks = {
+  weeklyPayFriday: false,
+  onsiteIkoroduWeekendsFree: false,
+  sharedFlatSolarStarlink: false,
+  selfCateredKitchen: false,
+  bookSprintToRetainedAndAmbassador: false,
+};
+
+function getWritersAdminPasscode(): string {
+  return (
+    process.env.WRITERS_ADMIN_PASSCODE?.trim() ||
+    process.env.BOOK_STUDIO_PASSCODE?.trim() ||
+    'darkpore-author'
+  );
+}
+
+function isValidEmail(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+function countWords(text: string): number {
+  return text.trim().split(/\s+/).filter(Boolean).length;
+}
+
+function safeParsePerks(raw: string | null | undefined): WriterConfirmedPerks {
+  if (!raw) return { ...DEFAULT_PERKS };
+  try {
+    const parsed = JSON.parse(raw) as Partial<WriterConfirmedPerks>;
+    return {
+      weeklyPayFriday: Boolean(parsed.weeklyPayFriday),
+      onsiteIkoroduWeekendsFree: Boolean(parsed.onsiteIkoroduWeekendsFree),
+      sharedFlatSolarStarlink: Boolean(parsed.sharedFlatSolarStarlink),
+      selfCateredKitchen: Boolean(parsed.selfCateredKitchen),
+      bookSprintToRetainedAndAmbassador: Boolean(
+        parsed.bookSprintToRetainedAndAmbassador
+      ),
+    };
+  } catch {
+    return { ...DEFAULT_PERKS };
+  }
+}
+
+function serializeReferral(row: {
+  id: string;
+  applicationId: string | null;
+  referrerName: string;
+  referrerEmail: string | null;
+  friendName: string;
+  friendWhatsapp: string | null;
+  friendEmail: string | null;
+  inviteStatus: string;
+  emailSentAt: Date | null;
+  createdAt: Date;
+}): WriterReferralRecord {
+  return {
+    id: row.id,
+    applicationId: row.applicationId,
+    referrerName: row.referrerName,
+    referrerEmail: row.referrerEmail,
+    friendName: row.friendName,
+    friendWhatsapp: row.friendWhatsapp,
+    friendEmail: row.friendEmail,
+    inviteStatus: row.inviteStatus,
+    emailSentAt: row.emailSentAt ? row.emailSentAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export interface WritersLiveStatus {
+  totalCount: number;
+  shortlistedCount: number;
+  lastSubmittedAt: string | null;
+  lastReviewerName: string | null;
+  lastReviewedAt: string | null;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function toWaNumber(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (digits.startsWith('0') && digits.length === 11) return `234${digits.slice(1)}`;
+  if (digits.length === 10 && /^[789]/.test(digits)) return `234${digits}`;
+  return digits;
+}
+
+export async function getWritersLiveStatus(): Promise<WritersLiveStatus> {
+  try {
+    const [totalCount, shortlistedCount, latest, reviewActivity] = await Promise.all([
+      prisma.writerApplication.count({
+        where: { isCompleted: true },
+      }),
+      prisma.writerApplication.count({
+        where: {
+          isCompleted: true,
+          status: { in: ['shortlisted', 'invited', 'on_site', 'retained'] },
+        },
+      }),
+      prisma.writerApplication.findFirst({
+        where: { isCompleted: true },
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true },
+      }),
+      prisma.writerReviewActivity.findUnique({
+        where: { id: 'latest' },
+        select: { reviewerFirstName: true, viewedAt: true },
+      }),
+    ]);
+    return {
+      totalCount,
+      shortlistedCount,
+      lastSubmittedAt: latest?.createdAt ? latest.createdAt.toISOString() : null,
+      lastReviewerName: reviewActivity?.reviewerFirstName || null,
+      lastReviewedAt: reviewActivity?.viewedAt ? reviewActivity.viewedAt.toISOString() : null,
+    };
+  } catch {
+    return {
+      totalCount: 0,
+      shortlistedCount: 0,
+      lastSubmittedAt: null,
+      lastReviewerName: null,
+      lastReviewedAt: null,
+    };
+  }
+}
+
+function buildDraftPayload(input: SaveWriterDraftInput) {
+  const roleTrack =
+    input.roleTrack && VALID_ROLE_TRACKS.has(input.roleTrack as WriterRoleTrack)
+      ? input.roleTrack
+      : '';
+  const fullName = (input.fullName || '').trim();
+  const email = (input.email || '').trim().toLowerCase();
+  const whatsappPhone = (input.whatsappPhone || '').trim();
+  const dateOfBirth = (input.dateOfBirth || '').trim();
+  const gender = (input.gender || '').trim();
+  const university = (input.university || '').trim();
+  const academicLevel = (input.academicLevel || '').trim();
+  const fieldOfStudy = (input.fieldOfStudy || '').trim();
+  const lastCgpa = (input.lastCgpa || '').trim() || null;
+  const availableStartDate = (input.availableStartDate || '').trim();
+  const plannedDuration =
+    input.plannedDuration &&
+    VALID_PLANNED_DURATIONS.has(input.plannedDuration as WriterPlannedDuration)
+      ? input.plannedDuration
+      : '';
+  const personalAntiAiText = (input.personalAntiAiText || '').trim();
+  const boyStoryText = (input.boyStoryText || '').trim();
+  const aiFounderSearchText = (input.aiFounderSearchText || '').trim();
+  const videoMethod =
+    input.videoMethod &&
+    VALID_VIDEO_METHODS.has(
+      input.videoMethod as 'r2_upload' | 'google_drive' | 'external_link'
+    )
+      ? input.videoMethod
+      : '';
+  const videoUrl = (input.videoUrl || '').trim();
+  const schoolAgeProofUrl = (input.schoolAgeProofUrl || '').trim();
+
+  let collaborationScore: number | null = null;
+  if (
+    input.collaborationScore !== null &&
+    input.collaborationScore !== undefined
+  ) {
+    const rounded = Math.round(Number(input.collaborationScore));
+    if (Number.isFinite(rounded) && rounded >= 1 && rounded <= 10) {
+      collaborationScore = rounded;
+    }
+  }
+
+  const hasLaptop =
+    typeof input.hasLaptop === 'boolean' ? input.hasLaptop : null;
+  const flatmateOk =
+    typeof input.flatmateOk === 'boolean' ? input.flatmateOk : null;
+
+  const rawPage = Number(input.currentPage);
+  const currentPage = Number.isFinite(rawPage)
+    ? Math.min(4, Math.max(1, Math.round(rawPage)))
+    : 1;
+
+  const perks: WriterConfirmedPerks = {
+    weeklyPayFriday: Boolean(input.confirmedPerks?.weeklyPayFriday),
+    onsiteIkoroduWeekendsFree: Boolean(
+      input.confirmedPerks?.onsiteIkoroduWeekendsFree
+    ),
+    sharedFlatSolarStarlink: Boolean(
+      input.confirmedPerks?.sharedFlatSolarStarlink
+    ),
+    selfCateredKitchen: Boolean(input.confirmedPerks?.selfCateredKitchen),
+    bookSprintToRetainedAndAmbassador: Boolean(
+      input.confirmedPerks?.bookSprintToRetainedAndAmbassador
+    ),
+  };
+
+  return {
+    roleTrack,
+    fullName,
+    email,
+    whatsappPhone,
+    dateOfBirth,
+    gender,
+    university,
+    academicLevel,
+    fieldOfStudy,
+    lastCgpa,
+    interestedAmbassador: Boolean(input.interestedAmbassador),
+    collaborationScore,
+    hasLaptop,
+    availableStartDate,
+    plannedDuration,
+    flatmateOk,
+    personalAntiAiText,
+    personalAntiAiPasted: Boolean(input.personalAntiAiPasted),
+    boyStoryText,
+    boyStoryPasted: Boolean(input.boyStoryPasted),
+    aiFounderSearchText,
+    videoMethod,
+    videoUrl,
+    schoolAgeProofUrl,
+    confirmedPerksJson: JSON.stringify(perks),
+    currentPage,
+    perks,
+  };
+}
+
+export async function saveWriterApplicationDraft(
+  input: SaveWriterDraftInput
+): Promise<{
+  success: boolean;
+  applicationId?: string;
+  draftToken?: string;
+  savedAt?: string;
+  alreadyCompleted?: boolean;
+  error?: string;
+}> {
+  try {
+    const payload = buildDraftPayload(input);
+    const { perks, ...dbData } = payload;
+
+    const cleanId = (input.applicationId || '').trim();
+    const cleanToken = (input.draftToken || '').trim();
+
+    if (cleanId && cleanToken) {
+      const existing = await prisma.writerApplication.findUnique({
+        where: { id: cleanId },
+        select: { id: true, draftToken: true, isCompleted: true },
+      });
+
+      if (existing && existing.draftToken === cleanToken) {
+        if (existing.isCompleted) {
+          return {
+            success: false,
+            alreadyCompleted: true,
+            applicationId: existing.id,
+          };
+        }
+
+        const updated = await prisma.writerApplication.update({
+          where: { id: existing.id },
+          data: {
+            ...dbData,
+            status: 'draft',
+            isCompleted: false,
+          },
+          select: { id: true, draftToken: true, updatedAt: true },
+        });
+
+        return {
+          success: true,
+          applicationId: updated.id,
+          draftToken: updated.draftToken || cleanToken,
+          savedAt: updated.updatedAt.toISOString(),
+        };
+      }
+    }
+
+    const hasAnyContent =
+      Boolean(dbData.roleTrack) ||
+      Boolean(dbData.fullName) ||
+      Boolean(dbData.email) ||
+      Boolean(dbData.whatsappPhone) ||
+      Boolean(dbData.dateOfBirth) ||
+      Boolean(dbData.gender) ||
+      Boolean(dbData.university) ||
+      Boolean(dbData.academicLevel) ||
+      Boolean(dbData.fieldOfStudy) ||
+      Boolean(dbData.lastCgpa) ||
+      dbData.interestedAmbassador ||
+      dbData.collaborationScore !== null ||
+      dbData.hasLaptop !== null ||
+      Boolean(dbData.availableStartDate) ||
+      Boolean(dbData.plannedDuration) ||
+      dbData.flatmateOk !== null ||
+      Boolean(dbData.personalAntiAiText) ||
+      Boolean(dbData.boyStoryText) ||
+      Boolean(dbData.aiFounderSearchText) ||
+      Boolean(dbData.videoUrl) ||
+      Boolean(dbData.schoolAgeProofUrl) ||
+      Object.values(perks).some(Boolean);
+
+    if (!hasAnyContent) {
+      return { success: false, error: 'Nothing to save yet.' };
+    }
+
+    const generatedToken = crypto.randomBytes(16).toString('hex');
+    const created = await prisma.writerApplication.create({
+      data: {
+        ...dbData,
+        status: 'draft',
+        isCompleted: false,
+        draftToken: generatedToken,
+      },
+      select: { id: true, draftToken: true, updatedAt: true },
+    });
+
+    revalidatePath('/innovations/writers/review');
+
+    return {
+      success: true,
+      applicationId: created.id,
+      draftToken: created.draftToken || generatedToken,
+      savedAt: created.updatedAt.toISOString(),
+    };
+  } catch (error) {
+    console.error('Error saving writer application draft:', error);
+    return {
+      success: false,
+      error: 'Unable to save draft progress right now.',
+    };
+  }
+}
+
+export async function getWriterApplicationDraft(
+  applicationId: string,
+  draftToken: string
+): Promise<
+  | { found: false }
+  | {
+      found: true;
+      isCompleted: true;
+      applicationId: string;
+      fullName: string;
+      whatsappPhone: string;
+    }
+  | {
+      found: true;
+      isCompleted: false;
+      applicationId: string;
+      draft: WriterDraftData;
+    }
+> {
+  try {
+    const cleanId = (applicationId || '').trim();
+    const cleanToken = (draftToken || '').trim();
+    if (!cleanId || !cleanToken) return { found: false };
+
+    const row = await prisma.writerApplication.findUnique({
+      where: { id: cleanId },
+    });
+
+    if (!row || !row.draftToken || row.draftToken !== cleanToken) {
+      return { found: false };
+    }
+
+    if (row.isCompleted) {
+      return {
+        found: true,
+        isCompleted: true,
+        applicationId: row.id,
+        fullName: row.fullName,
+        whatsappPhone: row.whatsappPhone,
+      };
+    }
+
+    return {
+      found: true,
+      isCompleted: false,
+      applicationId: row.id,
+      draft: {
+        roleTrack: (VALID_ROLE_TRACKS.has(row.roleTrack as WriterRoleTrack)
+          ? row.roleTrack
+          : '') as WriterRoleTrack | '',
+        fullName: row.fullName,
+        email: row.email,
+        whatsappPhone: row.whatsappPhone,
+        dateOfBirth: row.dateOfBirth,
+        gender: row.gender,
+        university: row.university,
+        academicLevel: row.academicLevel,
+        fieldOfStudy: row.fieldOfStudy,
+        lastCgpa: row.lastCgpa || '',
+        interestedAmbassador: row.interestedAmbassador,
+        collaborationScore: row.collaborationScore,
+        hasLaptop: row.hasLaptop,
+        availableStartDate: row.availableStartDate,
+        plannedDuration: (VALID_PLANNED_DURATIONS.has(
+          row.plannedDuration as WriterPlannedDuration
+        )
+          ? row.plannedDuration
+          : '') as WriterPlannedDuration | '',
+        flatmateOk: row.flatmateOk,
+        personalAntiAiText: row.personalAntiAiText,
+        personalAntiAiPasted: row.personalAntiAiPasted,
+        boyStoryText: row.boyStoryText,
+        boyStoryPasted: row.boyStoryPasted,
+        aiFounderSearchText: row.aiFounderSearchText,
+        videoMethod: (VALID_VIDEO_METHODS.has(
+          row.videoMethod as 'r2_upload' | 'google_drive' | 'external_link'
+        )
+          ? row.videoMethod
+          : '') as 'r2_upload' | 'google_drive' | 'external_link' | '',
+        videoUrl: row.videoUrl,
+        schoolAgeProofUrl: row.schoolAgeProofUrl,
+        confirmedPerks: safeParsePerks(row.confirmedPerksJson),
+        currentPage: Math.min(4, Math.max(1, row.currentPage || 1)),
+        updatedAt: row.updatedAt.toISOString(),
+      },
+    };
+  } catch (error) {
+    console.error('Error loading writer application draft:', error);
+    return { found: false };
+  }
+}
+
+export async function submitWriterApplication(
+  input: SubmitWriterApplicationInput
+): Promise<{ success: boolean; applicationId?: string; error?: string }> {
+  try {
+    const roleTrack = input.roleTrack;
+    if (!VALID_ROLE_TRACKS.has(roleTrack)) {
+      return { success: false, error: 'Please select a valid role track.' };
+    }
+
+    const fullName = (input.fullName || '').trim();
+    const email = (input.email || '').trim().toLowerCase();
+    const whatsappPhone = (input.whatsappPhone || '').trim();
+    const dateOfBirth = (input.dateOfBirth || '').trim();
+    const gender = (input.gender || '').trim();
+    const university = (input.university || '').trim();
+    const academicLevel = (input.academicLevel || '').trim();
+    const fieldOfStudy = (input.fieldOfStudy || '').trim();
+    const lastCgpa = (input.lastCgpa || '').trim() || null;
+    const availableStartDate = (input.availableStartDate || '').trim();
+    const plannedDuration = input.plannedDuration;
+    const personalAntiAiText = (input.personalAntiAiText || '').trim();
+    const boyStoryText = (input.boyStoryText || '').trim();
+    const aiFounderSearchText = (input.aiFounderSearchText || '').trim();
+    const videoMethod = input.videoMethod;
+    const videoUrl = (input.videoUrl || '').trim();
+    const schoolAgeProofUrl = (input.schoolAgeProofUrl || '').trim();
+
+    if (
+      !fullName ||
+      !email ||
+      !whatsappPhone ||
+      !dateOfBirth ||
+      !gender ||
+      !university ||
+      !academicLevel ||
+      !fieldOfStudy ||
+      !availableStartDate
+    ) {
+      return {
+        success: false,
+        error: 'Please complete all required profile and schedule fields.',
+      };
+    }
+
+    if (!isValidEmail(email)) {
+      return { success: false, error: 'Please enter a valid email address.' };
+    }
+
+    if (!VALID_PLANNED_DURATIONS.has(plannedDuration)) {
+      return {
+        success: false,
+        error: 'Please select a valid planned residency duration.',
+      };
+    }
+
+    if (typeof input.hasLaptop !== 'boolean' || typeof input.flatmateOk !== 'boolean') {
+      return {
+        success: false,
+        error: 'Please answer all required yes/no readiness questions.',
+      };
+    }
+
+    const collaborationScore = Math.round(Number(input.collaborationScore));
+    if (
+      !Number.isFinite(collaborationScore) ||
+      collaborationScore < 1 ||
+      collaborationScore > 10
+    ) {
+      return {
+        success: false,
+        error: 'Collaboration score must be between 1 and 10.',
+      };
+    }
+
+    const antiAiWordCount = countWords(personalAntiAiText);
+    if (antiAiWordCount < 50) {
+      return {
+        success: false,
+        error:
+          antiAiWordCount === 0
+            ? 'Please answer the personal life prompt (minimum 50 words).'
+            : `Your personal life prompt is ${antiAiWordCount} words. Please write at least 50 words.`,
+      };
+    }
+
+    if (!boyStoryText) {
+      return {
+        success: false,
+        error: 'Please complete the lived story prompt.',
+      };
+    }
+
+    if (!aiFounderSearchText) {
+      return {
+        success: false,
+        error: 'Please complete the AI tool search summary prompt.',
+      };
+    }
+
+    if (!VALID_VIDEO_METHODS.has(videoMethod) || !videoUrl) {
+      return {
+        success: false,
+        error: 'Please record, upload, or provide a link to your 60-second contrarian video.',
+      };
+    }
+
+    if (!schoolAgeProofUrl) {
+      return {
+        success: false,
+        error: 'Please upload proof of your school enrollment and age.',
+      };
+    }
+
+    const perks = input.confirmedPerks;
+    if (
+      !perks ||
+      !perks.weeklyPayFriday ||
+      !perks.onsiteIkoroduWeekendsFree ||
+      !perks.sharedFlatSolarStarlink ||
+      !perks.selfCateredKitchen ||
+      !perks.bookSprintToRetainedAndAmbassador
+    ) {
+      return {
+        success: false,
+        error: 'Please confirm all 5 residency terms before submitting.',
+      };
+    }
+
+    const cleanDraftId = (input.applicationId || '').trim();
+    const cleanDraftToken = (input.draftToken || '').trim();
+
+    // Duplicate email 24h guard only across completed applications
+    const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const recentDuplicate = await prisma.writerApplication.findFirst({
+      where: {
+        email,
+        isCompleted: true,
+        createdAt: { gte: twentyFourHoursAgo },
+        ...(cleanDraftId ? { id: { not: cleanDraftId } } : {}),
+      },
+      select: { id: true },
+    });
+
+    if (recentDuplicate) {
+      return {
+        success: false,
+        error:
+          'An application with this email was already submitted in the last 24 hours. Please reach out on WhatsApp if you need to update it.',
+      };
+    }
+
+    const confirmedPayload = {
+      roleTrack,
+      fullName,
+      email,
+      whatsappPhone,
+      dateOfBirth,
+      gender,
+      university,
+      academicLevel,
+      fieldOfStudy,
+      lastCgpa,
+      interestedAmbassador: Boolean(input.interestedAmbassador),
+      collaborationScore,
+      hasLaptop: Boolean(input.hasLaptop),
+      availableStartDate,
+      plannedDuration,
+      flatmateOk: Boolean(input.flatmateOk),
+      personalAntiAiText,
+      personalAntiAiPasted: Boolean(input.personalAntiAiPasted),
+      boyStoryText,
+      boyStoryPasted: Boolean(input.boyStoryPasted),
+      aiFounderSearchText,
+      videoMethod,
+      videoUrl,
+      schoolAgeProofUrl,
+      confirmedPerksJson: JSON.stringify({
+        weeklyPayFriday: true,
+        onsiteIkoroduWeekendsFree: true,
+        sharedFlatSolarStarlink: true,
+        selfCateredKitchen: true,
+        bookSprintToRetainedAndAmbassador: true,
+      }),
+      status: 'new',
+      isCompleted: true,
+      submittedAt: new Date(),
+      currentPage: 4,
+    };
+
+    let createdId: string | null = null;
+    if (cleanDraftId && cleanDraftToken) {
+      const existingDraft = await prisma.writerApplication.findUnique({
+        where: { id: cleanDraftId },
+        select: { id: true, draftToken: true, isCompleted: true },
+      });
+
+      if (
+        existingDraft &&
+        !existingDraft.isCompleted &&
+        existingDraft.draftToken === cleanDraftToken
+      ) {
+        const updated = await prisma.writerApplication.update({
+          where: { id: existingDraft.id },
+          data: confirmedPayload,
+          select: { id: true },
+        });
+        createdId = updated.id;
+      }
+    }
+
+    if (!createdId) {
+      const created = await prisma.writerApplication.create({
+        data: {
+          ...confirmedPayload,
+          draftToken: crypto.randomBytes(16).toString('hex'),
+        },
+        select: { id: true },
+      });
+      createdId = created.id;
+    }
+
+    const created = { id: createdId };
+
+    // Link any pre-existing unlinked referrals sent by this applicant's email
+    await prisma.writerReferral.updateMany({
+      where: {
+        applicationId: null,
+        referrerEmail: email,
+      },
+      data: {
+        applicationId: created.id,
+      },
+    });
+
+    // Persist any optional referrals included in the submission that aren't already linked
+    if (Array.isArray(input.referrals) && input.referrals.length > 0) {
+      const existingForApp = await prisma.writerReferral.findMany({
+        where: { applicationId: created.id },
+        select: { friendEmail: true, friendName: true },
+      });
+      const existingEmails = new Set(
+        existingForApp
+          .map((r) => r.friendEmail?.trim().toLowerCase())
+          .filter(Boolean) as string[]
+      );
+
+      for (const ref of input.referrals.slice(0, 3)) {
+        const friendName = (ref.friendName || '').trim();
+        const friendEmail = (ref.friendEmail || '').trim().toLowerCase() || null;
+        const friendWhatsapp = (ref.friendWhatsapp || '').trim() || null;
+
+        if (!friendName) continue;
+        if (friendEmail && existingEmails.has(friendEmail)) continue;
+
+        await prisma.writerReferral.create({
+          data: {
+            applicationId: created.id,
+            referrerName: fullName,
+            referrerEmail: email,
+            friendName,
+            friendWhatsapp,
+            friendEmail,
+            inviteStatus: (ref.inviteStatus || '').trim() || 'recorded',
+          },
+        });
+
+        if (friendEmail) existingEmails.add(friendEmail);
+      }
+    }
+
+    revalidatePath('/innovations/writers');
+    revalidatePath('/innovations/writers/review');
+
+    // Non-blocking Resend notifications: Admin instant alert + Applicant confirmation receipt
+    if (process.env.RESEND_API_KEY) {
+      try {
+        const resend = new Resend(process.env.RESEND_API_KEY);
+        const fromEmail =
+          process.env.RESEND_FROM_EMAIL?.trim() || 'FoodNerve <onboarding@resend.dev>';
+        const adminRecipients = (
+          process.env.WRITERS_NOTIFY_EMAIL || 'inyangraphael@gmail.com'
+        )
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+
+        const waDigits = toWaNumber(whatsappPhone);
+        const waHref = waDigits
+          ? `https://wa.me/${waDigits}?text=${encodeURIComponent(
+              `Hi ${fullName.split(' ')[0]}, we received your FoodNerve Batch 3 Writers application!`
+            )}`
+          : 'https://wa.me/2349050737183';
+        const trackLabel =
+          roleTrack === 'student_writer' ? 'Student Writer' : 'Staff Writer';
+
+        const adminPromise =
+          adminRecipients.length > 0
+            ? resend.emails.send({
+                from: fromEmail,
+                to: adminRecipients,
+                subject: `New Batch 3 Writer Application: ${fullName} (${trackLabel} · ${university})`,
+                html: `
+                  <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #111827; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #E5E7EB; border-radius: 14px;">
+                    <h2 style="margin: 0 0 8px; color: #1B5E20;">New Batch 3 Writer Application</h2>
+                    <p style="margin: 0 0 16px; color: #4B5563; font-size: 14px;">
+                      <strong>${escapeHtml(fullName)}</strong> · ${escapeHtml(trackLabel)} · ${escapeHtml(university)} (${escapeHtml(academicLevel)})
+                    </p>
+                    <div style="background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 10px; padding: 14px; font-size: 14px; line-height: 1.6; margin-bottom: 16px;">
+                      <div><strong>WhatsApp:</strong> ${escapeHtml(whatsappPhone)}</div>
+                      <div><strong>Email:</strong> ${escapeHtml(email)}</div>
+                      <div><strong>Start Date:</strong> ${escapeHtml(availableStartDate)} (${escapeHtml(plannedDuration)})</div>
+                      <div><strong>Course:</strong> ${escapeHtml(fieldOfStudy)}${lastCgpa ? ` · CGPA: ${escapeHtml(lastCgpa)}` : ''}</div>
+                    </div>
+                    <p style="margin: 0 0 6px; font-size: 13px; font-weight: 700; color: #374151;">Personal prompt (50+ words):</p>
+                    <p style="margin: 0 0 14px; font-size: 14px; color: #111827; background: #FAFBFA; padding: 10px 12px; border-radius: 8px; border: 1px solid #E5E7EB;">${escapeHtml(personalAntiAiText)}</p>
+                    <p style="margin: 0 0 6px; font-size: 13px; font-weight: 700; color: #374151;">AI Founder check:</p>
+                    <p style="margin: 0 0 18px; font-size: 14px; color: #111827; background: #FAFBFA; padding: 10px 12px; border-radius: 8px; border: 1px solid #E5E7EB;">${escapeHtml(aiFounderSearchText)}</p>
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                      <a href="https://foodnerve.com/writers/review" style="background: #1B5E20; color: #ffffff; text-decoration: none; padding: 10px 18px; border-radius: 8px; font-weight: 600; font-size: 14px;">Open Review Dashboard</a>
+                      <a href="${waHref}" style="background: #F3F4F6; color: #111827; text-decoration: none; padding: 10px 18px; border-radius: 8px; font-weight: 600; font-size: 14px; border: 1px solid #D1D5DB;">Chat on WhatsApp</a>
+                      <a href="${escapeHtml(videoUrl)}" style="color: #1B5E20; padding: 10px 8px; font-weight: 600; font-size: 14px;">Watch 60s Video</a>
+                      <a href="${escapeHtml(schoolAgeProofUrl)}" style="color: #1B5E20; padding: 10px 8px; font-weight: 600; font-size: 14px;">View Proof Doc</a>
+                    </div>
+                  </div>
+                `,
+              })
+            : Promise.resolve();
+
+        const applicantPromise = resend.emails.send({
+          from: fromEmail,
+          to: email,
+          subject: 'We received your FoodNerve Writers application (Batch 3)',
+          html: `
+            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #111827; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #E5E7EB; border-radius: 14px;">
+              <h2 style="margin: 0 0 10px; color: #1B5E20;">Application Received</h2>
+              <p style="font-size: 15px; line-height: 1.6; color: #374151;">
+                Hi ${escapeHtml(fullName.split(' ')[0])},
+              </p>
+              <p style="font-size: 15px; line-height: 1.6; color: #374151;">
+                Your Batch 3 application to join the FoodNerve Writers team has reached our editorial leads (Reference: <strong>${escapeHtml(created.id)}</strong>).
+              </p>
+              <p style="font-size: 15px; line-height: 1.6; color: #374151;">
+                We review submissions daily and message shortlisted candidates directly on WhatsApp (<strong>${escapeHtml(whatsappPhone)}</strong>).
+              </p>
+              <p style="font-size: 14px; line-height: 1.6; color: #6B7280; margin-top: 18px;">
+                Questions in the meantime? Message us on WhatsApp at <a href="https://wa.me/2349050737183" style="color: #1B5E20;">+234 905 073 7183</a>.
+              </p>
+            </div>
+          `,
+        });
+
+        await Promise.allSettled([adminPromise, applicantPromise]);
+      } catch (notifyErr) {
+        console.warn('Non-blocking notification email error:', notifyErr);
+      }
+    }
+
+    return { success: true, applicationId: created.id };
+  } catch (error) {
+    console.error('Error submitting writer application:', error);
+    return {
+      success: false,
+      error: 'Unable to submit your application right now. Please try again.',
+    };
+  }
+}
+
+export async function sendWriterReferralInvite(input: {
+  referrerName: string;
+  referrerEmail?: string;
+  friendName: string;
+  friendEmail: string;
+  friendWhatsapp?: string;
+  applicationId?: string;
+}): Promise<{
+  success: boolean;
+  referralId?: string;
+  alreadySent?: boolean;
+  error?: string;
+}> {
+  try {
+    const referrerName = (input.referrerName || '').trim() || 'A fellow writer';
+    const referrerEmail = (input.referrerEmail || '').trim().toLowerCase() || null;
+    const friendName = (input.friendName || '').trim();
+    const friendEmail = (input.friendEmail || '').trim().toLowerCase();
+    const friendWhatsapp = (input.friendWhatsapp || '').trim() || null;
+    const applicationId = (input.applicationId || '').trim() || null;
+
+    if (!friendName) {
+      return { success: false, error: "Please enter your friend's name." };
+    }
+
+    if (!friendEmail || !isValidEmail(friendEmail)) {
+      return {
+        success: false,
+        error: "Please enter a valid email address for your friend.",
+      };
+    }
+
+    if (referrerEmail && referrerEmail === friendEmail) {
+      return {
+        success: false,
+        error: 'You cannot send a referral invite to your own email address.',
+      };
+    }
+
+    // 7-day dedupe by friendEmail
+    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const existingRecent = await prisma.writerReferral.findFirst({
+      where: {
+        friendEmail,
+        emailSentAt: { gte: sevenDaysAgo },
+      },
+      select: { id: true, applicationId: true },
+    });
+
+    if (existingRecent) {
+      if (applicationId && !existingRecent.applicationId) {
+        await prisma.writerReferral.update({
+          where: { id: existingRecent.id },
+          data: { applicationId },
+        });
+      }
+      return {
+        success: true,
+        referralId: existingRecent.id,
+        alreadySent: true,
+      };
+    }
+
+    // Cap max 5 invites per referrerEmail
+    if (referrerEmail) {
+      const sentCount = await prisma.writerReferral.count({
+        where: {
+          referrerEmail,
+          inviteStatus: 'email_sent',
+        },
+      });
+      if (sentCount >= 5) {
+        return {
+          success: false,
+          error: 'You have reached the maximum of 5 referral email invites.',
+        };
+      }
+    }
+
+    const apiKey = process.env.RESEND_API_KEY;
+    if (!apiKey) {
+      return {
+        success: false,
+        error: 'Email delivery is not configured yet. Please share via WhatsApp instead.',
+      };
+    }
+
+    const resend = new Resend(apiKey);
+    const fromEmail =
+      process.env.RESEND_FROM_EMAIL || 'FoodNerve <onboarding@resend.dev>';
+
+    const emailResult = await resend.emails.send({
+      from: fromEmail,
+      to: friendEmail,
+      subject: `${referrerName} invited you: Get Paid ₦25,000/week to Write (FoodNerve × Darkpore)`,
+      react: WriterReferralEmail({ friendName, referrerName }),
+    });
+
+    if (emailResult.error) {
+      console.error('Resend error sending writer referral:', emailResult.error);
+      return {
+        success: false,
+        error:
+          emailResult.error.message ||
+          'Could not send the invite email. You can still ping them on WhatsApp.',
+      };
+    }
+
+    const created = await prisma.writerReferral.create({
+      data: {
+        applicationId,
+        referrerName,
+        referrerEmail,
+        friendName,
+        friendWhatsapp,
+        friendEmail,
+        inviteStatus: 'email_sent',
+        emailSentAt: new Date(),
+      },
+      select: { id: true },
+    });
+
+    revalidatePath('/darkpore/writers');
+
+    return {
+      success: true,
+      referralId: created.id,
+      alreadySent: false,
+    };
+  } catch (error) {
+    console.error('Error sending writer referral invite:', error);
+    return {
+      success: false,
+      error: 'Unexpected error sending referral invite.',
+    };
+  }
+}
+
+export async function getWriterApplicationsAdmin(
+  passcode: string,
+  filters?: {
+    completion?: 'all' | 'completed' | 'incomplete';
+    status?: string;
+    roleTrack?: string;
+    university?: string;
+    duration?: string;
+    ambassadorOnly?: boolean;
+    search?: string;
+  },
+  reviewerFirstName?: string
+): Promise<
+  | {
+      authorized: true;
+      applications: WriterApplicationRecord[];
+      referrals: WriterReferralRecord[];
+      stats: WriterAdminStats;
+    }
+  | { authorized: false; error: string }
+> {
+  try {
+    if (!passcode || passcode.trim() !== getWritersAdminPasscode()) {
+      return { authorized: false, error: 'Invalid admin passcode.' };
+    }
+
+    const cleanedFirst = (reviewerFirstName || '')
+      .trim()
+      .split(/\s+/)[0]
+      ?.replace(/[^a-zA-Z0-9-]/g, '')
+      .slice(0, 32) || 'Raphael';
+
+    try {
+      await prisma.writerReviewActivity.upsert({
+        where: { id: 'latest' },
+        update: {
+          reviewerFirstName: cleanedFirst,
+          viewedAt: new Date(),
+        },
+        create: {
+          id: 'latest',
+          reviewerFirstName: cleanedFirst,
+          viewedAt: new Date(),
+        },
+      });
+      revalidatePath('/innovations/writers');
+    } catch {
+      // Non-blocking heartbeat update
+    }
+
+    const [rawApplications, rawReferrals] = await Promise.all([
+      prisma.writerApplication.findMany({
+        orderBy: { updatedAt: 'desc' },
+        include: {
+          referrals: {
+            orderBy: { createdAt: 'desc' },
+          },
+        },
+      }),
+      prisma.writerReferral.findMany({
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
+
+    const allApplications: WriterApplicationRecord[] = rawApplications.map(
+      (app) => ({
+        id: app.id,
+        roleTrack: (VALID_ROLE_TRACKS.has(app.roleTrack as WriterRoleTrack)
+          ? app.roleTrack
+          : '') as WriterRoleTrack | '',
+        fullName: app.fullName,
+        email: app.email,
+        whatsappPhone: app.whatsappPhone,
+        dateOfBirth: app.dateOfBirth,
+        gender: app.gender,
+        university: app.university,
+        academicLevel: app.academicLevel,
+        fieldOfStudy: app.fieldOfStudy,
+        lastCgpa: app.lastCgpa,
+        interestedAmbassador: app.interestedAmbassador,
+        collaborationScore: app.collaborationScore,
+        hasLaptop: app.hasLaptop,
+        availableStartDate: app.availableStartDate,
+        plannedDuration: (VALID_PLANNED_DURATIONS.has(
+          app.plannedDuration as WriterPlannedDuration
+        )
+          ? app.plannedDuration
+          : '') as WriterPlannedDuration | '',
+        flatmateOk: app.flatmateOk,
+        personalAntiAiText: app.personalAntiAiText,
+        personalAntiAiPasted: app.personalAntiAiPasted,
+        boyStoryText: app.boyStoryText,
+        boyStoryPasted: app.boyStoryPasted,
+        aiFounderSearchText: app.aiFounderSearchText,
+        videoMethod: (VALID_VIDEO_METHODS.has(
+          app.videoMethod as 'r2_upload' | 'google_drive' | 'external_link'
+        )
+          ? app.videoMethod
+          : '') as 'r2_upload' | 'google_drive' | 'external_link' | '',
+        videoUrl: app.videoUrl,
+        schoolAgeProofUrl: app.schoolAgeProofUrl,
+        confirmedPerks: safeParsePerks(app.confirmedPerksJson),
+        status: (VALID_STATUSES.has(app.status as WriterApplicationStatus)
+          ? app.status
+          : app.isCompleted
+            ? 'new'
+            : 'draft') as WriterApplicationStatus,
+        isCompleted: app.isCompleted,
+        submittedAt: app.submittedAt ? app.submittedAt.toISOString() : null,
+        currentPage: app.currentPage || 1,
+        reminderSentAt: app.reminderSentAt
+          ? app.reminderSentAt.toISOString()
+          : null,
+        reminderCount: app.reminderCount ?? 0,
+        rating: app.rating,
+        internalNotes: app.internalNotes,
+        referrals: app.referrals.map(serializeReferral),
+        createdAt: app.createdAt.toISOString(),
+        updatedAt: app.updatedAt.toISOString(),
+      })
+    );
+
+    const allReferrals: WriterReferralRecord[] =
+      rawReferrals.map(serializeReferral);
+
+    const byUniversity: Record<string, number> = {};
+    let completedCount = 0;
+    let incompleteCount = 0;
+    let incompleteWithEmailCount = 0;
+    let shortlisted = 0;
+    let invitedOrOnSite = 0;
+    let studentCount = 0;
+    let staffCount = 0;
+    let ambassadorCount = 0;
+
+    for (const app of allApplications) {
+      if (!app.isCompleted) {
+        incompleteCount += 1;
+        if (isValidEmail(app.email)) {
+          incompleteWithEmailCount += 1;
+        }
+        continue;
+      }
+
+      completedCount += 1;
+      if (app.status === 'shortlisted') shortlisted += 1;
+      if (app.status === 'invited' || app.status === 'on_site') {
+        invitedOrOnSite += 1;
+      }
+      if (app.roleTrack === 'student_writer') studentCount += 1;
+      if (app.roleTrack === 'staff_writer') staffCount += 1;
+      if (app.interestedAmbassador) ambassadorCount += 1;
+
+      const uniKey = app.university.trim() || 'Unspecified';
+      byUniversity[uniKey] = (byUniversity[uniKey] || 0) + 1;
+    }
+
+    const referralEmailsSent = allReferrals.filter(
+      (r) => r.inviteStatus === 'email_sent' || r.emailSentAt !== null
+    ).length;
+
+    const stats: WriterAdminStats = {
+      total: completedCount,
+      completedCount,
+      incompleteCount,
+      incompleteWithEmailCount,
+      shortlisted,
+      invitedOrOnSite,
+      studentCount,
+      staffCount,
+      ambassadorCount,
+      referralEmailsSent,
+      byUniversity,
+    };
+
+    const completionFilter = filters?.completion ?? 'all';
+    const statusFilter = filters?.status?.trim();
+    const roleFilter = filters?.roleTrack?.trim();
+    const uniFilter = filters?.university?.trim().toLowerCase();
+    const durationFilter = filters?.duration?.trim();
+    const searchFilter = filters?.search?.trim().toLowerCase();
+
+    const filteredApplications = allApplications
+      .filter((app) => {
+        if (completionFilter === 'completed' && !app.isCompleted) {
+          return false;
+        }
+        if (completionFilter === 'incomplete' && app.isCompleted) {
+          return false;
+        }
+        if (statusFilter && statusFilter !== 'all' && app.status !== statusFilter) {
+          return false;
+        }
+        if (roleFilter && roleFilter !== 'all' && app.roleTrack !== roleFilter) {
+          return false;
+        }
+        if (uniFilter && uniFilter !== 'all') {
+          const appUni = app.university.trim().toLowerCase();
+          if (uniFilter === 'other') {
+            if (['unilag', 'lasu', 'lasustech'].includes(appUni)) return false;
+          } else if (appUni !== uniFilter) {
+            return false;
+          }
+        }
+        if (
+          durationFilter &&
+          durationFilter !== 'all' &&
+          app.plannedDuration !== durationFilter
+        ) {
+          return false;
+        }
+        if (filters?.ambassadorOnly && !app.interestedAmbassador) {
+          return false;
+        }
+        if (searchFilter) {
+          const haystack = [
+            app.fullName,
+            app.email,
+            app.whatsappPhone,
+            app.university,
+            app.fieldOfStudy,
+            app.personalAntiAiText,
+            app.boyStoryText,
+            app.aiFounderSearchText,
+          ]
+            .join(' ')
+            .toLowerCase();
+          if (!haystack.includes(searchFilter)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const aTime =
+          completionFilter === 'incomplete'
+            ? new Date(a.updatedAt).getTime()
+            : new Date(a.submittedAt || a.createdAt).getTime();
+        const bTime =
+          completionFilter === 'incomplete'
+            ? new Date(b.updatedAt).getTime()
+            : new Date(b.submittedAt || b.createdAt).getTime();
+        return bTime - aTime;
+      });
+
+    return {
+      authorized: true,
+      applications: filteredApplications,
+      referrals: allReferrals,
+      stats,
+    };
+  } catch (error) {
+    console.error('Error fetching writer applications admin:', error);
+    return {
+      authorized: false,
+      error: 'Failed to load writer applications.',
+    };
+  }
+}
+
+export async function sendWriterDraftReminderEmail(
+  passcode: string,
+  applicationId: string
+): Promise<{
+  success: boolean;
+  reminderSentAt?: string;
+  reminderCount?: number;
+  error?: string;
+}> {
+  try {
+    if (!passcode || passcode.trim() !== getWritersAdminPasscode()) {
+      return { success: false, error: 'Invalid admin passcode.' };
+    }
+
+    const cleanId = (applicationId || '').trim();
+    if (!cleanId) {
+      return { success: false, error: 'Application ID is required.' };
+    }
+
+    const row = await prisma.writerApplication.findUnique({
+      where: { id: cleanId },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        currentPage: true,
+        isCompleted: true,
+        draftToken: true,
+      },
+    });
+
+    if (!row) {
+      return { success: false, error: 'Draft application not found.' };
+    }
+    if (row.isCompleted) {
+      return { success: false, error: 'This application has already been submitted.' };
+    }
+    if (!row.email || !isValidEmail(row.email)) {
+      return { success: false, error: 'No valid email address was saved on this draft yet.' };
+    }
+
+    let token = row.draftToken;
+    if (!token) {
+      token = crypto.randomBytes(16).toString('hex');
+      await prisma.writerApplication.update({
+        where: { id: row.id },
+        data: { draftToken: token },
+      });
+    }
+
+    const apiKey = process.env.RESEND_API_KEY;
+    if (!apiKey) {
+      return {
+        success: false,
+        error: 'Email delivery (RESEND_API_KEY) is not configured on this server.',
+      };
+    }
+
+    const resumeUrl = `https://foodnerve.com/writers?resume=${encodeURIComponent(row.id)}&token=${encodeURIComponent(token)}`;
+    const firstName = row.fullName.trim().split(/\s+/)[0] || 'there';
+    const currentPage = Math.min(4, Math.max(1, row.currentPage || 1));
+    const fromEmail =
+      process.env.RESEND_FROM_EMAIL?.trim() || 'FoodNerve <onboarding@resend.dev>';
+
+    const resend = new Resend(apiKey);
+    const emailResult = await resend.emails.send({
+      from: fromEmail,
+      to: row.email,
+      subject: 'Complete your FoodNerve Writers application (Batch 3)',
+      html: `
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #111827; max-width: 560px; margin: 0 auto; padding: 26px; border: 1px solid #E5E7EB; border-radius: 14px; background: #FFFFFF;">
+          <h2 style="margin: 0 0 10px; color: #1B5E20;">Pick up where you left off</h2>
+          <p style="font-size: 15px; line-height: 1.6; color: #374151;">
+            Hi ${escapeHtml(firstName)},
+          </p>
+          <p style="font-size: 15px; line-height: 1.6; color: #374151;">
+            We noticed you started your Batch 3 application to join the FoodNerve Writers team and your answers are saved on <strong>Page ${currentPage} of 4</strong>.
+          </p>
+          <p style="font-size: 15px; line-height: 1.6; color: #374151;">
+            You can continue right from where you stopped using the button below — everything you already filled is still intact.
+          </p>
+          <div style="margin: 22px 0;">
+            <a href="${escapeHtml(resumeUrl)}" style="display: inline-block; background: #1B5E20; color: #FFFFFF; text-decoration: none; padding: 12px 22px; border-radius: 999px; font-weight: 700; font-size: 15px;">
+              Continue My Application &rarr;
+            </a>
+          </div>
+          <p style="font-size: 13px; line-height: 1.6; color: #6B7280; margin-top: 18px;">
+            Questions? Message us directly on WhatsApp at <a href="https://wa.me/2349050737183" style="color: #1B5E20; font-weight: 600;">+234 905 073 7183</a>.
+          </p>
+        </div>
+      `,
+    });
+
+    if (emailResult.error) {
+      return {
+        success: false,
+        error: emailResult.error.message || 'Failed to send reminder email via Resend.',
+      };
+    }
+
+    const updated = await prisma.writerApplication.update({
+      where: { id: row.id },
+      data: {
+        reminderSentAt: new Date(),
+        reminderCount: { increment: 1 },
+      },
+      select: { reminderSentAt: true, reminderCount: true },
+    });
+
+    revalidatePath('/innovations/writers/review');
+
+    return {
+      success: true,
+      reminderSentAt: updated.reminderSentAt
+        ? updated.reminderSentAt.toISOString()
+        : new Date().toISOString(),
+      reminderCount: updated.reminderCount,
+    };
+  } catch (error) {
+    console.error('Error sending writer draft reminder email:', error);
+    return {
+      success: false,
+      error: 'Unexpected error sending reminder email.',
+    };
+  }
+}
+
+export async function updateWriterApplicationReview(
+  passcode: string,
+  id: string,
+  patch: {
+    status?: WriterApplicationStatus;
+    rating?: number | null;
+    internalNotes?: string;
+  }
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    if (!passcode || passcode.trim() !== getWritersAdminPasscode()) {
+      return { success: false, error: 'Invalid admin passcode.' };
+    }
+
+    const cleanId = (id || '').trim();
+    if (!cleanId) {
+      return { success: false, error: 'Application ID is required.' };
+    }
+
+    const data: {
+      status?: string;
+      rating?: number | null;
+      internalNotes?: string | null;
+    } = {};
+
+    if (patch.status !== undefined) {
+      if (!VALID_STATUSES.has(patch.status)) {
+        return { success: false, error: 'Invalid application status.' };
+      }
+      data.status = patch.status;
+    }
+
+    if (patch.rating !== undefined) {
+      if (patch.rating === null) {
+        data.rating = null;
+      } else {
+        const num = Math.round(Number(patch.rating));
+        if (!Number.isFinite(num) || num < 1 || num > 5) {
+          return { success: false, error: 'Rating must be between 1 and 5.' };
+        }
+        data.rating = num;
+      }
+    }
+
+    if (patch.internalNotes !== undefined) {
+      data.internalNotes = patch.internalNotes;
+    }
+
+    if (Object.keys(data).length === 0) {
+      return { success: true };
+    }
+
+    await prisma.writerApplication.update({
+      where: { id: cleanId },
+      data,
+    });
+
+    revalidatePath('/darkpore/writers');
+
+    return { success: true };
+  } catch (error) {
+    console.error('Error updating writer application review:', error);
+    return {
+      success: false,
+      error: 'Failed to update application review.',
+    };
+  }
+}

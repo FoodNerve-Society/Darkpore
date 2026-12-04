@@ -1,5 +1,7 @@
 import React from 'react';
-import { Box, Container, Typography, alpha } from '@mui/material';
+import Link from 'next/link';
+import { Box, Container, Typography, Button, alpha } from '@mui/material';
+import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import { getCareersListings } from '../../../lib/actions/trade';
 import { headers } from 'next/headers';
 import type { Metadata } from 'next';
@@ -87,6 +89,63 @@ export default async function CareersPage() {
                     </Box>
                 </Container>
             </Box>
+
+            {/* Minimal Writers Residency Link Strip */}
+            <Container maxWidth="lg" sx={{ px: { xs: 2, sm: 3, md: 6 }, mb: { xs: 3.5, md: 4.5 }, position: 'relative', zIndex: 2 }}>
+                <Box
+                    sx={{
+                        maxWidth: 920,
+                        mx: 'auto',
+                        px: { xs: 2.25, sm: 3 },
+                        py: { xs: 2, sm: 2.25 },
+                        borderRadius: '18px',
+                        bgcolor: 'rgba(255, 255, 255, 0.94)',
+                        border: '1px solid rgba(15, 23, 42, 0.08)',
+                        boxShadow: '0 4px 20px rgba(15, 23, 42, 0.04)',
+                        display: 'flex',
+                        flexDirection: { xs: 'column', sm: 'row' },
+                        alignItems: { xs: 'flex-start', sm: 'center' },
+                        justifyContent: 'space-between',
+                        gap: 2,
+                    }}
+                >
+                    <Box>
+                        <Typography
+                            sx={{
+                                fontWeight: 700,
+                                color: '#111827',
+                                fontSize: { xs: '1.05rem', sm: '1.12rem' },
+                                letterSpacing: '-0.015em',
+                            }}
+                        >
+                            Get Paid to Write — Student &amp; Staff Writers
+                        </Typography>
+                        <Typography sx={{ color: '#6b7280', fontSize: '0.88rem', mt: 0.25 }}>
+                            ₦25,000/week · On-site in Ikorodu · Rent-free flat, Starlink &amp; 24/7 solar
+                        </Typography>
+                    </Box>
+
+                    <Button
+                        component={Link}
+                        href="/writers"
+                        endIcon={<ArrowForwardIcon />}
+                        sx={{
+                            flexShrink: 0,
+                            minHeight: 42,
+                            px: 2.5,
+                            borderRadius: '10px',
+                            bgcolor: '#1B5E20',
+                            color: '#ffffff',
+                            fontWeight: 600,
+                            fontSize: '0.88rem',
+                            textTransform: 'none',
+                            '&:hover': { bgcolor: '#144818' },
+                        }}
+                    >
+                        Apply
+                    </Button>
+                </Box>
+            </Container>
 
             <CareersBoard 
                 coreEcosystemRoles={coreEcosystemRoles || []}

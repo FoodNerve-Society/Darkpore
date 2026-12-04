@@ -919,3 +919,173 @@ model SavedItem {
   @@unique([userId, itemType, itemId])
   @@index([userId, itemType])
 }
+
+// ════════════════════════════════════════════════════════
+// BOOK PRE-LAUNCH & WEEKEND PARENT ADVISORY MODELS
+// ════════════════════════════════════════════════════════
+
+model BookPreorder {
+  id             String   @id @default(cuid())
+  bookSlug       String   @default("raising-better-sons")
+  fullName       String
+  email          String
+  whatsapp       String
+  city           String?
+  tier           String   @default("single") // 'single' | 'sponsor_5' | 'institutional'
+  quantity       Int      @default(1)
+  unitPriceNgn   Int      @default(9999)
+  totalAmountNgn Int
+  status         String   @default("reserved") // 'reserved' | 'paid' | 'cancelled'
+  paymentRef     String?  @unique
+  referralSource String?  // 'video_teaser' | 'whatsapp_share' | 'weekend_live' | 'direct'
+  note           String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([bookSlug, status])
+  @@index([email])
+}
+
+model BookSessionRsvp {
+  id                String   @id @default(cuid())
+  bookSlug          String   @default("raising-better-sons")
+  sessionLabel      String
+  parentName        String
+  whatsapp          String
+  email             String?
+  sonAgeGroup       String   // 'under_10' | '10_13' | '14_17' | '18_24' | 'self'
+  joinChannel       String   @default("online_meeting") // 'online_meeting' | 'youtube_live' | 'instagram_live' | 'tiktok_live'
+  anonymousQuestion String?
+  isAnswered        Boolean  @default(false)
+  createdAt         DateTime @default(now())
+
+  @@index([bookSlug, sessionLabel])
+  @@index([sonAgeGroup])
+}
+
+model BookCallBooking {
+  id             String   @id @default(cuid())
+  bookSlug       String   @default("raising-better-sons")
+  parentName     String
+  email          String
+  whatsapp       String
+  timezone       String   @default("Africa/Lagos")
+  period         String   @default("evening") // 'morning' | 'afternoon' | 'evening'
+  slotIso        String
+  slotLabel      String
+  sonAgeGroup    String   @default("14_17")
+  auditCode      String?
+  auditSummary   String?
+  primaryConcern String?
+  status         String   @default("requested") // 'requested' | 'confirmed' | 'completed' | 'cancelled'
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([bookSlug, status])
+  @@index([auditCode])
+}
+
+model SonProfile {
+  id                     String    @id @default(cuid())
+  accessCode             String    @unique
+  bookSlug               String    @default("raising-better-sons")
+  parentName             String
+  parentRole             String    @default("parent") // 'mother' | 'father' | 'guardian' | 'self'
+  whatsapp               String
+  email                  String?
+  location               String    @default("nigeria") // 'nigeria' | 'diaspora'
+  sonNickname            String
+  sonAgeGroup            String    @default("14_17")
+  sonStrengths           String?
+  coreChallenge          String?
+  outcomePath            String    @default("habit_reset") // 'strong_foundation' | 'habit_reset' | 'deep_dive' | 'guided_intervention'
+  mirrorSummary          String?
+  scoresJson             String?   // JSON: { coachability, discipline, drive, emotionalControl, mentorship, overall }
+  prescribedChaptersJson String?   // JSON: Array<{ chapter: string; title: string; why: string }>
+  actionPlanJson         String?   // JSON: Array<{ id: string; dayLabel: string; title: string; detail: string; status: 'pending'|'done'|'trying'|'blocked'; updatedAt?: string }>
+  notesJson              String?   // JSON: Array<{ id: string; text: string; tag: string; createdAt: string }>
+  auditTranscriptJson    String?   // JSON: Array<{ role: 'guide'|'parent'; text: string; stage: number }>
+  lastAuditedAt          DateTime?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  @@index([bookSlug, sonAgeGroup])
+  @@index([whatsapp])
+}
+
+// ════════════════════════════════════════════════════════
+// WRITERS RESIDENCY & REFERRAL MODELS
+// ════════════════════════════════════════════════════════
+
+model WriterApplication {
+  id                   String           @id @default(cuid())
+  roleTrack            String           @default("") // 'student_writer' | 'staff_writer' | ''
+  fullName             String           @default("")
+  email                String           @default("")
+  whatsappPhone        String           @default("")
+  dateOfBirth          String           @default("")
+  gender               String           @default("")
+  university           String           @default("")
+  academicLevel        String           @default("")
+  fieldOfStudy         String           @default("")
+  lastCgpa             String?
+  interestedAmbassador Boolean          @default(false)
+  collaborationScore   Int?
+  hasLaptop            Boolean?
+  availableStartDate   String           @default("")
+  plannedDuration      String           @default("") // '1_week' | '2_weeks' | '3_weeks' | '4_weeks' | '4_plus_weeks' | ''
+  flatmateOk           Boolean?
+  personalAntiAiText   String           @default("")
+  personalAntiAiPasted Boolean          @default(false)
+  boyStoryText         String           @default("")
+  boyStoryPasted       Boolean          @default(false)
+  aiFounderSearchText  String           @default("")
+  videoMethod          String           @default("") // 'r2_upload' | 'google_drive' | 'external_link' | ''
+  videoUrl             String           @default("")
+  schoolAgeProofUrl    String           @default("")
+  confirmedPerksJson   String           @default("{}")
+  status               String           @default("draft") // 'draft' | 'new' | 'reviewing' | 'shortlisted' | 'invited' | 'on_site' | 'retained' | 'rejected'
+  isCompleted          Boolean          @default(false)
+  submittedAt          DateTime?
+  currentPage          Int              @default(1)
+  draftToken           String?
+  reminderSentAt       DateTime?
+  reminderCount        Int              @default(0)
+  rating               Int?
+  internalNotes        String?
+  referrals            WriterReferral[]
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  @@index([status, roleTrack])
+  @@index([isCompleted, status])
+  @@index([university, status])
+  @@index([email])
+}
+
+model WriterReferral {
+  id             String             @id @default(cuid())
+  applicationId  String?
+  application    WriterApplication? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+  referrerName   String
+  referrerEmail  String?
+  friendName     String
+  friendWhatsapp String?
+  friendEmail    String?
+  inviteStatus   String             @default("recorded")
+  emailSentAt    DateTime?
+  createdAt      DateTime           @default(now())
+
+  @@index([applicationId])
+  @@index([friendEmail])
+}
+
+model WriterReviewActivity {
+  id                String   @id @default("latest")
+  reviewerFirstName String
+  viewedAt          DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+
+

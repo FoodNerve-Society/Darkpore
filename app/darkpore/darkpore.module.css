@@ -525,3 +525,26 @@
   border-top: 1px solid rgba(255, 255, 255, 0.05);
   padding-top: 6rem;
 }
+
+@media (max-width: 768px) {
+  .navbar {
+    padding: 0 1.25rem;
+  }
+
+  .navLinks {
+    gap: 1rem;
+  }
+
+  .mainContainer {
+    padding-top: 100px;
+    padding-left: 1.25rem;
+    padding-right: 1.25rem;
+    padding-bottom: 3rem;
+  }
+
+  .footer {
+    padding: 2.5rem 1.25rem;
+    flex-direction: column;
+    gap: 2rem;
+  }
+}

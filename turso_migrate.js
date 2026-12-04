@@ -19,6 +19,9 @@ async function main() {
   console.log("1. Fetching live schema from Turso...");
   const schemaResult = await client.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL");
   const liveSql = schemaResult.rows.map(r => r.sql).join(';\n') + ';';
+  try {
+    if (client && client.close) client.close();
+  } catch (e) {}
 
   console.log("2. Creating local shadow database...");
   const shadowDbPath = path.join(__dirname, 'prisma', 'turso.db');
@@ -83,11 +86,21 @@ async function main() {
   }
 
   console.log(`4. Pushing ${queries.length} changes to Turso...`);
+  const writeClient = createClient({ url, authToken });
   try {
     for (let i = 0; i < queries.length; i++) {
       const q = queries[i];
       try {
-        await client.execute(q);
+        try {
+          await writeClient.execute(q);
+        } catch (firstErr) {
+          if (String(firstErr?.message || '').includes('fetch failed')) {
+            await new Promise((r) => setTimeout(r, 500));
+            await writeClient.execute(q);
+          } else {
+            throw firstErr;
+          }
+        }
         console.log(`   [${i + 1}/${queries.length}] Executed successfully.`);
       } catch (e) {
         console.error(`❌ Failed at query ${i + 1}:\n${q.substring(0, 100)}...\nError: ${e.message}`);
@@ -99,6 +112,10 @@ async function main() {
   } catch(e) {
     console.error("❌ Error executing schema:", e);
     process.exit(1);
+  } finally {
+    try {
+      if (writeClient && writeClient.close) writeClient.close();
+    } catch (e) {}
   }
 }
 
