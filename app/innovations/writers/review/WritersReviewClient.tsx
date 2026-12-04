@@ -35,6 +35,9 @@ import {
 import {
   ArrowLeft,
   Award,
+  Bell,
+  BellOff,
+  BellRing,
   Check,
   CheckCircle2,
   Clock,
@@ -156,8 +159,8 @@ const DURATION_LABELS: Record<string, string> = {
 };
 
 const PERK_ITEMS: Array<{ key: keyof WriterConfirmedPerks; label: string }> = [
-  { key: 'weeklyPayFriday', label: '₦25,000/week paid every Friday on verified output' },
-  { key: 'onsiteIkoroduWeekendsFree', label: 'On-site Ikorodu Mon–Fri (weekends free)' },
+  { key: 'weeklyPayFriday', label: '₦25,000/week — paid weekly after review & verification' },
+  { key: 'onsiteIkoroduWeekendsFree', label: 'On-site Ikorodu · 5 days/week (flexible, weekends included)' },
   { key: 'sharedFlatSolarStarlink', label: 'Rent-free shared flat · 24/7 solar · Starlink' },
   { key: 'selfCateredKitchen', label: 'Self-catered equipped kitchen (no cook provided)' },
   {
@@ -247,7 +250,7 @@ function buildShortlistInviteLink(app: WriterApplicationRecord): string {
     ``,
     `Next steps:`,
     `1. Reply to confirm your availability for a quick 10-minute WhatsApp/voice editorial check-in.`,
-    `2. Once confirmed, we will share the Ikorodu apartment onboarding checklist and Friday reporting schedule.`,
+    `2. Once confirmed, we will share the Ikorodu apartment onboarding checklist and flexible 5-day weekly schedule (including weekend review slots).`,
     ``,
     `Warm regards,`,
     `FoodNerve Editorial Team`,
@@ -307,14 +310,64 @@ function subscribeReviewerName(cb: () => void) {
 
 function getReviewerNameSnapshot(): string {
   try {
-    return window.localStorage.getItem(REVIEWER_NAME_KEY) || 'Raphael';
+    const raw = window.localStorage.getItem(REVIEWER_NAME_KEY);
+    if (!raw || raw.trim().toLowerCase() === 'raphael') return 'Mr Ifiok';
+    if (raw.trim().toLowerCase() === 'adefolami') return 'Dr Adefolami';
+    return raw;
   } catch {
-    return 'Raphael';
+    return 'Mr Ifiok';
   }
 }
 
 function getReviewerNameServerSnapshot(): string {
-  return 'Raphael';
+  return 'Mr Ifiok';
+}
+
+const BROWSER_ALERTS_KEY = 'writers_browser_alerts_enabled';
+const browserAlertsListeners = new Set<() => void>();
+
+function subscribeBrowserAlerts(cb: () => void) {
+  browserAlertsListeners.add(cb);
+  return () => {
+    browserAlertsListeners.delete(cb);
+  };
+}
+
+function getBrowserAlertsSnapshot(): boolean {
+  try {
+    return (
+      window.localStorage.getItem(BROWSER_ALERTS_KEY) === 'true' &&
+      typeof Notification !== 'undefined' &&
+      Notification.permission === 'granted'
+    );
+  } catch {
+    return false;
+  }
+}
+
+function getBrowserAlertsServerSnapshot(): boolean {
+  return false;
+}
+
+function playNotificationChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    [587.33, 880].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.12);
+      gain.gain.setValueAtTime(0.08, now + idx * 0.12);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.12 + 0.25);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.12);
+      osc.stop(now + idx * 0.12 + 0.26);
+    });
+  } catch {}
 }
 
 export default function WritersReviewClient() {
@@ -327,6 +380,12 @@ export default function WritersReviewClient() {
     getReviewerNameSnapshot,
     getReviewerNameServerSnapshot
   );
+  const browserAlertsEnabled = useSyncExternalStore(
+    subscribeBrowserAlerts,
+    getBrowserAlertsSnapshot,
+    getBrowserAlertsServerSnapshot
+  );
+  const [alertsNotice, setAlertsNotice] = useState<{ type: 'info' | 'warning' | 'error'; text: string } | null>(null);
   const [showPasscode, setShowPasscode] = useState(false);
 
   const updateReviewerName = (val: string) => {
@@ -335,6 +394,14 @@ export default function WritersReviewClient() {
     } catch {}
     reviewerNameListeners.forEach((cb) => cb());
   };
+
+  const setBrowserAlertsPref = (enabled: boolean) => {
+    try {
+      window.localStorage.setItem(BROWSER_ALERTS_KEY, enabled ? 'true' : 'false');
+    } catch {}
+    browserAlertsListeners.forEach((cb) => cb());
+  };
+
   const [unlockedPasscode, setUnlockedPasscode] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -349,7 +416,18 @@ export default function WritersReviewClient() {
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectedIdRef = useRef<string | null>(null);
+  const seenCompletedIdsRef = useRef<Set<string> | null>(null);
+  const activeTabRef = useRef(activeTab);
+  const filtersRef = useRef(filters);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
+  useEffect(() => {
+    filtersRef.current = filters;
+  }, [filters]);
 
   // Per-applicant review draft state
   const [draftStatus, setDraftStatus] = useState<WriterApplicationStatus>('new');
@@ -402,6 +480,10 @@ export default function WritersReviewClient() {
         return false;
       }
 
+      if (tab !== 'incomplete' && seenCompletedIdsRef.current === null) {
+        seenCompletedIdsRef.current = new Set(res.applications.map((a) => a.id));
+      }
+
       setUnlockedPasscode(code);
       setApplications(res.applications);
       setReferrals(res.referrals);
@@ -427,6 +509,97 @@ export default function WritersReviewClient() {
     }, 180);
     return () => window.clearTimeout(timer);
   }, [unlockedPasscode, filters, activeTab, fetchAdminData]);
+
+  // Live background browser notification check every 25s while Review Desk is open with Alerts On
+  useEffect(() => {
+    if (!unlockedPasscode || !browserAlertsEnabled) return;
+
+    const intervalId = window.setInterval(async () => {
+      const res = await getWriterApplicationsAdmin(
+        unlockedPasscode,
+        { completion: 'completed' },
+        reviewerName
+      );
+      if (!res.authorized) return;
+
+      if (seenCompletedIdsRef.current === null) {
+        seenCompletedIdsRef.current = new Set(res.applications.map((a) => a.id));
+        return;
+      }
+
+      const newlyArrived = res.applications.filter(
+        (a) => !seenCompletedIdsRef.current?.has(a.id)
+      );
+
+      if (newlyArrived.length > 0) {
+        newlyArrived.forEach((a) => seenCompletedIdsRef.current?.add(a.id));
+        playNotificationChime();
+
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          newlyArrived.slice(0, 3).forEach((app) => {
+            const notif = new Notification('New FoodNerve Writer Application', {
+              body: `${app.fullName || 'Applicant'} (${app.university || 'Batch 3'}) just submitted.`,
+              tag: app.id,
+            });
+            notif.onclick = () => {
+              window.focus();
+              setActiveTab('pipeline');
+              selectedIdRef.current = app.id;
+              setSelectedId(app.id);
+              syncDraftControls(app);
+              notif.close();
+            };
+          });
+        }
+
+        fetchAdminData(unlockedPasscode, filtersRef.current, false, activeTabRef.current);
+      }
+    }, 25000);
+
+    return () => window.clearInterval(intervalId);
+  }, [unlockedPasscode, browserAlertsEnabled, reviewerName, fetchAdminData, syncDraftControls]);
+
+  const handleToggleBrowserAlerts = async () => {
+    setAlertsNotice(null);
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setAlertsNotice({
+        type: 'warning',
+        text: 'This browser does not support desktop notifications. Submission emails will still arrive at inyangraphael@gmail.com.',
+      });
+      return;
+    }
+
+    if (browserAlertsEnabled) {
+      setBrowserAlertsPref(false);
+      return;
+    }
+
+    if (Notification.permission === 'denied') {
+      setAlertsNotice({
+        type: 'warning',
+        text: 'Browser notifications are currently blocked for this site. Enable Notifications in your browser site settings (lock icon next to URL) and click again.',
+      });
+      return;
+    }
+
+    const permission =
+      Notification.permission === 'granted'
+        ? 'granted'
+        : await Notification.requestPermission();
+
+    if (permission === 'granted') {
+      setBrowserAlertsPref(true);
+      playNotificationChime();
+      new Notification('FoodNerve Browser Alerts Active', {
+        body: 'You will get a live desktop notification whenever a candidate submits.',
+      });
+    } else {
+      setAlertsNotice({
+        type: 'info',
+        text: 'Notification permission was not granted. You can allow it anytime in your browser settings.',
+      });
+    }
+  };
 
   const selectedApplicant = useMemo(
     () => applications.find((a) => a.id === selectedId) ?? null,
@@ -1426,7 +1599,7 @@ export default function WritersReviewClient() {
                 <Typography sx={{ fontSize: '0.76rem', fontWeight: 700, color: PALETTE.inkMuted, mr: 0.5 }}>
                   Signing in as:
                 </Typography>
-                {['Raphael', 'Adefolami'].map((preset) => {
+                {['Mr Ifiok', 'Dr Adefolami'].map((preset) => {
                   const active = reviewerName.trim().toLowerCase() === preset.toLowerCase();
                   return (
                     <Chip
@@ -1448,7 +1621,7 @@ export default function WritersReviewClient() {
                 })}
               </Stack>
               <TextField
-                label="Your First Name (shown on public live status)"
+                label="Reviewer Name (shown on public live status)"
                 fullWidth
                 size="small"
                 value={reviewerName}
@@ -1538,6 +1711,25 @@ export default function WritersReviewClient() {
 
               <Stack direction="row" spacing={1.2} useFlexGap sx={{ flexWrap: 'wrap' }}>
                 <Button
+                  variant={browserAlertsEnabled ? 'contained' : 'outlined'}
+                  startIcon={browserAlertsEnabled ? <BellRing size={15} /> : <Bell size={15} />}
+                  onClick={handleToggleBrowserAlerts}
+                  sx={{
+                    borderRadius: '12px',
+                    borderColor: browserAlertsEnabled ? PALETTE.forest : PALETTE.glassBorderStrong,
+                    borderWidth: '1.5px',
+                    bgcolor: browserAlertsEnabled ? PALETTE.forest : 'rgba(255,255,255,0.75)',
+                    color: browserAlertsEnabled ? '#FFFFFF' : PALETTE.ink,
+                    fontWeight: 700,
+                    textTransform: 'none',
+                    '&:hover': {
+                      bgcolor: browserAlertsEnabled ? PALETTE.emerald : 'rgba(255,255,255,0.95)',
+                    },
+                  }}
+                >
+                  {browserAlertsEnabled ? 'Alerts On' : 'Browser Alerts'}
+                </Button>
+                <Button
                   variant="outlined"
                   startIcon={loading ? <CircularProgress size={14} /> : <RefreshCw size={15} />}
                   disabled={loading}
@@ -1573,6 +1765,7 @@ export default function WritersReviewClient() {
                   variant="outlined"
                   startIcon={<LogOut size={15} />}
                   onClick={() => {
+                    seenCompletedIdsRef.current = null;
                     setUnlockedPasscode(null);
                     setPasscode('');
                     setApplications([]);
@@ -1592,6 +1785,17 @@ export default function WritersReviewClient() {
                 </Button>
               </Stack>
             </Stack>
+
+            {alertsNotice && (
+              <Alert
+                severity={alertsNotice.type}
+                onClose={() => setAlertsNotice(null)}
+                icon={<BellOff size={18} />}
+                sx={{ borderRadius: '14px' }}
+              >
+                {alertsNotice.text}
+              </Alert>
+            )}
 
             {/* KPI Summary Row */}
             <Grid container spacing={1.8}>

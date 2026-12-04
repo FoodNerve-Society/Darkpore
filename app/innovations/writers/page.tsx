@@ -11,7 +11,7 @@ export const metadata: Metadata = {
     openGraph: {
         title: 'Get Paid to Write (Batch 3) | FoodNerve',
         description:
-            '₦25k/week · On-site in Ikorodu · Rent-free apartment, Starlink & 24/7 solar power.',
+            '₦25k/week paid weekly · 5 flexible days/week (weekends included) in Ikorodu · Rent-free apartment, Starlink & 24/7 solar.',
         url: 'https://foodnerve.com/writers',
         siteName: 'FoodNerve',
         type: 'website',
@@ -27,7 +27,8 @@ export const metadata: Metadata = {
     twitter: {
         card: 'summary_large_image',
         title: 'Get Paid to Write (Batch 3) | FoodNerve',
-        description: '₦25k/week · Rent-free Ikorodu flat · Starlink · 24/7 solar.',
+        description:
+            '₦25k/week paid weekly · 5 flexible days/week (weekends included) · Rent-free Ikorodu flat · Starlink & 24/7 solar.',
         images: ['/images/writers-residency-flyer.png'],
     },
 };

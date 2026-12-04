@@ -64,10 +64,10 @@ export const WriterReferralEmail = ({
           <Section style={highlightBox}>
             <Text style={highlightTitle}>What Selected Writers Receive</Text>
             <Text style={highlightItem}>
-              • <strong>₦25,000/week</strong> — paid every Friday after weekly deliverable verification
+              • <strong>₦25,000/week</strong> — paid weekly after weekly review &amp; deliverable verification
             </Text>
             <Text style={highlightItem}>
-              • <strong>Rent-free shared apartment</strong> in Ikorodu (Monday–Friday on-site, weekends free)
+              • <strong>Rent-free shared apartment</strong> in Ikorodu (5 days/week on-site, flexible including weekends)
             </Text>
             <Text style={highlightItem}>
               • <strong>Starlink internet + 24/7 solar electricity</strong> so your writing never stalls

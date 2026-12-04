@@ -121,7 +121,7 @@ export default async function CareersPage() {
                             Get Paid to Write — Student &amp; Staff Writers
                         </Typography>
                         <Typography sx={{ color: '#6b7280', fontSize: '0.88rem', mt: 0.25 }}>
-                            ₦25,000/week · On-site in Ikorodu · Rent-free flat, Starlink &amp; 24/7 solar
+                            ₦25,000/week (paid weekly) · On-site in Ikorodu (5 days/week, flexible) · Rent-free flat, Starlink &amp; 24/7 solar
                         </Typography>
                     </Box>
 

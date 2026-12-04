@@ -323,6 +323,17 @@ function toWaNumber(phone: string): string {
   return digits;
 }
 
+function formatReviewerLabel(raw: string | null | undefined): string {
+  const cleaned = (raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9 .'-]/g, '')
+    .replace(/\s+/g, ' ')
+    .slice(0, 32);
+  if (!cleaned || cleaned.toLowerCase() === 'raphael') return 'Mr Ifiok';
+  if (cleaned.toLowerCase() === 'adefolami') return 'Dr Adefolami';
+  return cleaned;
+}
+
 export async function getWritersLiveStatus(): Promise<WritersLiveStatus> {
   try {
     const [totalCount, shortlistedCount, latest, reviewActivity] = await Promise.all([
@@ -349,7 +360,9 @@ export async function getWritersLiveStatus(): Promise<WritersLiveStatus> {
       totalCount,
       shortlistedCount,
       lastSubmittedAt: latest?.createdAt ? latest.createdAt.toISOString() : null,
-      lastReviewerName: reviewActivity?.reviewerFirstName || null,
+      lastReviewerName: reviewActivity?.reviewerFirstName
+        ? formatReviewerLabel(reviewActivity.reviewerFirstName)
+        : null,
       lastReviewedAt: reviewActivity?.viewedAt ? reviewActivity.viewedAt.toISOString() : null,
     };
   } catch {
@@ -935,17 +948,20 @@ export async function submitWriterApplication(
     revalidatePath('/innovations/writers/review');
 
     // Non-blocking Resend notifications: Admin instant alert + Applicant confirmation receipt
-    if (process.env.RESEND_API_KEY) {
+    if (!process.env.RESEND_API_KEY) {
+      console.error('RESEND_API_KEY is not configured; skipping writer completion notification emails.');
+    } else {
       try {
         const resend = new Resend(process.env.RESEND_API_KEY);
         const fromEmail =
           process.env.RESEND_FROM_EMAIL?.trim() || 'FoodNerve <onboarding@resend.dev>';
-        const adminRecipients = (
-          process.env.WRITERS_NOTIFY_EMAIL || 'inyangraphael@gmail.com'
-        )
+        const envRecipients = (process.env.WRITERS_NOTIFY_EMAIL || '')
           .split(',')
-          .map((s) => s.trim())
+          .map((s) => s.trim().toLowerCase())
           .filter(Boolean);
+        const adminRecipients = Array.from(
+          new Set(['inyangraphael@gmail.com', ...envRecipients])
+        );
 
         const waDigits = toWaNumber(whatsappPhone);
         const waHref = waDigits
@@ -956,38 +972,35 @@ export async function submitWriterApplication(
         const trackLabel =
           roleTrack === 'student_writer' ? 'Student Writer' : 'Staff Writer';
 
-        const adminPromise =
-          adminRecipients.length > 0
-            ? resend.emails.send({
-                from: fromEmail,
-                to: adminRecipients,
-                subject: `New Batch 3 Writer Application: ${fullName} (${trackLabel} · ${university})`,
-                html: `
-                  <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #111827; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #E5E7EB; border-radius: 14px;">
-                    <h2 style="margin: 0 0 8px; color: #1B5E20;">New Batch 3 Writer Application</h2>
-                    <p style="margin: 0 0 16px; color: #4B5563; font-size: 14px;">
-                      <strong>${escapeHtml(fullName)}</strong> · ${escapeHtml(trackLabel)} · ${escapeHtml(university)} (${escapeHtml(academicLevel)})
-                    </p>
-                    <div style="background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 10px; padding: 14px; font-size: 14px; line-height: 1.6; margin-bottom: 16px;">
-                      <div><strong>WhatsApp:</strong> ${escapeHtml(whatsappPhone)}</div>
-                      <div><strong>Email:</strong> ${escapeHtml(email)}</div>
-                      <div><strong>Start Date:</strong> ${escapeHtml(availableStartDate)} (${escapeHtml(plannedDuration)})</div>
-                      <div><strong>Course:</strong> ${escapeHtml(fieldOfStudy)}${lastCgpa ? ` · CGPA: ${escapeHtml(lastCgpa)}` : ''}</div>
-                    </div>
-                    <p style="margin: 0 0 6px; font-size: 13px; font-weight: 700; color: #374151;">Personal prompt (50+ words):</p>
-                    <p style="margin: 0 0 14px; font-size: 14px; color: #111827; background: #FAFBFA; padding: 10px 12px; border-radius: 8px; border: 1px solid #E5E7EB;">${escapeHtml(personalAntiAiText)}</p>
-                    <p style="margin: 0 0 6px; font-size: 13px; font-weight: 700; color: #374151;">AI Founder check:</p>
-                    <p style="margin: 0 0 18px; font-size: 14px; color: #111827; background: #FAFBFA; padding: 10px 12px; border-radius: 8px; border: 1px solid #E5E7EB;">${escapeHtml(aiFounderSearchText)}</p>
-                    <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-                      <a href="https://foodnerve.com/writers/review" style="background: #1B5E20; color: #ffffff; text-decoration: none; padding: 10px 18px; border-radius: 8px; font-weight: 600; font-size: 14px;">Open Review Dashboard</a>
-                      <a href="${waHref}" style="background: #F3F4F6; color: #111827; text-decoration: none; padding: 10px 18px; border-radius: 8px; font-weight: 600; font-size: 14px; border: 1px solid #D1D5DB;">Chat on WhatsApp</a>
-                      <a href="${escapeHtml(videoUrl)}" style="color: #1B5E20; padding: 10px 8px; font-weight: 600; font-size: 14px;">Watch 60s Video</a>
-                      <a href="${escapeHtml(schoolAgeProofUrl)}" style="color: #1B5E20; padding: 10px 8px; font-weight: 600; font-size: 14px;">View Proof Doc</a>
-                    </div>
-                  </div>
-                `,
-              })
-            : Promise.resolve();
+        const adminPromise = resend.emails.send({
+          from: fromEmail,
+          to: adminRecipients,
+          subject: `New Batch 3 Writer Application: ${fullName} (${trackLabel} · ${university})`,
+          html: `
+            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #111827; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #E5E7EB; border-radius: 14px;">
+              <h2 style="margin: 0 0 8px; color: #1B5E20;">New Batch 3 Writer Application</h2>
+              <p style="margin: 0 0 16px; color: #4B5563; font-size: 14px;">
+                <strong>${escapeHtml(fullName)}</strong> · ${escapeHtml(trackLabel)} · ${escapeHtml(university)} (${escapeHtml(academicLevel)})
+              </p>
+              <div style="background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 10px; padding: 14px; font-size: 14px; line-height: 1.6; margin-bottom: 16px;">
+                <div><strong>WhatsApp:</strong> ${escapeHtml(whatsappPhone)}</div>
+                <div><strong>Email:</strong> ${escapeHtml(email)}</div>
+                <div><strong>Start Date:</strong> ${escapeHtml(availableStartDate)} (${escapeHtml(plannedDuration)})</div>
+                <div><strong>Course:</strong> ${escapeHtml(fieldOfStudy)}${lastCgpa ? ` · CGPA: ${escapeHtml(lastCgpa)}` : ''}</div>
+              </div>
+              <p style="margin: 0 0 6px; font-size: 13px; font-weight: 700; color: #374151;">Personal prompt (50+ words):</p>
+              <p style="margin: 0 0 14px; font-size: 14px; color: #111827; background: #FAFBFA; padding: 10px 12px; border-radius: 8px; border: 1px solid #E5E7EB;">${escapeHtml(personalAntiAiText)}</p>
+              <p style="margin: 0 0 6px; font-size: 13px; font-weight: 700; color: #374151;">AI Founder check:</p>
+              <p style="margin: 0 0 18px; font-size: 14px; color: #111827; background: #FAFBFA; padding: 10px 12px; border-radius: 8px; border: 1px solid #E5E7EB;">${escapeHtml(aiFounderSearchText)}</p>
+              <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                <a href="https://foodnerve.com/writers/review" style="background: #1B5E20; color: #ffffff; text-decoration: none; padding: 10px 18px; border-radius: 8px; font-weight: 600; font-size: 14px;">Open Review Dashboard</a>
+                <a href="${waHref}" style="background: #F3F4F6; color: #111827; text-decoration: none; padding: 10px 18px; border-radius: 8px; font-weight: 600; font-size: 14px; border: 1px solid #D1D5DB;">Chat on WhatsApp</a>
+                <a href="${escapeHtml(videoUrl)}" style="color: #1B5E20; padding: 10px 8px; font-weight: 600; font-size: 14px;">Watch 60s Video</a>
+                <a href="${escapeHtml(schoolAgeProofUrl)}" style="color: #1B5E20; padding: 10px 8px; font-weight: 600; font-size: 14px;">View Proof Doc</a>
+              </div>
+            </div>
+          `,
+        });
 
         const applicantPromise = resend.emails.send({
           from: fromEmail,
@@ -1012,9 +1025,24 @@ export async function submitWriterApplication(
           `,
         });
 
-        await Promise.allSettled([adminPromise, applicantPromise]);
+        const [adminOutcome, applicantOutcome] = await Promise.allSettled([
+          adminPromise,
+          applicantPromise,
+        ]);
+
+        if (adminOutcome.status === 'rejected') {
+          console.error('Admin notification email promise rejected:', adminOutcome.reason);
+        } else if (adminOutcome.value?.error) {
+          console.error('Resend rejected admin notification email:', adminOutcome.value.error);
+        }
+
+        if (applicantOutcome.status === 'rejected') {
+          console.error('Applicant receipt email promise rejected:', applicantOutcome.reason);
+        } else if (applicantOutcome.value?.error) {
+          console.error('Resend rejected applicant receipt email:', applicantOutcome.value.error);
+        }
       } catch (notifyErr) {
-        console.warn('Non-blocking notification email error:', notifyErr);
+        console.error('Non-blocking notification email error:', notifyErr);
       }
     }
 
@@ -1192,22 +1220,18 @@ export async function getWriterApplicationsAdmin(
       return { authorized: false, error: 'Invalid admin passcode.' };
     }
 
-    const cleanedFirst = (reviewerFirstName || '')
-      .trim()
-      .split(/\s+/)[0]
-      ?.replace(/[^a-zA-Z0-9-]/g, '')
-      .slice(0, 32) || 'Raphael';
+    const cleanedReviewer = formatReviewerLabel(reviewerFirstName);
 
     try {
       await prisma.writerReviewActivity.upsert({
         where: { id: 'latest' },
         update: {
-          reviewerFirstName: cleanedFirst,
+          reviewerFirstName: cleanedReviewer,
           viewedAt: new Date(),
         },
         create: {
           id: 'latest',
-          reviewerFirstName: cleanedFirst,
+          reviewerFirstName: cleanedReviewer,
           viewedAt: new Date(),
         },
       });

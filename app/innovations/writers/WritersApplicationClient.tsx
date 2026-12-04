@@ -196,13 +196,13 @@ const VIDEO_METHOD_OPTIONS: PremiumDropdownOption<'record' | 'upload' | 'link'>[
 const PERK_ITEMS: { key: keyof WriterConfirmedPerks; title: string; detail: string }[] = [
     {
         key: 'weeklyPayFriday',
-        title: '₦25,000/week paid every Friday',
-        detail: 'Compensation is released every Friday after weekly editorial verification.',
+        title: '₦25,000/week — paid weekly',
+        detail: 'Paid weekly after your work is reviewed and verified (including weekend review sessions).',
     },
     {
         key: 'onsiteIkoroduWeekendsFree',
-        title: 'Strictly on-site in Ikorodu (Monday–Friday)',
-        detail: 'Residency runs Monday–Friday in Ikorodu; weekends are free to go home.',
+        title: 'On-site in Ikorodu — 5 days a week (flexible, weekends included)',
+        detail: 'Work 5 days a week on-site with 2 days off. Your 5 days can include Saturday and Sunday — convenient for weekend reviews with the lead doctor and for writers freer on weekends.',
     },
     {
         key: 'sharedFlatSolarStarlink',
@@ -1379,7 +1379,7 @@ export default function WritersApplicationClient({
                     </Typography>
 
                     <Typography sx={{ fontSize: '0.98rem', color: MUTED, lineHeight: 1.6, mb: 2 }}>
-                        Work on-site in Ikorodu to research, write, and sharpen drafts for an upcoming book — for as little as one week on a rolling basis. Top writers get retained to write regular articles for FoodNerve.
+                        Work on-site in Ikorodu for 5 flexible days a week (weekends included, 2 days off) to research, write, and sharpen drafts for an upcoming book — starting from as little as one week on a rolling basis. Paid weekly (₦25,000/week), with top writers retained for regular FoodNerve articles.
                     </Typography>
 
                     {/* Visible Phone Contact (Official WhatsApp Logo) + Next Virtual Meeting Date */}
@@ -1686,6 +1686,7 @@ export default function WritersApplicationClient({
                                                     setPageError(null);
                                                 }}
                                                 maxDate={new Date()}
+                                                defaultViewYear={2004}
                                             />
                                             <Typography sx={{ fontSize: '0.8rem', color: MUTED, mt: 1, lineHeight: 1.45 }}>
                                                 We ask for your date of birth because we need writers in this cohort to be under a certain age.
