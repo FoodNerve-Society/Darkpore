@@ -6,8 +6,10 @@ import { Resend } from 'resend';
 import { prisma } from '@/lib/db/client';
 import WriterReferralEmail from '@/emails/WriterReferralEmail';
 import {
+  buildCompletedMeetingInviteCopy,
   buildStageEmailContent,
   classifyDraftDropOff,
+  renderMeetingInviteHtml,
   type DraftDropOffStage,
 } from '@/lib/writers/draftStages';
 
@@ -187,6 +189,7 @@ export interface WriterApplicationRecord {
   currentPage: number;
   reminderSentAt: string | null;
   reminderCount: number;
+  meetingInviteSentAt: string | null;
   resumeUrl: string | null;
   rating: number | null;
   internalNotes: string | null;
@@ -1327,6 +1330,9 @@ export async function getWriterApplicationsAdmin(
           ? app.reminderSentAt.toISOString()
           : null,
         reminderCount: app.reminderCount ?? 0,
+        meetingInviteSentAt: app.meetingInviteSentAt
+          ? app.meetingInviteSentAt.toISOString()
+          : null,
         resumeUrl:
           !app.isCompleted && app.draftToken
             ? `https://foodnerve.com/writers?resume=${encodeURIComponent(app.id)}&token=${encodeURIComponent(app.draftToken)}`
@@ -1593,7 +1599,8 @@ export async function sendWriterDraftReminderEmail(
 
 export async function sendBulkWriterDraftReminders(
   passcode: string,
-  scope: 'page3' | 'all_unreminded'
+  scope: 'page3' | 'all_unreminded' | 'all_incomplete',
+  options?: { meetingTime?: string }
 ): Promise<{
   success: boolean;
   sentCount: number;
@@ -1659,7 +1666,8 @@ export async function sendBulkWriterDraftReminders(
     const fromEmail =
       process.env.RESEND_FROM_EMAIL?.trim() || 'FoodNerve <onboarding@resend.dev>';
     const resend = new Resend(apiKey);
-    const cooldownCutoff = Date.now() - 12 * 60 * 60 * 1000;
+    const cooldown12h = Date.now() - 12 * 60 * 60 * 1000;
+    const cooldown4h = Date.now() - 4 * 60 * 60 * 1000;
 
     let sentCount = 0;
     let skippedCount = 0;
@@ -1685,7 +1693,12 @@ export async function sendBulkWriterDraftReminders(
           skippedCount += 1;
           continue;
         }
-        if (row.reminderSentAt && row.reminderSentAt.getTime() >= cooldownCutoff) {
+        if (row.reminderSentAt && row.reminderSentAt.getTime() >= cooldown12h) {
+          skippedCount += 1;
+          continue;
+        }
+      } else if (scope === 'all_incomplete') {
+        if (row.reminderSentAt && row.reminderSentAt.getTime() >= cooldown4h) {
           skippedCount += 1;
           continue;
         }
@@ -1706,7 +1719,9 @@ export async function sendBulkWriterDraftReminders(
       }
 
       const resumeUrl = `https://foodnerve.com/writers?resume=${encodeURIComponent(row.id)}&token=${encodeURIComponent(token)}`;
-      const { subject, html, text } = buildStageEmailContent(row, resumeUrl);
+      const { subject, html, text } = buildStageEmailContent(row, resumeUrl, {
+        meetingTime: options?.meetingTime,
+      });
 
       const emailResult = await resend.emails.send({
         from: fromEmail,
@@ -1752,6 +1767,293 @@ export async function sendBulkWriterDraftReminders(
       failedCount: 0,
       errors: [],
       error: 'Unexpected error sending bulk draft reminders.',
+    };
+  }
+}
+
+export async function sendWriterMeetingInviteEmail(
+  passcode: string,
+  applicationId: string,
+  payload: {
+    subject: string;
+    bodyText: string;
+    meetingLink?: string;
+    meetingTime?: string;
+  }
+): Promise<{
+  success: boolean;
+  meetingInviteSentAt?: string;
+  status?: WriterApplicationStatus;
+  error?: string;
+}> {
+  try {
+    if (!passcode || passcode.trim() !== getWritersAdminPasscode()) {
+      return { success: false, error: 'Invalid admin passcode.' };
+    }
+
+    const cleanId = (applicationId || '').trim();
+    if (!cleanId) {
+      return { success: false, error: 'Application ID is required.' };
+    }
+
+    const cleanSubject = (payload.subject || '').trim();
+    const cleanBody = (payload.bodyText || '').trim();
+    if (!cleanSubject || !cleanBody) {
+      return { success: false, error: 'Subject and invite message body are required.' };
+    }
+
+    const row = await prisma.writerApplication.findUnique({
+      where: { id: cleanId },
+      select: { id: true, email: true, fullName: true },
+    });
+
+    if (!row) {
+      return { success: false, error: 'Applicant not found.' };
+    }
+    if (!row.email || !isValidEmail(row.email)) {
+      return { success: false, error: 'No valid email address is saved on this application.' };
+    }
+
+    const apiKey = process.env.RESEND_API_KEY;
+    if (!apiKey) {
+      return {
+        success: false,
+        error: 'Email delivery (RESEND_API_KEY) is not configured on this server.',
+      };
+    }
+
+    const fromEmail =
+      process.env.RESEND_FROM_EMAIL?.trim() || 'FoodNerve <onboarding@resend.dev>';
+    const html = renderMeetingInviteHtml({
+      subject: cleanSubject,
+      bodyText: cleanBody,
+      meetingLink: payload.meetingLink,
+      meetingTime: payload.meetingTime,
+    });
+
+    const resend = new Resend(apiKey);
+    const emailResult = await resend.emails.send({
+      from: fromEmail,
+      to: row.email.trim(),
+      subject: cleanSubject,
+      html,
+      text: cleanBody,
+    });
+
+    if (emailResult.error) {
+      return {
+        success: false,
+        error: emailResult.error.message || 'Failed to send invite email via Resend.',
+      };
+    }
+
+    const sentAt = new Date();
+    await prisma.writerApplication.update({
+      where: { id: row.id },
+      data: {
+        meetingInviteSentAt: sentAt,
+        status: 'invited',
+      },
+    });
+
+    revalidatePath('/innovations/writers/review');
+
+    return {
+      success: true,
+      meetingInviteSentAt: sentAt.toISOString(),
+      status: 'invited',
+    };
+  } catch (error) {
+    console.error('Error sending writer meeting invite email:', error);
+    return {
+      success: false,
+      error: 'Unexpected error sending meeting invite email.',
+    };
+  }
+}
+
+export async function markWriterMeetingInvited(
+  passcode: string,
+  applicationId: string
+): Promise<{
+  success: boolean;
+  meetingInviteSentAt?: string;
+  status?: WriterApplicationStatus;
+  error?: string;
+}> {
+  try {
+    if (!passcode || passcode.trim() !== getWritersAdminPasscode()) {
+      return { success: false, error: 'Invalid admin passcode.' };
+    }
+
+    const cleanId = (applicationId || '').trim();
+    if (!cleanId) {
+      return { success: false, error: 'Application ID is required.' };
+    }
+
+    const sentAt = new Date();
+    await prisma.writerApplication.update({
+      where: { id: cleanId },
+      data: {
+        meetingInviteSentAt: sentAt,
+        status: 'invited',
+      },
+    });
+
+    revalidatePath('/innovations/writers/review');
+
+    return {
+      success: true,
+      meetingInviteSentAt: sentAt.toISOString(),
+      status: 'invited',
+    };
+  } catch (error) {
+    console.error('Error stamping writer meeting invite:', error);
+    return {
+      success: false,
+      error: 'Failed to stamp meeting invite.',
+    };
+  }
+}
+
+export async function sendBulkCompletedMeetingInvites(
+  passcode: string,
+  options?: {
+    meetingLink?: string;
+    meetingTime?: string;
+    skipAiFlagged?: boolean;
+  }
+): Promise<{
+  success: boolean;
+  sentCount: number;
+  skippedCount: number;
+  failedCount: number;
+  errors: string[];
+  error?: string;
+}> {
+  try {
+    if (!passcode || passcode.trim() !== getWritersAdminPasscode()) {
+      return {
+        success: false,
+        sentCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        errors: [],
+        error: 'Invalid admin passcode.',
+      };
+    }
+
+    const apiKey = process.env.RESEND_API_KEY;
+    if (!apiKey) {
+      return {
+        success: false,
+        sentCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        errors: [],
+        error: 'Email delivery (RESEND_API_KEY) is not configured on this server.',
+      };
+    }
+
+    const completedRows = await prisma.writerApplication.findMany({
+      where: {
+        isCompleted: true,
+        status: { not: 'rejected' },
+        meetingInviteSentAt: null,
+      },
+      orderBy: { submittedAt: 'desc' },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        personalAntiAiPasted: true,
+        boyStoryPasted: true,
+      },
+    });
+
+    const seenEmails = new Set<string>();
+    const fromEmail =
+      process.env.RESEND_FROM_EMAIL?.trim() || 'FoodNerve <onboarding@resend.dev>';
+    const resend = new Resend(apiKey);
+    const skipAiFlagged = options?.skipAiFlagged ?? true;
+
+    let sentCount = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+    const errors: string[] = [];
+
+    for (const row of completedRows) {
+      const cleanEmail = (row.email || '').trim();
+      const normEmail = cleanEmail.toLowerCase();
+      if (!cleanEmail || !isValidEmail(cleanEmail) || seenEmails.has(normEmail)) {
+        skippedCount += 1;
+        continue;
+      }
+
+      if (skipAiFlagged && (row.personalAntiAiPasted || row.boyStoryPasted)) {
+        skippedCount += 1;
+        continue;
+      }
+
+      seenEmails.add(normEmail);
+
+      const { subject, bodyText } = buildCompletedMeetingInviteCopy({
+        fullName: row.fullName,
+        meetingLink: options?.meetingLink,
+        meetingTime: options?.meetingTime,
+        mode: 'standard',
+      });
+      const html = renderMeetingInviteHtml({
+        subject,
+        bodyText,
+        meetingLink: options?.meetingLink,
+        meetingTime: options?.meetingTime,
+      });
+
+      const emailResult = await resend.emails.send({
+        from: fromEmail,
+        to: cleanEmail,
+        subject,
+        html,
+        text: bodyText,
+      });
+
+      if (emailResult.error) {
+        failedCount += 1;
+        errors.push(`${cleanEmail}: ${emailResult.error.message || 'Resend error'}`);
+      } else {
+        sentCount += 1;
+        await prisma.writerApplication.update({
+          where: { id: row.id },
+          data: {
+            meetingInviteSentAt: new Date(),
+            status: 'invited',
+          },
+        });
+      }
+
+      // Pace requests gently below Resend's default per-second rate cap.
+      await new Promise((resolve) => setTimeout(resolve, 550));
+    }
+
+    revalidatePath('/innovations/writers/review');
+
+    return {
+      success: sentCount > 0 || failedCount === 0,
+      sentCount,
+      skippedCount,
+      failedCount,
+      errors,
+    };
+  } catch (error) {
+    console.error('Error sending bulk completed meeting invites:', error);
+    return {
+      success: false,
+      sentCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      errors: [],
+      error: 'Unexpected error sending bulk meeting invites.',
     };
   }
 }

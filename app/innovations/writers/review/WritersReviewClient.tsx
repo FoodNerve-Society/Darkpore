@@ -65,8 +65,11 @@ import {
 } from 'lucide-react';
 import {
   getWriterApplicationsAdmin,
+  markWriterMeetingInvited,
+  sendBulkCompletedMeetingInvites,
   sendBulkWriterDraftReminders,
   sendWriterDraftReminderEmail,
+  sendWriterMeetingInviteEmail,
   updateWriterApplicationReview,
   type WriterAdminStats,
   type WriterApplicationRecord,
@@ -75,8 +78,12 @@ import {
   type WriterReferralRecord,
 } from '@/lib/actions/writers';
 import {
+  buildCompletedMeetingInviteCopy,
   buildStageWhatsAppMessage,
   classifyDraftDropOff,
+  DEFAULT_MEETING_LINK,
+  DEFAULT_MEETING_TIME_LABEL,
+  type CompletedInviteMode,
   type DraftStageInfo,
 } from '@/lib/writers/draftStages';
 
@@ -381,6 +388,41 @@ function getBrowserAlertsServerSnapshot(): boolean {
   return false;
 }
 
+const MEETING_LINK_KEY = 'writers_meeting_link';
+const MEETING_TIME_KEY = 'writers_meeting_time';
+const meetingSettingsListeners = new Set<() => void>();
+
+function subscribeMeetingSettings(cb: () => void) {
+  meetingSettingsListeners.add(cb);
+  return () => {
+    meetingSettingsListeners.delete(cb);
+  };
+}
+
+function getMeetingLinkSnapshot(): string {
+  try {
+    return window.localStorage.getItem(MEETING_LINK_KEY) || DEFAULT_MEETING_LINK;
+  } catch {
+    return DEFAULT_MEETING_LINK;
+  }
+}
+
+function getMeetingTimeSnapshot(): string {
+  try {
+    return window.localStorage.getItem(MEETING_TIME_KEY) || DEFAULT_MEETING_TIME_LABEL;
+  } catch {
+    return DEFAULT_MEETING_TIME_LABEL;
+  }
+}
+
+function getMeetingLinkServerSnapshot(): string {
+  return DEFAULT_MEETING_LINK;
+}
+
+function getMeetingTimeServerSnapshot(): string {
+  return DEFAULT_MEETING_TIME_LABEL;
+}
+
 function playNotificationChime() {
   try {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -434,6 +476,31 @@ export default function WritersReviewClient() {
     browserAlertsListeners.forEach((cb) => cb());
   };
 
+  const meetingLink = useSyncExternalStore(
+    subscribeMeetingSettings,
+    getMeetingLinkSnapshot,
+    getMeetingLinkServerSnapshot
+  );
+  const meetingTime = useSyncExternalStore(
+    subscribeMeetingSettings,
+    getMeetingTimeSnapshot,
+    getMeetingTimeServerSnapshot
+  );
+
+  const updateMeetingLink = (val: string) => {
+    try {
+      window.localStorage.setItem(MEETING_LINK_KEY, val);
+    } catch {}
+    meetingSettingsListeners.forEach((cb) => cb());
+  };
+
+  const updateMeetingTime = (val: string) => {
+    try {
+      window.localStorage.setItem(MEETING_TIME_KEY, val);
+    } catch {}
+    meetingSettingsListeners.forEach((cb) => cb());
+  };
+
   const [unlockedPasscode, setUnlockedPasscode] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -469,21 +536,51 @@ export default function WritersReviewClient() {
   const [saveFeedback, setSaveFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [sendingReminderId, setSendingReminderId] = useState<string | null>(null);
   const [reminderFeedback, setReminderFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const [bulkReminderScope, setBulkReminderScope] = useState<'page3' | 'all_unreminded' | null>(null);
+  const [bulkReminderScope, setBulkReminderScope] = useState<'page3' | 'all_unreminded' | 'all_incomplete' | null>(null);
   const [bulkReminderFeedback, setBulkReminderFeedback] = useState<{
+    type: 'success' | 'info' | 'error';
+    text: string;
+  } | null>(null);
+  const [inviteMode, setInviteMode] = useState<CompletedInviteMode>('standard');
+  const [inviteSubject, setInviteSubject] = useState('');
+  const [inviteBody, setInviteBody] = useState('');
+  const [sendingInvite, setSendingInvite] = useState(false);
+  const [stampingInvite, setStampingInvite] = useState(false);
+  const [inviteFeedback, setInviteFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [bulkCompletedInviting, setBulkCompletedInviting] = useState(false);
+  const [skipAiFlaggedInBulk, setSkipAiFlaggedInBulk] = useState(true);
+  const [bulkCompletedFeedback, setBulkCompletedFeedback] = useState<{
     type: 'success' | 'info' | 'error';
     text: string;
   } | null>(null);
   const [proofPreviewFailed, setProofPreviewFailed] = useState<Record<string, boolean>>({});
 
-  const syncDraftControls = useCallback((app: WriterApplicationRecord | null) => {
-    if (!app) return;
-    setDraftStatus((app.status as WriterApplicationStatus) || 'new');
-    setDraftRating(app.rating ?? null);
-    setDraftNotes(app.internalNotes ?? '');
-    setSaveFeedback(null);
-    setReminderFeedback(null);
-  }, []);
+  const syncDraftControls = useCallback(
+    (app: WriterApplicationRecord | null) => {
+      if (!app) return;
+      setDraftStatus((app.status as WriterApplicationStatus) || 'new');
+      setDraftRating(app.rating ?? null);
+      setDraftNotes(app.internalNotes ?? '');
+      setSaveFeedback(null);
+      setReminderFeedback(null);
+      setInviteFeedback(null);
+
+      if (app.isCompleted) {
+        const defaultMode: CompletedInviteMode =
+          app.personalAntiAiPasted || app.boyStoryPasted ? 'ai_personal' : 'standard';
+        const copy = buildCompletedMeetingInviteCopy({
+          fullName: app.fullName,
+          meetingLink,
+          meetingTime,
+          mode: defaultMode,
+        });
+        setInviteMode(defaultMode);
+        setInviteSubject(copy.subject);
+        setInviteBody(copy.bodyText);
+      }
+    },
+    [meetingLink, meetingTime]
+  );
 
   const fetchAdminData = useCallback(
     async (
@@ -740,11 +837,13 @@ export default function WritersReviewClient() {
       page1_profile: 0,
       page3Total: 0,
       unremindedWithEmail: 0,
+      allIncompleteWithEmail: 0,
     };
     if (activeTab !== 'incomplete') return counts;
     for (const app of applications) {
       const info = classifyDraftDropOff(app);
       counts[info.stage] += 1;
+      if (app.email) counts.allIncompleteWithEmail += 1;
       if (info.isPage3 && app.email) counts.page3Total += 1;
       if (!app.reminderSentAt && app.reminderCount === 0 && app.email) {
         counts.unremindedWithEmail += 1;
@@ -753,12 +852,160 @@ export default function WritersReviewClient() {
     return counts;
   }, [applications, activeTab]);
 
-  const handleSendBulkReminders = async (scope: 'page3' | 'all_unreminded') => {
+  const completedInviteSummary = useMemo(() => {
+    const summary = {
+      completedTotal: 0,
+      invitedStamped: 0,
+      pendingClean: 0,
+      pendingAiFlagged: 0,
+      pendingAny: 0,
+    };
+    if (activeTab !== 'pipeline') return summary;
+    for (const app of applications) {
+      if (!app.isCompleted) continue;
+      summary.completedTotal += 1;
+      if (app.meetingInviteSentAt || app.status === 'invited') {
+        summary.invitedStamped += 1;
+      } else if (app.status !== 'rejected' && app.email) {
+        summary.pendingAny += 1;
+        if (app.personalAntiAiPasted || app.boyStoryPasted) {
+          summary.pendingAiFlagged += 1;
+        } else {
+          summary.pendingClean += 1;
+        }
+      }
+    }
+    return summary;
+  }, [applications, activeTab]);
+
+  const handleSwitchInviteMode = (app: WriterApplicationRecord, mode: CompletedInviteMode) => {
+    setInviteMode(mode);
+    setInviteFeedback(null);
+    const copy = buildCompletedMeetingInviteCopy({
+      fullName: app.fullName,
+      meetingLink,
+      meetingTime,
+      mode,
+    });
+    setInviteSubject(copy.subject);
+    setInviteBody(copy.bodyText);
+  };
+
+  const handleSendCustomMeetingInvite = async (app: WriterApplicationRecord) => {
+    if (!unlockedPasscode) return;
+    setSendingInvite(true);
+    setInviteFeedback(null);
+
+    const res = await sendWriterMeetingInviteEmail(unlockedPasscode, app.id, {
+      subject: inviteSubject,
+      bodyText: inviteBody,
+      meetingLink,
+      meetingTime,
+    });
+
+    setSendingInvite(false);
+
+    if (!res.success) {
+      setInviteFeedback({
+        type: 'error',
+        text: res.error || 'Failed to send meeting invite email.',
+      });
+      return;
+    }
+
+    const stampedAt = res.meetingInviteSentAt || new Date().toISOString();
+    setApplications((prev) =>
+      prev.map((item) =>
+        item.id === app.id
+          ? {
+              ...item,
+              meetingInviteSentAt: stampedAt,
+              status: 'invited',
+            }
+          : item
+      )
+    );
+    setDraftStatus('invited');
+    setInviteFeedback({
+      type: 'success',
+      text: `Custom meeting invite sent to ${app.email} — stamped & status moved to Invited.`,
+    });
+    fetchAdminData(unlockedPasscode, filters, false, activeTab);
+  };
+
+  const handleStampMeetingInvited = async (app: WriterApplicationRecord) => {
+    if (!unlockedPasscode) return;
+    setStampingInvite(true);
+    setInviteFeedback(null);
+
+    const res = await markWriterMeetingInvited(unlockedPasscode, app.id);
+    setStampingInvite(false);
+
+    if (!res.success) {
+      setInviteFeedback({
+        type: 'error',
+        text: res.error || 'Failed to stamp invite.',
+      });
+      return;
+    }
+
+    const stampedAt = res.meetingInviteSentAt || new Date().toISOString();
+    setApplications((prev) =>
+      prev.map((item) =>
+        item.id === app.id
+          ? {
+              ...item,
+              meetingInviteSentAt: stampedAt,
+              status: 'invited',
+            }
+          : item
+      )
+    );
+    setDraftStatus('invited');
+    setInviteFeedback({
+      type: 'success',
+      text: 'Invite timestamp recorded & status updated to Invited.',
+    });
+    fetchAdminData(unlockedPasscode, filters, false, activeTab);
+  };
+
+  const handleBulkCompletedInvites = async () => {
+    if (!unlockedPasscode) return;
+    setBulkCompletedInviting(true);
+    setBulkCompletedFeedback(null);
+
+    const res = await sendBulkCompletedMeetingInvites(unlockedPasscode, {
+      meetingLink,
+      meetingTime,
+      skipAiFlagged: skipAiFlaggedInBulk,
+    });
+
+    setBulkCompletedInviting(false);
+
+    if (!res.success && res.error) {
+      setBulkCompletedFeedback({ type: 'error', text: res.error });
+      return;
+    }
+
+    const summaryText = `Sent ${res.sentCount} meeting invite${res.sentCount === 1 ? '' : 's'} and stamped Invited (skipped ${res.skippedCount}${
+      res.failedCount > 0 ? `, failed ${res.failedCount}` : ''
+    }).`;
+    setBulkCompletedFeedback({
+      type: res.failedCount > 0 ? 'error' : res.sentCount > 0 ? 'success' : 'info',
+      text: res.errors.length > 0 ? `${summaryText} First error: ${res.errors[0]}` : summaryText,
+    });
+
+    if (res.sentCount > 0) {
+      fetchAdminData(unlockedPasscode, filters, false, activeTab);
+    }
+  };
+
+  const handleSendBulkReminders = async (scope: 'page3' | 'all_unreminded' | 'all_incomplete') => {
     if (!unlockedPasscode) return;
     setBulkReminderScope(scope);
     setBulkReminderFeedback(null);
 
-    const res = await sendBulkWriterDraftReminders(unlockedPasscode, scope);
+    const res = await sendBulkWriterDraftReminders(unlockedPasscode, scope, { meetingTime });
     setBulkReminderScope(null);
 
     if (!res.success && res.error) {
@@ -824,6 +1071,7 @@ export default function WritersReviewClient() {
       'Anti-AI Pasted',
       'Boy Story Pasted',
       'Reminders Sent',
+      'Meeting Invite Sent',
       'Timestamp',
     ];
     const escapeCell = (val: unknown) => `"${String(val ?? '').replace(/"/g, '""')}"`;
@@ -851,6 +1099,7 @@ export default function WritersReviewClient() {
         a.personalAntiAiPasted ? 'Pasted' : 'Typed',
         a.boyStoryPasted ? 'Pasted' : 'Typed',
         a.reminderCount ?? 0,
+        a.meetingInviteSentAt || '',
         a.submittedAt || a.updatedAt,
       ]
         .map(escapeCell)
@@ -971,6 +1220,21 @@ export default function WritersReviewClient() {
                     }}
                   />
                 )}
+                {app.meetingInviteSentAt && (
+                  <Chip
+                    icon={<CheckCircle2 size={13} />}
+                    label={`Invite Sent · ${formatDateTime(app.meetingInviteSentAt)}`}
+                    size="small"
+                    sx={{
+                      fontFamily: FONT_BODY,
+                      fontWeight: 700,
+                      fontSize: '0.72rem',
+                      bgcolor: PALETTE.emeraldGlass,
+                      color: PALETTE.forest,
+                      border: `1.5px solid ${PALETTE.emeraldBorder}`,
+                    }}
+                  />
+                )}
               </Stack>
 
               <Typography
@@ -1053,7 +1317,7 @@ export default function WritersReviewClient() {
                   <Button
                     component="a"
                     href={`https://wa.me/${waDigits}?text=${encodeURIComponent(
-                      buildStageWhatsAppMessage(app, app.resumeUrl || 'https://foodnerve.com/writers')
+                      buildStageWhatsAppMessage(app, app.resumeUrl || 'https://foodnerve.com/writers', { meetingTime })
                     )}`}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -1167,6 +1431,188 @@ export default function WritersReviewClient() {
             ))}
           </Grid>
         </Box>
+
+        {/* Completed Applicant Meeting Invite & Custom Message Composer */}
+        {app.isCompleted && (
+          <Box
+            sx={{
+              p: 2.25,
+              borderRadius: '18px',
+              bgcolor: 'rgba(255, 255, 255, 0.96)',
+              border: `1.5px solid ${PALETTE.emeraldBorder}`,
+            }}
+          >
+            <Stack
+              direction={{ xs: 'column', sm: 'row' }}
+              spacing={1.25}
+              sx={{ justifyContent: 'space-between', alignItems: { xs: 'flex-start', sm: 'center' }, mb: 1.5 }}
+            >
+              <Box>
+                <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+                  <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: '0.98rem', color: PALETTE.ink }}>
+                    Meeting Invite &amp; Custom Message
+                  </Typography>
+                  {(app.personalAntiAiPasted || app.boyStoryPasted) && (
+                    <Chip
+                      label="AI / Paste Flagged — Custom Note Pre-Loaded"
+                      size="small"
+                      sx={{
+                        fontFamily: FONT_BODY,
+                        fontWeight: 700,
+                        fontSize: '0.7rem',
+                        bgcolor: PALETTE.amberGlass,
+                        color: '#92400E',
+                        border: `1.5px solid ${PALETTE.amberBorder}`,
+                      }}
+                    />
+                  )}
+                </Stack>
+                <Typography sx={{ fontSize: '0.8rem', color: PALETTE.inkMuted, mt: 0.25 }}>
+                  {app.meetingInviteSentAt
+                    ? `Invite stamped at ${formatDateTime(app.meetingInviteSentAt)} · Status: ${statusMeta.label}`
+                    : 'Not yet invited — customize the note below and send by Email or WhatsApp.'}
+                </Typography>
+              </Box>
+
+              <Stack direction="row" spacing={0.85}>
+                <Button
+                  type="button"
+                  size="small"
+                  variant={inviteMode === 'standard' ? 'contained' : 'outlined'}
+                  onClick={() => handleSwitchInviteMode(app, 'standard')}
+                  sx={{
+                    borderRadius: '10px',
+                    textTransform: 'none',
+                    fontWeight: 700,
+                    fontSize: '0.78rem',
+                    bgcolor: inviteMode === 'standard' ? PALETTE.forest : '#FFFFFF',
+                    color: inviteMode === 'standard' ? '#FFFFFF' : PALETTE.ink,
+                    borderColor: PALETTE.glassBorderStrong,
+                    '&:hover': { bgcolor: inviteMode === 'standard' ? PALETTE.emerald : 'rgba(15,23,42,0.04)' },
+                  }}
+                >
+                  Standard 6 PM Invite
+                </Button>
+                <Button
+                  type="button"
+                  size="small"
+                  variant={inviteMode === 'ai_personal' ? 'contained' : 'outlined'}
+                  onClick={() => handleSwitchInviteMode(app, 'ai_personal')}
+                  sx={{
+                    borderRadius: '10px',
+                    textTransform: 'none',
+                    fontWeight: 700,
+                    fontSize: '0.78rem',
+                    bgcolor: inviteMode === 'ai_personal' ? PALETTE.amber : '#FFFFFF',
+                    color: inviteMode === 'ai_personal' ? '#FFFFFF' : '#92400E',
+                    borderColor: PALETTE.amberBorder,
+                    '&:hover': { bgcolor: inviteMode === 'ai_personal' ? '#B45309' : PALETTE.amberGlass },
+                  }}
+                >
+                  Custom / AI-Note Invite
+                </Button>
+              </Stack>
+            </Stack>
+
+            <Stack spacing={1.25}>
+              <TextField
+                fullWidth
+                size="small"
+                label="Email Subject"
+                value={inviteSubject}
+                onChange={(e) => setInviteSubject(e.target.value)}
+                slotProps={{ input: { sx: { borderRadius: '12px', bgcolor: '#FFFFFF', fontSize: '15px' } } }}
+              />
+              <TextField
+                fullWidth
+                multiline
+                minRows={5}
+                label="Personal Message (sent identically via Email & WhatsApp)"
+                value={inviteBody}
+                onChange={(e) => setInviteBody(e.target.value)}
+                helperText="Edits above apply to both Send Custom Invite Email and Send This Message on WhatsApp."
+                slotProps={{ input: { sx: { borderRadius: '12px', bgcolor: '#FFFFFF', fontSize: '15px', lineHeight: 1.55 } } }}
+              />
+
+              <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center', pt: 0.25 }}>
+                <Button
+                  type="button"
+                  variant="contained"
+                  disabled={!app.email || sendingInvite || !inviteSubject.trim() || !inviteBody.trim()}
+                  startIcon={sendingInvite ? <CircularProgress size={15} color="inherit" /> : <Send size={15} />}
+                  onClick={() => handleSendCustomMeetingInvite(app)}
+                  sx={{
+                    bgcolor: PALETTE.forest,
+                    color: '#FFFFFF',
+                    fontFamily: FONT_BODY,
+                    fontWeight: 700,
+                    fontSize: '0.82rem',
+                    textTransform: 'none',
+                    borderRadius: '12px',
+                    px: 2,
+                    py: 1,
+                    '&:hover': { bgcolor: PALETTE.emerald },
+                  }}
+                >
+                  {sendingInvite ? 'Sending Invite…' : 'Send Custom Invite Email'}
+                </Button>
+
+                {waDigits && (
+                  <Button
+                    component="a"
+                    href={`https://wa.me/${waDigits}?text=${encodeURIComponent(inviteBody)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    variant="outlined"
+                    startIcon={<MessageCircle size={15} />}
+                    sx={{
+                      borderColor: PALETTE.emeraldBorder,
+                      borderWidth: '1.5px',
+                      color: PALETTE.forest,
+                      fontFamily: FONT_BODY,
+                      fontWeight: 700,
+                      fontSize: '0.82rem',
+                      textTransform: 'none',
+                      borderRadius: '12px',
+                    }}
+                  >
+                    Send This Message on WhatsApp
+                  </Button>
+                )}
+
+                <Button
+                  type="button"
+                  variant="outlined"
+                  disabled={stampingInvite}
+                  startIcon={stampingInvite ? <CircularProgress size={14} /> : <Check size={15} />}
+                  onClick={() => handleStampMeetingInvited(app)}
+                  sx={{
+                    borderColor: PALETTE.glassBorderStrong,
+                    borderWidth: '1.5px',
+                    color: PALETTE.inkMuted,
+                    fontFamily: FONT_BODY,
+                    fontWeight: 700,
+                    fontSize: '0.8rem',
+                    textTransform: 'none',
+                    borderRadius: '12px',
+                  }}
+                >
+                  {stampingInvite ? 'Stamping…' : 'Stamp Invited (WhatsApp Only)'}
+                </Button>
+              </Stack>
+
+              {inviteFeedback && (
+                <Alert
+                  severity={inviteFeedback.type}
+                  onClose={() => setInviteFeedback(null)}
+                  sx={{ borderRadius: '12px', fontSize: '0.83rem' }}
+                >
+                  {inviteFeedback.text}
+                </Alert>
+              )}
+            </Stack>
+          </Box>
+        )}
 
         {/* Video Audition & School/Age Proof Row */}
         <Grid container spacing={2}>
@@ -2125,6 +2571,159 @@ export default function WritersReviewClient() {
               {/* TAB 1 & TAB 2: COMPLETED PIPELINE & INCOMPLETE DRAFTS */}
               {(activeTab === 'pipeline' || activeTab === 'incomplete') && (
                 <Box sx={{ p: { xs: 2, sm: 3 } }}>
+                  {/* Shared Meeting Settings Bar */}
+                  <Box
+                    sx={{
+                      p: 2,
+                      mb: 2,
+                      borderRadius: '16px',
+                      bgcolor: 'rgba(255, 255, 255, 0.94)',
+                      border: `1.5px solid ${PALETTE.emeraldBorder}`,
+                    }}
+                  >
+                    <Grid container spacing={1.5} sx={{ alignItems: 'center' }}>
+                      <Grid size={{ xs: 12, md: 5 }}>
+                        <TextField
+                          fullWidth
+                          size="small"
+                          label="Selection Meeting Time"
+                          value={meetingTime}
+                          onChange={(e) => updateMeetingTime(e.target.value)}
+                          slotProps={{ input: { sx: { borderRadius: '12px', bgcolor: '#FFFFFF', fontSize: '15px' } } }}
+                        />
+                      </Grid>
+                      <Grid size={{ xs: 12, md: 7 }}>
+                        <TextField
+                          fullWidth
+                          size="small"
+                          label="Google Meet / Video Call Link"
+                          value={meetingLink}
+                          onChange={(e) => updateMeetingLink(e.target.value)}
+                          slotProps={{ input: { sx: { borderRadius: '12px', bgcolor: '#FFFFFF', fontSize: '15px' } } }}
+                        />
+                      </Grid>
+                    </Grid>
+                  </Box>
+
+                  {activeTab === 'pipeline' && (
+                    <Box
+                      sx={{
+                        p: 2.25,
+                        mb: 2.25,
+                        borderRadius: '16px',
+                        bgcolor: 'rgba(6, 78, 59, 0.04)',
+                        border: `1.5px solid ${PALETTE.emeraldBorder}`,
+                      }}
+                    >
+                      <Stack
+                        direction={{ xs: 'column', md: 'row' }}
+                        spacing={2}
+                        sx={{ justifyContent: 'space-between', alignItems: { xs: 'flex-start', md: 'center' } }}
+                      >
+                        <Box>
+                          <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: '1rem', color: PALETTE.ink }}>
+                            Tomorrow 6 PM Meeting Invites
+                          </Typography>
+                          <Typography sx={{ fontSize: '0.83rem', color: PALETTE.inkMuted, mt: 0.35 }}>
+                            Invite completed applicants in bulk, or open each AI-flagged submission below to send a custom personal note first. Every sent invite stamps timestamp &amp; moves status to Invited.
+                          </Typography>
+                          <Stack direction="row" spacing={0.85} useFlexGap sx={{ flexWrap: 'wrap', mt: 1.25 }}>
+                            <Chip
+                              label={`Invited (Stamped): ${completedInviteSummary.invitedStamped}`}
+                              size="small"
+                              sx={{
+                                fontFamily: FONT_BODY,
+                                fontWeight: 700,
+                                fontSize: '0.73rem',
+                                bgcolor: PALETTE.emeraldGlass,
+                                color: PALETTE.forest,
+                                border: `1.5px solid ${PALETTE.emeraldBorder}`,
+                              }}
+                            />
+                            <Chip
+                              label={`Pending (Standard): ${completedInviteSummary.pendingClean}`}
+                              size="small"
+                              sx={{
+                                fontFamily: FONT_BODY,
+                                fontWeight: 700,
+                                fontSize: '0.73rem',
+                                bgcolor: 'rgba(37, 99, 235, 0.09)',
+                                color: '#1D4ED8',
+                                border: '1.5px solid rgba(37, 99, 235, 0.28)',
+                              }}
+                            />
+                            <Chip
+                              label={`Pending (AI/Paste Flagged): ${completedInviteSummary.pendingAiFlagged}`}
+                              size="small"
+                              sx={{
+                                fontFamily: FONT_BODY,
+                                fontWeight: 700,
+                                fontSize: '0.73rem',
+                                bgcolor: PALETTE.amberGlass,
+                                color: '#92400E',
+                                border: `1.5px solid ${PALETTE.amberBorder}`,
+                              }}
+                            />
+                          </Stack>
+                          <FormControlLabel
+                            sx={{ mt: 1 }}
+                            control={
+                              <Switch
+                                checked={skipAiFlaggedInBulk}
+                                onChange={(e) => setSkipAiFlaggedInBulk(e.target.checked)}
+                                color="warning"
+                              />
+                            }
+                            label={
+                              <Typography sx={{ fontSize: '0.82rem', fontWeight: 700, color: PALETTE.ink }}>
+                                Skip AI/Paste-flagged applicants in bulk send (write custom messages for them first)
+                              </Typography>
+                            }
+                          />
+                        </Box>
+
+                        <Button
+                          type="button"
+                          variant="contained"
+                          disabled={
+                            bulkCompletedInviting ||
+                            (skipAiFlaggedInBulk ? completedInviteSummary.pendingClean === 0 : completedInviteSummary.pendingAny === 0)
+                          }
+                          startIcon={bulkCompletedInviting ? <CircularProgress size={15} color="inherit" /> : <Send size={15} />}
+                          onClick={handleBulkCompletedInvites}
+                          sx={{
+                            bgcolor: PALETTE.forest,
+                            color: '#FFFFFF',
+                            fontFamily: FONT_BODY,
+                            fontWeight: 700,
+                            fontSize: '0.82rem',
+                            textTransform: 'none',
+                            borderRadius: '12px',
+                            px: 2.2,
+                            py: 1.1,
+                            whiteSpace: 'nowrap',
+                            flexShrink: 0,
+                            '&:hover': { bgcolor: PALETTE.emerald },
+                          }}
+                        >
+                          {bulkCompletedInviting
+                            ? 'Sending Invites…'
+                            : 'Email Uninvited Completed (6 PM Invite)'}
+                        </Button>
+                      </Stack>
+
+                      {bulkCompletedFeedback && (
+                        <Alert
+                          severity={bulkCompletedFeedback.type}
+                          onClose={() => setBulkCompletedFeedback(null)}
+                          sx={{ mt: 1.5, borderRadius: '12px' }}
+                        >
+                          {bulkCompletedFeedback.text}
+                        </Alert>
+                      )}
+                    </Box>
+                  )}
+
                   {activeTab === 'incomplete' && (
                     <Box
                       sx={{
@@ -2142,10 +2741,10 @@ export default function WritersReviewClient() {
                       >
                         <Box>
                           <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: '1rem', color: PALETTE.ink }}>
-                            Stage-Aware Recovery Campaign
+                            Stage-Aware Recovery Campaign (Tomorrow 6 PM Deadline + Live Call Option)
                           </Typography>
                           <Typography sx={{ fontSize: '0.83rem', color: PALETTE.inkMuted, mt: 0.35 }}>
-                            Each draft receives a custom email &amp; WhatsApp note for where they stopped. Page 3 emails explicitly let them know the 60s video upload is fixed.
+                            Every email &amp; WhatsApp note tells them tomorrow&apos;s meeting is at 6 PM, invites them to finish or message you, and offers a quick live video call if uploading the 60s video is blocking them.
                           </Typography>
                           <Stack direction="row" spacing={0.85} useFlexGap sx={{ flexWrap: 'wrap', mt: 1.25 }}>
                             {(
@@ -2174,7 +2773,37 @@ export default function WritersReviewClient() {
                           </Stack>
                         </Box>
 
-                        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ flexShrink: 0, width: { xs: '100%', md: 'auto' } }}>
+                        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', flexShrink: 0, width: { xs: '100%', md: 'auto' } }}>
+                          <Button
+                            type="button"
+                            variant="contained"
+                            disabled={bulkReminderScope !== null || draftStageSummary.allIncompleteWithEmail === 0}
+                            startIcon={
+                              bulkReminderScope === 'all_incomplete' ? (
+                                <CircularProgress size={15} color="inherit" />
+                              ) : (
+                                <Send size={15} />
+                              )
+                            }
+                            onClick={() => handleSendBulkReminders('all_incomplete')}
+                            sx={{
+                              bgcolor: PALETTE.amber,
+                              color: '#FFFFFF',
+                              fontFamily: FONT_BODY,
+                              fontWeight: 700,
+                              fontSize: '0.82rem',
+                              textTransform: 'none',
+                              borderRadius: '12px',
+                              px: 2,
+                              py: 1,
+                              whiteSpace: 'nowrap',
+                              '&:hover': { bgcolor: '#B45309' },
+                            }}
+                          >
+                            {bulkReminderScope === 'all_incomplete'
+                              ? 'Emailing All Incomplete…'
+                              : 'Email All Incomplete (Tomorrow 6 PM + Video Call)'}
+                          </Button>
                           <Button
                             type="button"
                             variant="contained"
@@ -2203,7 +2832,7 @@ export default function WritersReviewClient() {
                           >
                             {bulkReminderScope === 'page3'
                               ? 'Sending Page 3 Emails…'
-                              : `Email All Page 3 Drop-Offs (Video Fix)`}
+                              : 'Email All Page 3 Drop-Offs (Video Fix)'}
                           </Button>
                           <Button
                             type="button"
@@ -2546,6 +3175,21 @@ export default function WritersReviewClient() {
                                       label={DURATION_LABELS[app.plannedDuration] || app.plannedDuration}
                                       size="small"
                                       sx={{ height: 21, fontSize: '0.68rem', fontWeight: 600 }}
+                                    />
+                                  )}
+                                  {app.isCompleted && app.meetingInviteSentAt && (
+                                    <Chip
+                                      icon={<CheckCircle2 size={11} />}
+                                      label="Invited"
+                                      size="small"
+                                      sx={{
+                                        height: 21,
+                                        fontSize: '0.68rem',
+                                        fontWeight: 700,
+                                        bgcolor: PALETTE.emeraldGlass,
+                                        color: PALETTE.forest,
+                                        border: `1px solid ${PALETTE.emeraldBorder}`,
+                                      }}
                                     />
                                   )}
                                   {!app.isCompleted && (
