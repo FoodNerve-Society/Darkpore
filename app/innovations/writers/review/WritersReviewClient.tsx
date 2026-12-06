@@ -76,6 +76,7 @@ import {
   sendBulkWriterDraftReminders,
   sendWriterDraftReminderEmail,
   sendWriterMeetingInviteEmail,
+  sendWriterRejectionEmail,
   updateWriterApplicationReview,
   type WriterAdminStats,
   type WriterApplicationRecord,
@@ -88,6 +89,7 @@ import {
   buildCompletedTodayCorrectionEmail,
   buildCompletedTodayCorrectionWhatsApp,
   buildIncompleteTodayCorrectionEmail,
+  buildOverqualifiedRejectionCopy,
   buildStageWhatsAppMessage,
   classifyDraftDropOff,
   DEFAULT_MEETING_ISO,
@@ -262,7 +264,7 @@ function formatDateTime(iso: string | null | undefined): string {
   });
 }
 
-function computeAgeLabel(dob: string): string | null {
+function computeAgeNumber(dob: string): number | null {
   if (!dob) return null;
   const birth = new Date(dob);
   if (Number.isNaN(birth.getTime())) return null;
@@ -272,7 +274,31 @@ function computeAgeLabel(dob: string): string | null {
   if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < birth.getDate())) {
     age -= 1;
   }
-  return age > 10 && age < 90 ? `${age} yrs` : null;
+  return age > 10 && age < 90 ? age : null;
+}
+
+function computeAgeLabel(dob: string): string | null {
+  const age = computeAgeNumber(dob);
+  return age !== null ? `${age} yrs` : null;
+}
+
+type ReadinessBucket = 'all' | 'ready_now' | 'ready_later' | 'invited' | 'accepted' | 'rejected';
+
+function isReadyNowStart(availableStartDate: string, referenceMs: number): boolean {
+  if (!availableStartDate) return false;
+  const parsed = Date.parse(availableStartDate);
+  if (Number.isNaN(parsed)) return false;
+  return parsed <= referenceMs + 7 * 24 * 60 * 60 * 1000;
+}
+
+function formatShortStartDate(isoOrDate: string | null | undefined): string {
+  if (!isoOrDate) return 'No date';
+  const parsed = new Date(isoOrDate);
+  if (Number.isNaN(parsed.getTime())) return isoOrDate;
+  return parsed.toLocaleDateString('en-NG', {
+    day: 'numeric',
+    month: 'short',
+  });
 }
 
 function isDirectPlayableVideo(app: WriterApplicationRecord): boolean {
@@ -526,6 +552,8 @@ export default function WritersReviewClient() {
   const [stats, setStats] = useState<WriterAdminStats | null>(null);
 
   const [activeTab, setActiveTab] = useState<'pipeline' | 'incomplete' | 'referrals'>('pipeline');
+  const [referenceDayMs] = useState(() => Date.now());
+  const [readinessBucket, setReadinessBucket] = useState<ReadinessBucket>('all');
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
   const [referralSearch, setReferralSearch] = useState('');
 
@@ -900,15 +928,79 @@ export default function WritersReviewClient() {
     return summary;
   }, [applications, activeTab]);
 
+  const completedBucketCounts = useMemo(() => {
+    const counts = {
+      all: 0,
+      ready_now: 0,
+      ready_later: 0,
+      invited: 0,
+      accepted: 0,
+      rejected: 0,
+    };
+    if (activeTab !== 'pipeline') return counts;
+    for (const app of applications) {
+      if (!app.isCompleted) continue;
+      counts.all += 1;
+      if (app.status === 'rejected') {
+        counts.rejected += 1;
+      } else if (isReadyNowStart(app.availableStartDate, referenceDayMs)) {
+        counts.ready_now += 1;
+      } else {
+        counts.ready_later += 1;
+      }
+      if (app.status === 'invited' || Boolean(app.meetingInviteSentAt)) {
+        counts.invited += 1;
+      }
+      if (app.status === 'on_site' || app.status === 'retained') {
+        counts.accepted += 1;
+      }
+    }
+    return counts;
+  }, [applications, activeTab, referenceDayMs]);
+
+  const displayedApplications = useMemo(() => {
+    if (activeTab !== 'pipeline' || readinessBucket === 'all') {
+      return applications;
+    }
+    const sortByStartAsc = (list: WriterApplicationRecord[]) =>
+      [...list].sort((a, b) => (a.availableStartDate || '9999').localeCompare(b.availableStartDate || '9999'));
+
+    switch (readinessBucket) {
+      case 'ready_now':
+        return sortByStartAsc(
+          applications.filter(
+            (a) => a.status !== 'rejected' && isReadyNowStart(a.availableStartDate, referenceDayMs)
+          )
+        );
+      case 'ready_later':
+        return sortByStartAsc(
+          applications.filter(
+            (a) => a.status !== 'rejected' && !isReadyNowStart(a.availableStartDate, referenceDayMs)
+          )
+        );
+      case 'invited':
+        return applications.filter((a) => a.status === 'invited' || Boolean(a.meetingInviteSentAt));
+      case 'accepted':
+        return applications.filter((a) => a.status === 'on_site' || a.status === 'retained');
+      case 'rejected':
+        return applications.filter((a) => a.status === 'rejected');
+      default:
+        return applications;
+    }
+  }, [applications, activeTab, readinessBucket, referenceDayMs]);
+
   const handleSwitchInviteMode = (app: WriterApplicationRecord, mode: CompletedInviteMode) => {
     setInviteMode(mode);
     setInviteFeedback(null);
-    const copy = buildCompletedMeetingInviteCopy({
-      fullName: app.fullName,
-      meetingLink,
-      meetingTime,
-      mode,
-    });
+    const copy =
+      mode === 'reject_overqualified'
+        ? buildOverqualifiedRejectionCopy({ fullName: app.fullName })
+        : buildCompletedMeetingInviteCopy({
+            fullName: app.fullName,
+            meetingLink,
+            meetingTime,
+            mode,
+          });
     setInviteSubject(copy.subject);
     setInviteBody(copy.bodyText);
   };
@@ -917,6 +1009,34 @@ export default function WritersReviewClient() {
     if (!unlockedPasscode) return;
     setSendingInvite(true);
     setInviteFeedback(null);
+
+    if (inviteMode === 'reject_overqualified') {
+      const rejRes = await sendWriterRejectionEmail(unlockedPasscode, app.id, {
+        subject: inviteSubject,
+        bodyText: inviteBody,
+      });
+
+      setSendingInvite(false);
+
+      if (!rejRes.success) {
+        setInviteFeedback({
+          type: 'error',
+          text: rejRes.error || 'Failed to send rejection email.',
+        });
+        return;
+      }
+
+      setApplications((prev) =>
+        prev.map((item) => (item.id === app.id ? { ...item, status: 'rejected' } : item))
+      );
+      setDraftStatus('rejected');
+      setInviteFeedback({
+        type: 'success',
+        text: `Overqualified rejection email sent to ${app.email} — status updated to Rejected.`,
+      });
+      fetchAdminData(unlockedPasscode, filters, false, activeTab);
+      return;
+    }
 
     const res = await sendWriterMeetingInviteEmail(unlockedPasscode, app.id, {
       subject: inviteSubject,
@@ -1641,7 +1761,7 @@ export default function WritersReviewClient() {
                 </Typography>
               </Box>
 
-              <Stack direction="row" spacing={0.85}>
+              <Stack direction="row" spacing={0.85} useFlexGap sx={{ flexWrap: 'wrap' }}>
                 <Button
                   type="button"
                   size="small"
@@ -1678,6 +1798,26 @@ export default function WritersReviewClient() {
                 >
                   Custom / AI-Note Invite
                 </Button>
+                <Button
+                  type="button"
+                  size="small"
+                  variant={inviteMode === 'reject_overqualified' ? 'contained' : 'outlined'}
+                  onClick={() => handleSwitchInviteMode(app, 'reject_overqualified')}
+                  sx={{
+                    borderRadius: '10px',
+                    textTransform: 'none',
+                    fontWeight: 700,
+                    fontSize: '0.78rem',
+                    bgcolor: inviteMode === 'reject_overqualified' ? '#B91C1C' : '#FFFFFF',
+                    color: inviteMode === 'reject_overqualified' ? '#FFFFFF' : '#B91C1C',
+                    borderColor: 'rgba(220, 38, 38, 0.35)',
+                    '&:hover': {
+                      bgcolor: inviteMode === 'reject_overqualified' ? '#991B1B' : 'rgba(220, 38, 38, 0.08)',
+                    },
+                  }}
+                >
+                  Overqualified Rejection
+                </Button>
               </Stack>
             </Stack>
 
@@ -1709,7 +1849,7 @@ export default function WritersReviewClient() {
                   startIcon={sendingInvite ? <CircularProgress size={15} color="inherit" /> : <Send size={15} />}
                   onClick={() => handleSendCustomMeetingInvite(app)}
                   sx={{
-                    bgcolor: PALETTE.forest,
+                    bgcolor: inviteMode === 'reject_overqualified' ? '#B91C1C' : PALETTE.forest,
                     color: '#FFFFFF',
                     fontFamily: FONT_BODY,
                     fontWeight: 700,
@@ -1718,10 +1858,14 @@ export default function WritersReviewClient() {
                     borderRadius: '12px',
                     px: 2,
                     py: 1,
-                    '&:hover': { bgcolor: PALETTE.emerald },
+                    '&:hover': { bgcolor: inviteMode === 'reject_overqualified' ? '#991B1B' : PALETTE.emerald },
                   }}
                 >
-                  {sendingInvite ? 'Sending Invite…' : 'Send Custom Invite Email'}
+                  {sendingInvite
+                    ? 'Sending…'
+                    : inviteMode === 'reject_overqualified'
+                      ? 'Send Rejection Email & Mark Rejected'
+                      : 'Send Custom Invite Email'}
                 </Button>
 
                 {waDigits && (
@@ -1747,7 +1891,7 @@ export default function WritersReviewClient() {
                   </Button>
                 )}
 
-                {waDigits && (
+                {waDigits && inviteMode !== 'reject_overqualified' && (
                   <Button
                     component="a"
                     href={`https://wa.me/${waDigits}?text=${encodeURIComponent(
@@ -1777,25 +1921,27 @@ export default function WritersReviewClient() {
                   </Button>
                 )}
 
-                <Button
-                  type="button"
-                  variant="outlined"
-                  disabled={stampingInvite}
-                  startIcon={stampingInvite ? <CircularProgress size={14} /> : <Check size={15} />}
-                  onClick={() => handleStampMeetingInvited(app)}
-                  sx={{
-                    borderColor: PALETTE.glassBorderStrong,
-                    borderWidth: '1.5px',
-                    color: PALETTE.inkMuted,
-                    fontFamily: FONT_BODY,
-                    fontWeight: 700,
-                    fontSize: '0.8rem',
-                    textTransform: 'none',
-                    borderRadius: '12px',
-                  }}
-                >
-                  {stampingInvite ? 'Stamping…' : 'Stamp Invited (WhatsApp Only)'}
-                </Button>
+                {inviteMode !== 'reject_overqualified' && (
+                  <Button
+                    type="button"
+                    variant="outlined"
+                    disabled={stampingInvite}
+                    startIcon={stampingInvite ? <CircularProgress size={14} /> : <Check size={15} />}
+                    onClick={() => handleStampMeetingInvited(app)}
+                    sx={{
+                      borderColor: PALETTE.glassBorderStrong,
+                      borderWidth: '1.5px',
+                      color: PALETTE.inkMuted,
+                      fontFamily: FONT_BODY,
+                      fontWeight: 700,
+                      fontSize: '0.8rem',
+                      textTransform: 'none',
+                      borderRadius: '12px',
+                    }}
+                  >
+                    {stampingInvite ? 'Stamping…' : 'Stamp Invited (WhatsApp Only)'}
+                  </Button>
+                )}
               </Stack>
 
               {inviteFeedback && (
@@ -3350,8 +3496,44 @@ export default function WritersReviewClient() {
                     </Grid>
                   </Box>
 
+                  {activeTab === 'pipeline' && (
+                    <Stack direction="row" spacing={0.85} useFlexGap sx={{ flexWrap: 'wrap', mb: 2 }}>
+                      {(
+                        [
+                          ['all', `All Completed (${completedBucketCounts.all})`, PALETTE.forest],
+                          ['ready_now', `Ready Now ≤7d (${completedBucketCounts.ready_now})`, '#047857'],
+                          ['ready_later', `Ready Later (${completedBucketCounts.ready_later})`, '#1D4ED8'],
+                          ['invited', `Invited (${completedBucketCounts.invited})`, '#065F46'],
+                          ['accepted', `Accepted / On-Site (${completedBucketCounts.accepted})`, '#7C3AED'],
+                          ['rejected', `Rejected (${completedBucketCounts.rejected})`, '#B91C1C'],
+                        ] as Array<[ReadinessBucket, string, string]>
+                      ).map(([bucket, label, accentColor]) => {
+                        const selected = readinessBucket === bucket;
+                        return (
+                          <Chip
+                            key={bucket}
+                            label={label}
+                            clickable
+                            onClick={() => setReadinessBucket(bucket)}
+                            sx={{
+                              fontFamily: FONT_BODY,
+                              fontWeight: 700,
+                              fontSize: '0.78rem',
+                              bgcolor: selected ? accentColor : 'rgba(255,255,255,0.92)',
+                              color: selected ? '#FFFFFF' : accentColor,
+                              border: `1.5px solid ${selected ? accentColor : PALETTE.glassBorderStrong}`,
+                              '&:hover': {
+                                bgcolor: selected ? accentColor : 'rgba(15, 23, 42, 0.05)',
+                              },
+                            }}
+                          />
+                        );
+                      })}
+                    </Stack>
+                  )}
+
                   {/* Split Workbench */}
-                  {applications.length === 0 ? (
+                  {displayedApplications.length === 0 ? (
                     <Box
                       sx={{
                         py: 7,
@@ -3376,10 +3558,12 @@ export default function WritersReviewClient() {
                       {/* Left Queue */}
                       <Grid size={{ xs: 12, lg: 4 }}>
                         <Stack spacing={1.25} sx={{ maxHeight: { lg: '78vh' }, overflowY: { lg: 'auto' }, pr: { lg: 0.5 } }}>
-                          {applications.map((app) => {
+                          {displayedApplications.map((app) => {
                             const isSelected = app.id === selectedId;
                             const sMeta = STATUS_META[app.status as WriterApplicationStatus] || STATUS_META.new;
                             const draftStage = !app.isCompleted ? classifyDraftDropOff(app) : null;
+                            const appAge = computeAgeNumber(app.dateOfBirth);
+                            const readyNow = isReadyNowStart(app.availableStartDate, referenceDayMs);
                             const anyPasted = app.personalAntiAiPasted || app.boyStoryPasted;
                             return (
                               <Box
@@ -3470,6 +3654,32 @@ export default function WritersReviewClient() {
                                       label={DURATION_LABELS[app.plannedDuration] || app.plannedDuration}
                                       size="small"
                                       sx={{ height: 21, fontSize: '0.68rem', fontWeight: 600 }}
+                                    />
+                                  )}
+                                  {app.isCompleted && appAge !== null && (
+                                    <Chip
+                                      label={`${appAge} yrs`}
+                                      size="small"
+                                      sx={{
+                                        height: 21,
+                                        fontSize: '0.68rem',
+                                        fontWeight: 700,
+                                        bgcolor: appAge >= 28 ? 'rgba(220, 38, 38, 0.10)' : 'rgba(15, 23, 42, 0.06)',
+                                        color: appAge >= 28 ? '#B91C1C' : PALETTE.ink,
+                                      }}
+                                    />
+                                  )}
+                                  {app.isCompleted && app.availableStartDate && (
+                                    <Chip
+                                      label={`Ready ${formatShortStartDate(app.availableStartDate)}`}
+                                      size="small"
+                                      sx={{
+                                        height: 21,
+                                        fontSize: '0.68rem',
+                                        fontWeight: 700,
+                                        bgcolor: readyNow ? PALETTE.emeraldGlass : 'rgba(37, 99, 235, 0.09)',
+                                        color: readyNow ? PALETTE.forest : '#1D4ED8',
+                                      }}
                                     />
                                   )}
                                   {app.isCompleted && app.meetingInviteSentAt && (

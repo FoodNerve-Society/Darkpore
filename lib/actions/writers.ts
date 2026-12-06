@@ -13,6 +13,7 @@ import {
   classifyDraftDropOff,
   DEFAULT_MEETING_ISO,
   renderMeetingInviteHtml,
+  renderRejectionEmailHtml,
   type DraftDropOffStage,
 } from '@/lib/writers/draftStages';
 
@@ -1915,6 +1916,99 @@ export async function markWriterMeetingInvited(
     return {
       success: false,
       error: 'Failed to stamp meeting invite.',
+    };
+  }
+}
+
+export async function sendWriterRejectionEmail(
+  passcode: string,
+  applicationId: string,
+  payload: {
+    subject: string;
+    bodyText: string;
+  }
+): Promise<{
+  success: boolean;
+  status?: WriterApplicationStatus;
+  error?: string;
+}> {
+  try {
+    if (!passcode || passcode.trim() !== getWritersAdminPasscode()) {
+      return { success: false, error: 'Invalid admin passcode.' };
+    }
+
+    const cleanId = (applicationId || '').trim();
+    if (!cleanId) {
+      return { success: false, error: 'Application ID is required.' };
+    }
+
+    const cleanSubject = (payload.subject || '').trim();
+    const cleanBody = (payload.bodyText || '').trim();
+    if (!cleanSubject || !cleanBody) {
+      return { success: false, error: 'Subject and rejection message body are required.' };
+    }
+
+    const row = await prisma.writerApplication.findUnique({
+      where: { id: cleanId },
+      select: { id: true, email: true, fullName: true },
+    });
+
+    if (!row) {
+      return { success: false, error: 'Applicant not found.' };
+    }
+    if (!row.email || !isValidEmail(row.email)) {
+      return { success: false, error: 'No valid email address is saved on this application.' };
+    }
+
+    const apiKey = process.env.RESEND_API_KEY;
+    if (!apiKey) {
+      return {
+        success: false,
+        error: 'Email delivery (RESEND_API_KEY) is not configured on this server.',
+      };
+    }
+
+    const fromEmail =
+      process.env.RESEND_FROM_EMAIL?.trim() || 'FoodNerve <onboarding@resend.dev>';
+    const html = renderRejectionEmailHtml({
+      subject: cleanSubject,
+      bodyText: cleanBody,
+    });
+
+    const resend = new Resend(apiKey);
+    const emailResult = await resend.emails.send({
+      from: fromEmail,
+      to: row.email.trim(),
+      subject: cleanSubject,
+      html,
+      text: cleanBody,
+    });
+
+    if (emailResult.error) {
+      return {
+        success: false,
+        error: emailResult.error.message || 'Failed to send rejection email via Resend.',
+      };
+    }
+
+    await prisma.writerApplication.update({
+      where: { id: row.id },
+      data: {
+        status: 'rejected',
+      },
+    });
+
+    revalidatePath('/innovations/writers/review');
+
+    return {
+      success: true,
+      status: 'rejected',
+    };
+  } catch (error) {
+    console.error('Error sending writer rejection email:', error);
+    return {
+      success: false,
+      error: 'Unexpected error sending rejection email.',
     };
   }
 }

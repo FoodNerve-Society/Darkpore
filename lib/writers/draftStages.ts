@@ -33,7 +33,7 @@ function renderCountdownImgHtml(
   </div>`;
 }
 
-export type CompletedInviteMode = 'standard' | 'ai_personal';
+export type CompletedInviteMode = 'standard' | 'ai_personal' | 'reject_overqualified';
 
 export interface StageMessagingOptions {
   meetingTime?: string;
@@ -250,6 +250,72 @@ export function buildCompletedMeetingInviteCopy(
       'Raphael — FoodNerve',
     ].join('\n'),
   };
+}
+
+/**
+ * Generates warm, respectful copy for an applicant who is overqualified for this entry-level cohort.
+ */
+export function buildOverqualifiedRejectionCopy(params: {
+  fullName?: string | null;
+}): { subject: string; bodyText: string } {
+  const firstName = getFirstName(params.fullName);
+  return {
+    subject: 'Update on your FoodNerve Batch 3 Writer application',
+    bodyText: [
+      `Hi ${firstName},`,
+      '',
+      'Thank you sincerely for taking the time to apply for our FoodNerve Batch 3 Writers cohort and share your story with us.',
+      '',
+      "After reviewing your profile carefully, we feel you are overqualified for this particular entry-level student cohort, so we won't be able to proceed with your application for Batch 3.",
+      '',
+      "We truly appreciate your interest in what we're building at FoodNerve and wish you every success in your studies and writing ahead.",
+      '',
+      'Warm regards,',
+      'Raphael — FoodNerve',
+    ].join('\n'),
+  };
+}
+
+/**
+ * Renders an editorial application-update / polite rejection email HTML cleanly.
+ */
+export function renderRejectionEmailHtml(params: {
+  subject: string;
+  bodyText: string;
+}): string {
+  const paragraphsHtml = params.bodyText
+    .trim()
+    .split(/\n\s*\n/)
+    .filter(Boolean)
+    .map((block) => {
+      const escaped = escapeHtml(block.trim()).replace(/\n/g, '<br/>');
+      return `<p style="margin: 0 0 14px; font-size: 15px; line-height: 1.65; color: #374151;">${escaped}</p>`;
+    })
+    .join('\n');
+
+  return `<!DOCTYPE html>
+<html>
+  <body style="margin: 0; padding: 24px 12px; background-color: #F6F4EF; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #111827;">
+    <div style="max-width: 580px; margin: 0 auto; background: #FFFFFF; border: 1px solid #E2DDD2; border-radius: 14px; overflow: hidden;">
+      <div style="padding: 22px 26px; background: #0B221D; color: #FFFFFF;">
+        <div style="font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #F5C451; font-weight: 700; margin-bottom: 6px;">
+          FoodNerve Batch 3 Writers &bull; Application Update
+        </div>
+        <h1 style="margin: 0; font-size: 20px; line-height: 1.3; font-weight: 700; color: #FFFFFF;">
+          ${escapeHtml(params.subject)}
+        </h1>
+      </div>
+      <div style="padding: 24px 26px;">
+        ${paragraphsHtml}
+        <hr style="border: 0; border-top: 1px solid #E5E7EB; margin: 20px 0;" />
+        <p style="margin: 0; font-size: 13px; line-height: 1.55; color: #6B7280;">
+          Questions? Reply to this email or reach us at <strong>foodnerve.com</strong>.<br/>
+          &mdash; FoodNerve Writers Cohort &bull; Darkpore Media Africa
+        </p>
+      </div>
+    </div>
+  </body>
+</html>`;
 }
 
 /**
