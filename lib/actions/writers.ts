@@ -7,8 +7,11 @@ import { prisma } from '@/lib/db/client';
 import WriterReferralEmail from '@/emails/WriterReferralEmail';
 import {
   buildCompletedMeetingInviteCopy,
+  buildCompletedTodayCorrectionEmail,
+  buildIncompleteTodayCorrectionEmail,
   buildStageEmailContent,
   classifyDraftDropOff,
+  DEFAULT_MEETING_ISO,
   renderMeetingInviteHtml,
   type DraftDropOffStage,
 } from '@/lib/writers/draftStages';
@@ -2054,6 +2057,299 @@ export async function sendBulkCompletedMeetingInvites(
       failedCount: 0,
       errors: [],
       error: 'Unexpected error sending bulk meeting invites.',
+    };
+  }
+}
+
+export async function sendBulkCompletedTodayCorrectionEmails(
+  passcode: string,
+  options?: {
+    meetingLink?: string;
+    meetingTime?: string;
+    targetIso?: string;
+  }
+): Promise<{
+  success: boolean;
+  sentCount: number;
+  skippedCount: number;
+  failedCount: number;
+  errors: string[];
+  error?: string;
+}> {
+  try {
+    if (!passcode || passcode.trim() !== getWritersAdminPasscode()) {
+      return {
+        success: false,
+        sentCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        errors: [],
+        error: 'Invalid admin passcode.',
+      };
+    }
+
+    const apiKey = process.env.RESEND_API_KEY;
+    if (!apiKey) {
+      return {
+        success: false,
+        sentCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        errors: [],
+        error: 'Email delivery (RESEND_API_KEY) is not configured on this server.',
+      };
+    }
+
+    const completedRows = await prisma.writerApplication.findMany({
+      where: {
+        isCompleted: true,
+        status: { not: 'rejected' },
+      },
+      orderBy: { submittedAt: 'desc' },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        status: true,
+        meetingInviteSentAt: true,
+      },
+    });
+
+    const seenEmails = new Set<string>();
+    const fromEmail =
+      process.env.RESEND_FROM_EMAIL?.trim() || 'FoodNerve <onboarding@resend.dev>';
+    const resend = new Resend(apiKey);
+    const targetIso = options?.targetIso || DEFAULT_MEETING_ISO;
+
+    let sentCount = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+    const errors: string[] = [];
+
+    for (const row of completedRows) {
+      const cleanEmail = (row.email || '').trim();
+      const normEmail = cleanEmail.toLowerCase();
+      if (!cleanEmail || !isValidEmail(cleanEmail) || seenEmails.has(normEmail)) {
+        skippedCount += 1;
+        continue;
+      }
+
+      seenEmails.add(normEmail);
+
+      const { subject, html, text } = buildCompletedTodayCorrectionEmail({
+        fullName: row.fullName,
+        meetingLink: options?.meetingLink,
+        meetingTime: options?.meetingTime,
+        targetIso,
+        recipientKey: row.id,
+      });
+
+      const emailResult = await resend.emails.send({
+        from: fromEmail,
+        to: cleanEmail,
+        subject,
+        html,
+        text,
+      });
+
+      if (emailResult.error) {
+        failedCount += 1;
+        errors.push(`${cleanEmail}: ${emailResult.error.message || 'Resend error'}`);
+      } else {
+        sentCount += 1;
+        const shouldAdvanceStatus =
+          row.status === 'new' || row.status === 'reviewing' || row.status === 'shortlisted';
+        await prisma.writerApplication.update({
+          where: { id: row.id },
+          data: {
+            meetingInviteSentAt: row.meetingInviteSentAt ?? new Date(),
+            ...(shouldAdvanceStatus ? { status: 'invited' } : {}),
+          },
+        });
+      }
+
+      // Pace requests gently below Resend's default per-second rate cap.
+      await new Promise((resolve) => setTimeout(resolve, 550));
+    }
+
+    revalidatePath('/innovations/writers/review');
+
+    return {
+      success: sentCount > 0 || failedCount === 0,
+      sentCount,
+      skippedCount,
+      failedCount,
+      errors,
+    };
+  } catch (error) {
+    console.error('Error sending bulk completed Today correction emails:', error);
+    return {
+      success: false,
+      sentCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      errors: [],
+      error: 'Unexpected error sending Today correction emails.',
+    };
+  }
+}
+
+export async function sendBulkIncompleteTodayCorrectionEmails(
+  passcode: string,
+  options?: {
+    meetingTime?: string;
+    targetIso?: string;
+  }
+): Promise<{
+  success: boolean;
+  sentCount: number;
+  skippedCount: number;
+  failedCount: number;
+  errors: string[];
+  error?: string;
+}> {
+  try {
+    if (!passcode || passcode.trim() !== getWritersAdminPasscode()) {
+      return {
+        success: false,
+        sentCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        errors: [],
+        error: 'Invalid admin passcode.',
+      };
+    }
+
+    const apiKey = process.env.RESEND_API_KEY;
+    if (!apiKey) {
+      return {
+        success: false,
+        sentCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        errors: [],
+        error: 'Email delivery (RESEND_API_KEY) is not configured on this server.',
+      };
+    }
+
+    const [incompleteDrafts, completedRows] = await Promise.all([
+      prisma.writerApplication.findMany({
+        where: { isCompleted: false },
+        orderBy: [{ currentPage: 'desc' }, { updatedAt: 'desc' }],
+        select: {
+          id: true,
+          fullName: true,
+          email: true,
+          currentPage: true,
+          boyStoryText: true,
+          aiFounderSearchText: true,
+          videoUrl: true,
+          schoolAgeProofUrl: true,
+          draftToken: true,
+          reminderSentAt: true,
+        },
+      }),
+      prisma.writerApplication.findMany({
+        where: { isCompleted: true },
+        select: { email: true },
+      }),
+    ]);
+
+    const completedEmails = new Set(
+      completedRows.map((r) => r.email.trim().toLowerCase()).filter(Boolean)
+    );
+    const seenEmails = new Set<string>();
+    const fromEmail =
+      process.env.RESEND_FROM_EMAIL?.trim() || 'FoodNerve <onboarding@resend.dev>';
+    const resend = new Resend(apiKey);
+    const targetIso = options?.targetIso || DEFAULT_MEETING_ISO;
+    const cooldown10m = Date.now() - 10 * 60 * 1000;
+
+    let sentCount = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+    const errors: string[] = [];
+
+    for (const row of incompleteDrafts) {
+      const cleanEmail = (row.email || '').trim();
+      const normEmail = cleanEmail.toLowerCase();
+      if (!cleanEmail || !isValidEmail(cleanEmail)) {
+        skippedCount += 1;
+        continue;
+      }
+
+      if (completedEmails.has(normEmail) || seenEmails.has(normEmail)) {
+        skippedCount += 1;
+        continue;
+      }
+
+      if (row.reminderSentAt && row.reminderSentAt.getTime() >= cooldown10m) {
+        skippedCount += 1;
+        continue;
+      }
+
+      seenEmails.add(normEmail);
+
+      let token = row.draftToken;
+      if (!token) {
+        token = crypto.randomBytes(16).toString('hex');
+        await prisma.writerApplication.update({
+          where: { id: row.id },
+          data: { draftToken: token },
+        });
+      }
+
+      const resumeUrl = `https://foodnerve.com/writers?resume=${encodeURIComponent(row.id)}&token=${encodeURIComponent(token)}`;
+      const { subject, html, text } = buildIncompleteTodayCorrectionEmail(row, resumeUrl, {
+        meetingTime: options?.meetingTime,
+        targetIso,
+        recipientKey: row.id,
+      });
+
+      const emailResult = await resend.emails.send({
+        from: fromEmail,
+        to: cleanEmail,
+        subject,
+        html,
+        text,
+      });
+
+      if (emailResult.error) {
+        failedCount += 1;
+        errors.push(`${cleanEmail}: ${emailResult.error.message || 'Resend error'}`);
+      } else {
+        sentCount += 1;
+        await prisma.writerApplication.update({
+          where: { id: row.id },
+          data: {
+            reminderSentAt: new Date(),
+            reminderCount: { increment: 1 },
+          },
+        });
+      }
+
+      // Pace requests gently below Resend's default per-second rate cap.
+      await new Promise((resolve) => setTimeout(resolve, 550));
+    }
+
+    revalidatePath('/innovations/writers/review');
+
+    return {
+      success: sentCount > 0 || failedCount === 0,
+      sentCount,
+      skippedCount,
+      failedCount,
+      errors,
+    };
+  } catch (error) {
+    console.error('Error sending bulk incomplete Today correction emails:', error);
+    return {
+      success: false,
+      sentCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      errors: [],
+      error: 'Unexpected error sending incomplete Today correction emails.',
     };
   }
 }

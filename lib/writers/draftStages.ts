@@ -6,7 +6,32 @@ export type DraftDropOffStage =
   | 'page1_profile';
 
 export const DEFAULT_MEETING_LINK = 'https://meet.google.com/gyb-fhhu-atx';
-export const DEFAULT_MEETING_TIME_LABEL = 'Sunday, December 6 at 6:00 PM (WAT)';
+export const DEFAULT_MEETING_TIME_LABEL = 'Today, Sunday, December 6 at 6:00 PM (WAT)';
+export const DEFAULT_MEETING_ISO = '2026-12-06T18:00:00+01:00';
+
+/**
+ * Returns the cache-busted live countdown banner image URL for emails.
+ */
+export function buildCountdownImageUrl(
+  targetIso: string = DEFAULT_MEETING_ISO,
+  recipientKey?: string,
+): string {
+  const cleanTarget = (targetIso || DEFAULT_MEETING_ISO).trim();
+  const base = `https://foodnerve.com/api/writers/countdown?target=${encodeURIComponent(cleanTarget)}`;
+  return recipientKey?.trim()
+    ? `${base}&r=${encodeURIComponent(recipientKey.trim())}`
+    : base;
+}
+
+function renderCountdownImgHtml(
+  targetIso: string = DEFAULT_MEETING_ISO,
+  recipientKey?: string,
+): string {
+  const safeSrc = escapeHtml(buildCountdownImageUrl(targetIso, recipientKey));
+  return `<div style="margin: 0 0 18px;">
+    <img src="${safeSrc}" width="528" alt="Live countdown to today's 6:00 PM WAT meeting" style="display: block; width: 100%; max-width: 528px; height: auto; border-radius: 10px; border: 1px solid #0B221D;" />
+  </div>`;
+}
 
 export type CompletedInviteMode = 'standard' | 'ai_personal';
 
@@ -122,6 +147,7 @@ export function classifyDraftDropOff(input: DraftStageInput): DraftStageInfo {
 function wrapEmailHtml(params: {
   eyebrow: string;
   heading: string;
+  bannerHtml?: string;
   paragraphsHtml: string[];
   calloutHtml?: string;
   ctaLabel: string;
@@ -152,6 +178,7 @@ function wrapEmailHtml(params: {
         </h1>
       </div>
       <div style="padding: 24px 26px;">
+        ${params.bannerHtml || ''}
         ${bodyParagraphs}
         ${callout}
         <div style="margin: 22px 0 18px;">
@@ -188,39 +215,198 @@ export function buildCompletedMeetingInviteCopy(
   if (input.mode === 'ai_personal') {
     const note =
       input.customNote?.trim() ||
-      "I noticed parts of your writing sample read a bit AI-assisted, so I'd really like to hear your natural voice and thought process directly.";
+      "I noticed a few parts sounded slightly AI-assisted, and because I care about knowing the real thinker behind the words, I'd really love to hear your natural voice live.";
     return {
-      subject: 'I read your FoodNerve application — join us tomorrow at 6:00 PM',
+      subject: 'I read your FoodNerve application — join us today at 6:00 PM',
       bodyText: [
-        `Hi ${firstName},`,
+        `Hi ${firstName}, happy Sunday!`,
         '',
-        `I just finished reading through your FoodNerve Batch 3 application — ${note}`,
+        `Thank you so much for putting time into your FoodNerve Batch 3 application. I personally read through what you shared — ${note}`,
         '',
-        `You are invited to join our selection meeting scheduled for ${meetingTime} so we can talk live and see how you fit into the cohort.`,
+        `I'd love to invite you to our live meeting ${meetingTime} so we can chat directly and see how you fit into the cohort.`,
         '',
-        `Meeting link: ${meetingLink}`,
+        `Google Meet link: ${meetingLink}`,
         '',
-        'Let me know on WhatsApp (+234 905 073 7183) once you see this so I know to expect you.',
+        'Please reply or drop me a quick message on WhatsApp (+234 905 073 7183) once you see this so I can look out for you.',
         '',
-        '— Raphael, FoodNerve',
+        'Warmly,',
+        'Raphael — FoodNerve',
       ].join('\n'),
     };
   }
 
   return {
-    subject: "You're invited: FoodNerve Batch 3 Writers meeting — tomorrow at 6:00 PM",
+    subject: "You're invited: FoodNerve Batch 3 Writers meeting — today at 6:00 PM",
     bodyText: [
-      `Hi ${firstName},`,
+      `Hi ${firstName}, happy Sunday!`,
       '',
-      `Thanks for completing your FoodNerve Batch 3 Writer application. I have reviewed your submission and would like to invite you to our selection and onboarding meeting scheduled for ${meetingTime}.`,
+      `Thank you genuinely for completing your FoodNerve Batch 3 Writer application. I've reviewed your submission and I'd love for you to join our live selection and onboarding meeting ${meetingTime}.`,
       '',
-      `Meeting link: ${meetingLink}`,
+      `Google Meet link: ${meetingLink}`,
       '',
-      'Please reply or message me on WhatsApp at +234 905 073 7183 to confirm you will make it.',
+      'Please reply or send me a quick message on WhatsApp (+234 905 073 7183) to confirm you can make it.',
       '',
-      '— Raphael, FoodNerve',
+      'Warmly,',
+      'Raphael — FoodNerve',
     ].join('\n'),
   };
+}
+
+/**
+ * Generates the Today 6 PM correction + live countdown email for completed applicants.
+ */
+export function buildCompletedTodayCorrectionEmail(params: {
+  fullName?: string | null;
+  meetingLink?: string;
+  meetingTime?: string;
+  targetIso?: string;
+  recipientKey?: string;
+}): { subject: string; html: string; text: string } {
+  const firstName = getFirstName(params.fullName);
+  const safeName = escapeHtml(firstName);
+  const meetingLink = (params.meetingLink || DEFAULT_MEETING_LINK).trim();
+  const safeLink = escapeHtml(meetingLink);
+  const meetingTime = (params.meetingTime || DEFAULT_MEETING_TIME_LABEL).trim();
+  const safeMeetingTime = escapeHtml(meetingTime);
+  const targetIso = (params.targetIso || DEFAULT_MEETING_ISO).trim();
+  const subject = 'Quick correction: FoodNerve Writers meeting is TODAY at 6:00 PM (in a few hours!)';
+
+  const countdownBanner = renderCountdownImgHtml(targetIso, params.recipientKey);
+  const html = `<!DOCTYPE html>
+<html>
+  <body style="margin: 0; padding: 24px 12px; background-color: #F6F4EF; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #111827;">
+    <div style="max-width: 580px; margin: 0 auto; background: #FFFFFF; border: 1px solid #E2DDD2; border-radius: 14px; overflow: hidden;">
+      <div style="padding: 22px 26px; background: #0B221D; color: #FFFFFF;">
+        <div style="font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #F5C451; font-weight: 700; margin-bottom: 6px;">
+          CORRECTION &bull; MEETING IS TODAY AT 6:00 PM
+        </div>
+        <h1 style="margin: 0; font-size: 20px; line-height: 1.3; font-weight: 700; color: #FFFFFF;">
+          Our meeting is TODAY in just a few hours (6:00 PM WAT)
+        </h1>
+      </div>
+      <div style="padding: 24px 26px;">
+        ${countdownBanner}
+        <p style="margin: 0 0 14px; font-size: 15px; line-height: 1.65; color: #374151;">
+          Hi ${safeName},
+        </p>
+        <p style="margin: 0 0 14px; font-size: 15px; line-height: 1.65; color: #374151;">
+          Quick correction — my earlier note said &ldquo;tomorrow&rdquo; because I drafted it last night, and it went out early this morning.
+        </p>
+        <p style="margin: 0 0 14px; font-size: 15px; line-height: 1.65; color: #374151;">
+          Our FoodNerve Batch 3 Writers meeting is <strong>TODAY (${safeMeetingTime})</strong> — just a few hours from now!
+        </p>
+        <div style="margin: 18px 0; padding: 14px 16px; border-radius: 10px; background: #F0FDF4; border: 1px solid #BBF7D0; font-size: 14px; line-height: 1.6; color: #14532D;">
+          <strong>When:</strong> ${safeMeetingTime}<br/>
+          <strong>Google Meet link:</strong> <a href="${safeLink}" style="color: #0B221D; word-break: break-all;">${safeLink}</a>
+        </div>
+        <div style="margin: 20px 0 16px;">
+          <a href="${safeLink}" style="display: inline-block; background: #0B221D; color: #FFFFFF; text-decoration: none; font-weight: 700; font-size: 14px; padding: 12px 22px; border-radius: 8px;">
+            Join Google Meet at 6:00 PM
+          </a>
+        </div>
+        <hr style="border: 0; border-top: 1px solid #E5E7EB; margin: 20px 0;" />
+        <p style="margin: 0; font-size: 13px; line-height: 1.55; color: #6B7280;">
+          Reply or message me on WhatsApp at <strong>+234 905 073 7183</strong> once you see this so I know you got the time update.<br/>
+          &mdash; Raphael, FoodNerve
+        </p>
+      </div>
+    </div>
+  </body>
+</html>`;
+
+  const text = [
+    `Hi ${firstName},`,
+    '',
+    'Quick correction — my earlier email said "tomorrow" because I drafted it last night before it went out this morning.',
+    '',
+    `Our FoodNerve Batch 3 Writers meeting is TODAY (${meetingTime}) — just a few hours away!`,
+    '',
+    `Google Meet link: ${meetingLink}`,
+    '',
+    'Reply or message me on WhatsApp at +234 905 073 7183 once you see this.',
+    '— Raphael, FoodNerve',
+  ].join('\n');
+
+  return { subject, html, text };
+}
+
+/**
+ * Generates a warm WhatsApp correction message telling completed applicants the meeting is TODAY.
+ */
+export function buildCompletedTodayCorrectionWhatsApp(params: {
+  fullName?: string | null;
+  meetingLink?: string;
+  meetingTime?: string;
+}): string {
+  const firstName = getFirstName(params.fullName);
+  const meetingLink = (params.meetingLink || DEFAULT_MEETING_LINK).trim();
+  const meetingTime = (params.meetingTime || DEFAULT_MEETING_TIME_LABEL).trim();
+  return [
+    `Hi ${firstName}, hope you're having a peaceful Sunday!`,
+    '',
+    'Quick correction from Raphael at FoodNerve — my earlier note said "tomorrow" by mistake because I prepared it last night before sending it out this morning.',
+    '',
+    `Our Batch 3 Writers meeting is actually ${meetingTime} (just a few hours from now). Thank you again for putting in the effort to apply — I'd really love to have you on the call!`,
+    '',
+    `Google Meet link: ${meetingLink}`,
+    '',
+    'Just reply "Got it" here or reach out if anything comes up.',
+  ].join('\n');
+}
+
+/**
+ * Generates the Today 6 PM correction + live countdown email for incomplete applicants,
+ * encouraging submission before 6 PM today and offering a live video call alternative.
+ */
+export function buildIncompleteTodayCorrectionEmail(
+  input: DraftStageInput,
+  resumeUrl: string,
+  options?: StageMessagingOptions & { targetIso?: string; recipientKey?: string },
+): StageEmailContent {
+  const stageInfo = classifyDraftDropOff(input);
+  const firstName = getFirstName(input.fullName);
+  const safeName = escapeHtml(firstName);
+  const meetingTime = (options?.meetingTime || DEFAULT_MEETING_TIME_LABEL).trim();
+  const safeMeetingTime = escapeHtml(meetingTime);
+  const targetIso = (options?.targetIso || DEFAULT_MEETING_ISO).trim();
+  const subject = 'Quick correction: Meeting is TODAY at 6:00 PM — finish your FoodNerve form before 6 PM';
+
+  const stageNoteHtml =
+    stageInfo.stage === 'proof_stuck'
+      ? 'You already finished your writing sample and 60-second video — only your <strong>Proof of School &amp; Age</strong> upload on Step 3 is left.'
+      : stageInfo.isPage3
+        ? 'Your Page 1 &amp; 2 answers are already saved (and we fixed the in-page 60s video uploader &amp; camera recorder on Step 3).'
+        : 'Everything you typed so far is saved, so you will pick up right where you paused.';
+
+  const countdownBanner = renderCountdownImgHtml(targetIso, options?.recipientKey);
+  const html = wrapEmailHtml({
+    eyebrow: 'CORRECTION • FINISH BEFORE 6:00 PM TODAY',
+    heading: 'Quick correction: finish your form before 6:00 PM TODAY',
+    bannerHtml: countdownBanner,
+    paragraphsHtml: [
+      `Hi ${safeName},`,
+      `Quick correction — our earlier email said &ldquo;tomorrow&rdquo; because it was drafted last night before going out this morning. The Batch 3 Writers selection meeting is actually <strong>TODAY (${safeMeetingTime})</strong> — just a few hours away!`,
+      `${stageNoteHtml} Please try to finish and submit your form <strong>before 6:00 PM today</strong> using your saved link below.`,
+      `If you run into any issues at all, message me directly on WhatsApp at <strong>+234 905 073 7183</strong>. And if sending the 60-second video is what is holding you up, <strong>I am open to jumping on a quick live video call with you where you answer the question live</strong> &mdash; the video is simply so I am assured you are a real person and have good articulation of the English language.`,
+    ],
+    calloutHtml: `<strong>Deadline today:</strong> Finish before <strong>${safeMeetingTime}</strong>, or WhatsApp <strong>+234 905 073 7183</strong> right now for help or a quick live call.`,
+    ctaLabel: 'Finish Before 6:00 PM Today',
+    resumeUrl,
+  });
+
+  const text = [
+    `Hi ${firstName},`,
+    '',
+    `Quick correction — our earlier note said "tomorrow", but our FoodNerve Batch 3 Writers meeting is actually TODAY (${meetingTime}), just a few hours away!`,
+    '',
+    'Please try to complete your form before 6:00 PM today using your saved link:',
+    resumeUrl,
+    '',
+    'If you have any issues at all, message me on WhatsApp at +234 905 073 7183. And if you cannot send in your 60-second video, I am open to having a quick live video call with you answering the question live — the video is just to be assured you are a real person and have good articulation of the English language.',
+    '— Raphael, FoodNerve',
+  ].join('\n');
+
+  return { subject, html, text, stageInfo };
 }
 
 /**
@@ -288,7 +474,7 @@ export function renderMeetingInviteHtml(params: {
 
 /**
  * Generates stage-specific reminder email subject, HTML, and plain text.
- * Reminds incomplete applicants about tomorrow's 6 PM meeting and offers
+ * Reminds incomplete applicants about today's 6 PM meeting and offers
  * a quick live video call alternative for the 60s video requirement.
  */
 export function buildStageEmailContent(
@@ -309,15 +495,15 @@ export function buildStageEmailContent(
 
   switch (stageInfo.stage) {
     case 'video_stuck': {
-      const subject = 'Meeting is tomorrow at 6 PM — finish your FoodNerve form (or do a quick live video call)';
+      const subject = 'Meeting is today at 6 PM — finish your FoodNerve form (or do a quick live video call)';
       const html = wrapEmailHtml({
-        eyebrow: 'FoodNerve Batch 3 Writers • Tomorrow 6 PM Meeting',
-        heading: 'Wrap up Step 3 before tomorrow’s 6 PM meeting',
+        eyebrow: 'FoodNerve Batch 3 Writers • Today 6 PM Meeting',
+        heading: 'Wrap up Step 3 before today’s 6 PM meeting',
         paragraphsHtml: [
           `Hi ${safeName},`,
-          `We are holding our Batch 3 Writers selection meeting tomorrow (${safeMeetingTime}), and I noticed you stopped right at the 60-second video step on Step 3 with your earlier writing already saved.`,
-          `<strong>Two easy ways to finish today:</strong> first, we fixed the in-page video upload &amp; camera recorder so submitting directly on the page now works cleanly. Second, if uploading still gives you any trouble, ${videoCallHtmlNote}`,
-          `Open your saved link below to finish before tomorrow at 6:00 PM.`,
+          `We are holding our Batch 3 Writers selection meeting (${safeMeetingTime}), and I noticed you stopped right at the 60-second video step on Step 3 with your earlier writing already saved.`,
+          `<strong>Two easy ways to finish before 6 PM:</strong> first, we fixed the in-page video upload &amp; camera recorder so submitting directly on the page now works cleanly. Second, if uploading still gives you any trouble, ${videoCallHtmlNote}`,
+          `Open your saved link below to finish before 6:00 PM.`,
         ],
         calloutHtml:
           `<strong>Meeting time:</strong> ${safeMeetingTime}.<br/><strong>Stuck on the video?</strong> Message <strong>+234 905 073 7183</strong> on WhatsApp and we can do a quick live video call answering the prompt.`,
@@ -327,9 +513,9 @@ export function buildStageEmailContent(
       const text = [
         `Hi ${firstName},`,
         '',
-        `Quick update: our FoodNerve Batch 3 Writers meeting is tomorrow (${meetingTime}), and your application stopped right at the 60-second video on Step 3 with your earlier writing saved.`,
+        `Quick update: our FoodNerve Batch 3 Writers meeting is scheduled for ${meetingTime}, and your application stopped right at the 60-second video on Step 3 with your earlier writing saved.`,
         '',
-        'We fixed the in-page video upload and camera recorder, so you can submit right here:',
+        'We fixed the in-page video upload and camera recorder, so you can submit right here before 6 PM:',
         resumeUrl,
         '',
         videoCallPlainNote,
@@ -340,25 +526,25 @@ export function buildStageEmailContent(
     }
 
     case 'proof_stuck': {
-      const subject = 'One upload left before tomorrow’s 6 PM FoodNerve meeting';
+      const subject = 'One upload left before today’s 6 PM FoodNerve meeting';
       const html = wrapEmailHtml({
         eyebrow: 'FoodNerve Batch 3 Writers • Almost Done',
-        heading: 'Upload your ID proof before tomorrow’s 6 PM meeting',
+        heading: 'Upload your ID proof before today’s 6 PM meeting',
         paragraphsHtml: [
           `Hi ${safeName},`,
-          `Our Batch 3 Writers selection meeting is tomorrow (${safeMeetingTime}), and you already finished both your writing sample and 60-second video!`,
+          `Our Batch 3 Writers selection meeting is scheduled for ${safeMeetingTime}, and you already finished both your writing sample and 60-second video!`,
           `Literally only your <strong>Proof of School &amp; Age</strong> upload (Student ID, course form, admission letter, or ID — max 10 MB PDF/image) is left before you can submit.`,
           `${videoCallHtmlNote}`,
         ],
         calloutHtml:
-          `<strong>Meeting time:</strong> ${safeMeetingTime}. Open your saved link below to attach your document and submit today.`,
+          `<strong>Meeting time:</strong> ${safeMeetingTime}. Open your saved link below to attach your document and submit before 6 PM.`,
         ctaLabel: 'Upload Proof & Submit',
         resumeUrl,
       });
       const text = [
         `Hi ${firstName},`,
         '',
-        `Our FoodNerve Batch 3 Writers meeting is tomorrow (${meetingTime}), and you already completed your writing sample and 60-second video!`,
+        `Our FoodNerve Batch 3 Writers meeting is scheduled for ${meetingTime}, and you already completed your writing sample and 60-second video!`,
         '',
         'Only your Proof of School & Age upload (Student ID, course form, admission letter, or ID, max 10 MB PDF/image) is left before you can submit:',
         resumeUrl,
@@ -371,15 +557,15 @@ export function buildStageEmailContent(
     }
 
     case 'page3_writing': {
-      const subject = 'FoodNerve meeting is tomorrow at 6 PM — complete Step 3 (video fixed or live call)';
+      const subject = 'FoodNerve meeting is today at 6 PM — complete Step 3 (video fixed or live call)';
       const html = wrapEmailHtml({
         eyebrow: 'FoodNerve Batch 3 Writers • Final Step',
-        heading: 'Complete Step 3 before tomorrow’s 6 PM meeting',
+        heading: 'Complete Step 3 before today’s 6 PM meeting',
         paragraphsHtml: [
           `Hi ${safeName},`,
-          `Quick reminder that our FoodNerve Batch 3 Writers meeting is tomorrow (${safeMeetingTime}). You already made it to the final page (Step 3 of 3) and your Step 1 &amp; 2 answers are saved.`,
+          `Quick reminder that our FoodNerve Batch 3 Writers meeting is scheduled for ${safeMeetingTime}. You already made it to the final page (Step 3 of 3) and your Step 1 &amp; 2 answers are saved.`,
           `Note that we also fixed the in-page video upload &amp; camera recorder if you hit a snag earlier. ${videoCallHtmlNote}`,
-          `Use your saved link below to finish Step 3 before 6:00 PM tomorrow.`,
+          `Use your saved link below to finish Step 3 before 6:00 PM.`,
         ],
         calloutHtml:
           `<strong>Meeting time:</strong> ${safeMeetingTime}. Need a quick live video call instead of uploading? Message <strong>+234 905 073 7183</strong> on WhatsApp.`,
@@ -389,7 +575,7 @@ export function buildStageEmailContent(
       const text = [
         `Hi ${firstName},`,
         '',
-        `Our FoodNerve Batch 3 Writers meeting is tomorrow (${meetingTime}), and you already reached the final page (Step 3 of 3) with your Page 1 & 2 answers saved.`,
+        `Our FoodNerve Batch 3 Writers meeting is scheduled for ${meetingTime}, and you already reached the final page (Step 3 of 3) with your Page 1 & 2 answers saved.`,
         '',
         'We fixed the in-page video uploader & camera recorder, so you can continue right here:',
         resumeUrl,
@@ -402,25 +588,25 @@ export function buildStageEmailContent(
     }
 
     case 'page2_prompt': {
-      const subject = 'Our FoodNerve meeting is tomorrow at 6 PM — finish your writing draft';
+      const subject = 'Our FoodNerve meeting is today at 6 PM — finish your writing draft';
       const html = wrapEmailHtml({
         eyebrow: 'FoodNerve Batch 3 Writers • Saved Draft',
-        heading: 'Finish Step 2 before tomorrow’s 6 PM meeting',
+        heading: 'Finish Step 2 before today’s 6 PM meeting',
         paragraphsHtml: [
           `Hi ${safeName},`,
-          `Our FoodNerve Batch 3 Writers meeting is tomorrow (${safeMeetingTime}). Your Step 1 profile is saved — only the short Step 2 writing sample and final Step 3 are left.`,
+          `Our FoodNerve Batch 3 Writers meeting is scheduled for ${safeMeetingTime}. Your Step 1 profile is saved — only the short Step 2 writing sample and final Step 3 are left.`,
           `${videoCallHtmlNote}`,
           `Continue right from where you stopped using your personal link below.`,
         ],
         calloutHtml:
-          `<strong>Meeting time:</strong> ${safeMeetingTime}. Open your link below to complete Steps 2 &amp; 3 today.`,
+          `<strong>Meeting time:</strong> ${safeMeetingTime}. Open your link below to complete Steps 2 &amp; 3 before 6 PM.`,
         ctaLabel: 'Continue Step 2',
         resumeUrl,
       });
       const text = [
         `Hi ${firstName},`,
         '',
-        `Our FoodNerve Batch 3 Writers meeting is tomorrow (${meetingTime}). Your Step 1 profile is saved — all that is left is your Step 2 writing sample and Step 3.`,
+        `Our FoodNerve Batch 3 Writers meeting is scheduled for ${meetingTime}. Your Step 1 profile is saved — all that is left is your Step 2 writing sample and Step 3.`,
         '',
         'Continue your saved draft here:',
         resumeUrl,
@@ -433,25 +619,25 @@ export function buildStageEmailContent(
     }
 
     case 'page1_profile': {
-      const subject = 'Our FoodNerve Writers meeting is tomorrow at 6 PM — finish your form';
+      const subject = 'Our FoodNerve Writers meeting is today at 6 PM — finish your form';
       const html = wrapEmailHtml({
         eyebrow: 'FoodNerve Batch 3 Writers • Saved Draft',
-        heading: 'Complete your application before tomorrow at 6 PM',
+        heading: 'Complete your application before today at 6 PM',
         paragraphsHtml: [
           `Hi ${safeName},`,
-          `Our FoodNerve Batch 3 Writers meeting is tomorrow (${safeMeetingTime}), and we saved the application you started earlier (<strong>&#8358;25,000/week paid weekly</strong>, 5 flexible work days/week, &#8358;0 rent with 24/7 solar power + Starlink in Ikorodu, no personal laptop needed).`,
+          `Our FoodNerve Batch 3 Writers meeting is scheduled for ${safeMeetingTime}, and we saved the application you started earlier (<strong>&#8358;25,000/week paid weekly</strong>, 5 flexible work days/week, &#8358;0 rent with 24/7 solar power + Starlink in Ikorodu, no personal laptop needed).`,
           `${videoCallHtmlNote}`,
-          `Pick up your saved draft below whenever you are ready.`,
+          `Pick up your saved draft below before 6:00 PM.`,
         ],
         calloutHtml:
-          `<strong>Meeting time:</strong> ${safeMeetingTime}. Finish your form before 6 PM tomorrow, or WhatsApp <strong>+234 905 073 7183</strong> if anything blocks you.`,
+          `<strong>Meeting time:</strong> ${safeMeetingTime}. Finish your form before 6 PM, or WhatsApp <strong>+234 905 073 7183</strong> if anything blocks you.`,
         ctaLabel: 'Resume Application',
         resumeUrl,
       });
       const text = [
         `Hi ${firstName},`,
         '',
-        `Our FoodNerve Batch 3 Writers meeting is tomorrow (${meetingTime}), and your saved draft is ready to finish:`,
+        `Our FoodNerve Batch 3 Writers meeting is scheduled for ${meetingTime}, and your saved draft is ready to finish before 6 PM:`,
         resumeUrl,
         '',
         videoCallPlainNote,
@@ -465,7 +651,7 @@ export function buildStageEmailContent(
 
 /**
  * Generates a tailored WhatsApp message matching where the applicant stopped,
- * telling them the meeting is tomorrow at 6 PM and offering a quick live
+ * telling them the meeting is today at 6 PM and offering a quick live
  * video call if they cannot upload/send the 60s video.
  */
 export function buildStageWhatsAppMessage(
@@ -476,23 +662,55 @@ export function buildStageWhatsAppMessage(
   const stageInfo = classifyDraftDropOff(input);
   const firstName = getFirstName(input.fullName);
   const meetingTime = (options?.meetingTime || DEFAULT_MEETING_TIME_LABEL).trim();
-  const callOffer =
-    `If you have any issue at all, reply here — and if you can't send in your 60s video, I'm open to having a quick live video call with you answering the question (just to be sure you're a real person and articulate English clearly).`;
+  const careFooter =
+    "Please don't hesitate to message me right here if anything is giving you trouble. And if sending the 60s video is what's holding you up, please don't stress at all — I'm very happy to hop on a quick live video call with you where you just answer the question live. The video is simply so I'm sure you're a real person and communicate clearly in English. Rooting for you!";
 
   switch (stageInfo.stage) {
     case 'video_stuck':
-      return `Hi ${firstName}, it's Raphael from FoodNerve! Our Batch 3 Writers meeting is tomorrow (${meetingTime}). Saw your form stopped at the 60s video on Step 3 (we fixed the uploader too!). Finish here: ${resumeUrl} — ${callOffer}`;
+      return [
+        `Hi ${firstName}, happy Sunday! It's Raphael from FoodNerve.`,
+        '',
+        `Quick update: our Batch 3 Writers meeting is ${meetingTime}. I saw you made it all the way to Step 3 and your writing is safely saved — you only paused at the 60s video step (we fixed the in-page video uploader too!).`,
+        '',
+        `If you can wrap up before 6 PM today, your saved draft is waiting right here: ${resumeUrl}`,
+        '',
+        careFooter,
+      ].join('\n');
 
     case 'proof_stuck':
-      return `Hi ${firstName}, it's Raphael from FoodNerve! Our Batch 3 Writers meeting is tomorrow (${meetingTime}). Saw you finished the writing & 60s video — only your Proof of School & Age upload is left here: ${resumeUrl} — if anything holds you up, message me here!`;
+      return [
+        `Hi ${firstName}, happy Sunday! It's Raphael from FoodNerve.`,
+        '',
+        `Thank you for putting so much care into your application — I saw you already finished your writing and 60s video! Our Batch 3 meeting is ${meetingTime}, and only your Proof of School & Age upload is left before 6 PM: ${resumeUrl}`,
+        '',
+        'If anything is blocking you from uploading it, message me right here so I can help you sort it out quickly.',
+      ].join('\n');
 
     case 'page3_writing':
-      return `Hi ${firstName}, it's Raphael from FoodNerve! Our Batch 3 Writers meeting is tomorrow (${meetingTime}). You already reached Step 3 with Pages 1 & 2 saved — please wrap up here: ${resumeUrl} — ${callOffer}`;
+      return [
+        `Hi ${firstName}, happy Sunday! It's Raphael from FoodNerve.`,
+        '',
+        `Quick reminder that our Batch 3 Writers meeting is ${meetingTime}. You already got all the way to the final page (Step 3) with Pages 1 & 2 safely saved — finish before 6 PM here: ${resumeUrl}`,
+        '',
+        careFooter,
+      ].join('\n');
 
     case 'page2_prompt':
-      return `Hi ${firstName}, it's Raphael from FoodNerve! Our Batch 3 Writers meeting is tomorrow (${meetingTime}). Your Step 1 draft is saved — please complete your form before tomorrow here: ${resumeUrl} — ${callOffer}`;
+      return [
+        `Hi ${firstName}, happy Sunday! It's Raphael from FoodNerve.`,
+        '',
+        `Thanks for starting your Batch 3 Writer application — your Step 1 profile is saved. Our selection meeting is ${meetingTime}, so whenever you get a quiet moment before 6 PM, you can continue right here: ${resumeUrl}`,
+        '',
+        careFooter,
+      ].join('\n');
 
     case 'page1_profile':
-      return `Hi ${firstName}, it's Raphael from FoodNerve! Our Batch 3 Writers meeting is tomorrow (${meetingTime}). Please complete your saved application here before tomorrow's meeting: ${resumeUrl} — ${callOffer}`;
+      return [
+        `Hi ${firstName}, happy Sunday! It's Raphael from FoodNerve.`,
+        '',
+        `Saw you started applying for our Batch 3 Paid Writer cohort and wanted to check in gently — our meeting is ${meetingTime}. Your early draft is saved if you'd like to finish before 6 PM: ${resumeUrl}`,
+        '',
+        careFooter,
+      ].join('\n');
   }
 }

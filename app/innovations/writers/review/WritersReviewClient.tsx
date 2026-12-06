@@ -9,6 +9,10 @@ import {
   Chip,
   CircularProgress,
   Container,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Drawer,
   FormControlLabel,
   Grid,
@@ -67,6 +71,8 @@ import {
   getWriterApplicationsAdmin,
   markWriterMeetingInvited,
   sendBulkCompletedMeetingInvites,
+  sendBulkCompletedTodayCorrectionEmails,
+  sendBulkIncompleteTodayCorrectionEmails,
   sendBulkWriterDraftReminders,
   sendWriterDraftReminderEmail,
   sendWriterMeetingInviteEmail,
@@ -79,10 +85,15 @@ import {
 } from '@/lib/actions/writers';
 import {
   buildCompletedMeetingInviteCopy,
+  buildCompletedTodayCorrectionEmail,
+  buildCompletedTodayCorrectionWhatsApp,
+  buildIncompleteTodayCorrectionEmail,
   buildStageWhatsAppMessage,
   classifyDraftDropOff,
+  DEFAULT_MEETING_ISO,
   DEFAULT_MEETING_LINK,
   DEFAULT_MEETING_TIME_LABEL,
+  renderMeetingInviteHtml,
   type CompletedInviteMode,
   type DraftStageInfo,
 } from '@/lib/writers/draftStages';
@@ -275,24 +286,25 @@ function isImageUrl(url: string): boolean {
   return /\.(jpg|jpeg|png|webp|gif)$/.test(cleanUrl);
 }
 
-function buildShortlistInviteLink(app: WriterApplicationRecord): string {
+function buildShortlistInviteLink(
+  app: WriterApplicationRecord,
+  meetingTime: string,
+  meetingLink: string
+): string {
   const waNumber = formatWhatsappWaMe(app.whatsappPhone);
   const firstName = app.fullName.trim().split(/\s+/)[0] || 'there';
   const trackLabel = app.roleTrack === 'staff_writer' ? 'Staff Writer' : 'Student Writer';
-  const startLabel = app.availableStartDate ? formatDisplayDate(app.availableStartDate) : 'your preferred start date';
   const message = [
-    `Hello ${firstName},`,
+    `Hi ${firstName}, happy Sunday! Hope your weekend is going peacefully.`,
     ``,
-    `Congratulations — your FoodNerve × Darkpore ${trackLabel} Residency application has been shortlisted.`,
+    `Thank you so much for taking the time to apply for the FoodNerve × Darkpore ${trackLabel} cohort — I really enjoyed reviewing your work and you are shortlisted!`,
     ``,
-    `We noted your availability from ${startLabel} (${DURATION_LABELS[app.plannedDuration] || app.plannedDuration}).`,
+    `Our live selection & onboarding meeting is ${meetingTime}. Please join us here: ${meetingLink}`,
     ``,
-    `Next steps:`,
-    `1. Reply to confirm your availability for a quick 10-minute WhatsApp/voice editorial check-in.`,
-    `2. Once confirmed, we will share the Ikorodu apartment onboarding checklist and flexible 5-day weekly schedule (including weekend review slots).`,
+    `Let me know once you see this so I know to expect you — looking forward to meeting you soon.`,
     ``,
-    `Warm regards,`,
-    `FoodNerve Editorial Team`,
+    `Warmly,`,
+    `Raphael — FoodNerve`,
   ].join('\n');
 
   return `https://wa.me/${waNumber}?text=${encodeURIComponent(message)}`;
@@ -409,7 +421,11 @@ function getMeetingLinkSnapshot(): string {
 
 function getMeetingTimeSnapshot(): string {
   try {
-    return window.localStorage.getItem(MEETING_TIME_KEY) || DEFAULT_MEETING_TIME_LABEL;
+    const saved = window.localStorage.getItem(MEETING_TIME_KEY);
+    if (!saved || saved === 'Sunday, December 6 at 6:00 PM (WAT)') {
+      return DEFAULT_MEETING_TIME_LABEL;
+    }
+    return saved;
   } catch {
     return DEFAULT_MEETING_TIME_LABEL;
   }
@@ -548,6 +564,12 @@ export default function WritersReviewClient() {
   const [stampingInvite, setStampingInvite] = useState(false);
   const [inviteFeedback, setInviteFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [bulkCompletedInviting, setBulkCompletedInviting] = useState(false);
+  const [bulkCompletedCorrecting, setBulkCompletedCorrecting] = useState(false);
+  const [bulkIncompleteCorrecting, setBulkIncompleteCorrecting] = useState(false);
+  const [samplePreviewOpen, setSamplePreviewOpen] = useState(false);
+  const [samplePreviewTab, setSamplePreviewTab] = useState<
+    'completed_correction' | 'incomplete_correction' | 'completed_standard' | 'completed_ai'
+  >('completed_correction');
   const [skipAiFlaggedInBulk, setSkipAiFlaggedInBulk] = useState(true);
   const [bulkCompletedFeedback, setBulkCompletedFeedback] = useState<{
     type: 'success' | 'info' | 'error';
@@ -1000,6 +1022,151 @@ export default function WritersReviewClient() {
     }
   };
 
+  const handleSendCompletedTodayCorrection = async () => {
+    if (!unlockedPasscode) return;
+    setBulkCompletedCorrecting(true);
+    setBulkCompletedFeedback(null);
+
+    const res = await sendBulkCompletedTodayCorrectionEmails(unlockedPasscode, {
+      meetingLink,
+      meetingTime,
+      targetIso: DEFAULT_MEETING_ISO,
+    });
+
+    setBulkCompletedCorrecting(false);
+
+    if (!res.success && res.error) {
+      setBulkCompletedFeedback({ type: 'error', text: res.error });
+      return;
+    }
+
+    const summaryText = `Sent ${res.sentCount} Today 6 PM correction + countdown email${res.sentCount === 1 ? '' : 's'} (skipped ${res.skippedCount}${
+      res.failedCount > 0 ? `, failed ${res.failedCount}` : ''
+    }).`;
+    setBulkCompletedFeedback({
+      type: res.failedCount > 0 ? 'error' : res.sentCount > 0 ? 'success' : 'info',
+      text: res.errors.length > 0 ? `${summaryText} First error: ${res.errors[0]}` : summaryText,
+    });
+
+    if (res.sentCount > 0) {
+      fetchAdminData(unlockedPasscode, filters, false, activeTab);
+    }
+  };
+
+  const handleSendIncompleteTodayCorrection = async () => {
+    if (!unlockedPasscode) return;
+    setBulkIncompleteCorrecting(true);
+    setBulkReminderFeedback(null);
+
+    const res = await sendBulkIncompleteTodayCorrectionEmails(unlockedPasscode, {
+      meetingTime,
+      targetIso: DEFAULT_MEETING_ISO,
+    });
+
+    setBulkIncompleteCorrecting(false);
+
+    if (!res.success && res.error) {
+      setBulkReminderFeedback({ type: 'error', text: res.error });
+      return;
+    }
+
+    const summaryText = `Sent ${res.sentCount} "Before 6 PM Today" correction + countdown email${res.sentCount === 1 ? '' : 's'} (skipped ${res.skippedCount}${
+      res.failedCount > 0 ? `, failed ${res.failedCount}` : ''
+    }).`;
+    setBulkReminderFeedback({
+      type: res.failedCount > 0 ? 'error' : res.sentCount > 0 ? 'success' : 'info',
+      text: res.errors.length > 0 ? `${summaryText} First error: ${res.errors[0]}` : summaryText,
+    });
+
+    if (res.sentCount > 0) {
+      fetchAdminData(unlockedPasscode, filters, false, activeTab);
+    }
+  };
+
+  const samplePreviewContent = useMemo(() => {
+    const sampleName = selectedApplicant?.fullName || 'Adaeze Okafor';
+    const sampleResumeUrl =
+      selectedApplicant && !selectedApplicant.isCompleted && selectedApplicant.resumeUrl
+        ? selectedApplicant.resumeUrl
+        : 'https://foodnerve.com/writers?resume=sample&token=demo';
+    const sampleDraftInput =
+      selectedApplicant && !selectedApplicant.isCompleted
+        ? selectedApplicant
+        : {
+            fullName: sampleName,
+            currentPage: 3,
+            boyStoryText: 'Sample story response saved on Page 3.',
+            videoUrl: '',
+            schoolAgeProofUrl: '',
+          };
+
+    let subject = '';
+    let html = '';
+    let whatsapp = '';
+
+    if (samplePreviewTab === 'completed_correction') {
+      const email = buildCompletedTodayCorrectionEmail({
+        fullName: sampleName,
+        meetingLink,
+        meetingTime,
+        targetIso: DEFAULT_MEETING_ISO,
+        recipientKey: 'preview',
+      });
+      subject = email.subject;
+      html = email.html;
+      whatsapp = buildCompletedTodayCorrectionWhatsApp({
+        fullName: sampleName,
+        meetingLink,
+        meetingTime,
+      });
+    } else if (samplePreviewTab === 'incomplete_correction') {
+      const email = buildIncompleteTodayCorrectionEmail(sampleDraftInput, sampleResumeUrl, {
+        meetingTime,
+        targetIso: DEFAULT_MEETING_ISO,
+        recipientKey: 'preview',
+      });
+      subject = email.subject;
+      html = email.html;
+      whatsapp = buildStageWhatsAppMessage(sampleDraftInput, sampleResumeUrl, { meetingTime });
+    } else if (samplePreviewTab === 'completed_standard') {
+      const copy = buildCompletedMeetingInviteCopy({
+        fullName: sampleName,
+        meetingLink,
+        meetingTime,
+        mode: 'standard',
+      });
+      subject = copy.subject;
+      html = renderMeetingInviteHtml({
+        subject: copy.subject,
+        bodyText: copy.bodyText,
+        meetingLink,
+        meetingTime,
+      });
+      whatsapp = copy.bodyText;
+    } else {
+      const copy = buildCompletedMeetingInviteCopy({
+        fullName: sampleName,
+        meetingLink,
+        meetingTime,
+        mode: 'ai_personal',
+      });
+      subject = copy.subject;
+      html = renderMeetingInviteHtml({
+        subject: copy.subject,
+        bodyText: copy.bodyText,
+        meetingLink,
+        meetingTime,
+      });
+      whatsapp = copy.bodyText;
+    }
+
+    return {
+      subject,
+      html: html.replaceAll('https://foodnerve.com/api/writers/countdown', '/api/writers/countdown'),
+      whatsapp,
+    };
+  }, [samplePreviewTab, selectedApplicant, meetingLink, meetingTime]);
+
   const handleSendBulkReminders = async (scope: 'page3' | 'all_unreminded' | 'all_incomplete') => {
     if (!unlockedPasscode) return;
     setBulkReminderScope(scope);
@@ -1262,7 +1429,7 @@ export default function WritersReviewClient() {
             {app.isCompleted ? (
               <Button
                 component="a"
-                href={buildShortlistInviteLink(app)}
+                href={buildShortlistInviteLink(app, meetingTime, meetingLink)}
                 target="_blank"
                 rel="noopener noreferrer"
                 variant="contained"
@@ -1577,6 +1744,36 @@ export default function WritersReviewClient() {
                     }}
                   >
                     Send This Message on WhatsApp
+                  </Button>
+                )}
+
+                {waDigits && (
+                  <Button
+                    component="a"
+                    href={`https://wa.me/${waDigits}?text=${encodeURIComponent(
+                      buildCompletedTodayCorrectionWhatsApp({
+                        fullName: app.fullName,
+                        meetingLink,
+                        meetingTime,
+                      })
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    variant="outlined"
+                    startIcon={<Clock size={15} />}
+                    sx={{
+                      borderColor: PALETTE.amberBorder,
+                      borderWidth: '1.5px',
+                      color: '#92400E',
+                      fontFamily: FONT_BODY,
+                      fontWeight: 700,
+                      fontSize: '0.82rem',
+                      textTransform: 'none',
+                      borderRadius: '12px',
+                      '&:hover': { bgcolor: PALETTE.amberGlass, borderColor: PALETTE.amber },
+                    }}
+                  >
+                    WhatsApp Today Correction
                   </Button>
                 )}
 
@@ -2582,7 +2779,7 @@ export default function WritersReviewClient() {
                     }}
                   >
                     <Grid container spacing={1.5} sx={{ alignItems: 'center' }}>
-                      <Grid size={{ xs: 12, md: 5 }}>
+                      <Grid size={{ xs: 12, md: 4 }}>
                         <TextField
                           fullWidth
                           size="small"
@@ -2592,7 +2789,7 @@ export default function WritersReviewClient() {
                           slotProps={{ input: { sx: { borderRadius: '12px', bgcolor: '#FFFFFF', fontSize: '15px' } } }}
                         />
                       </Grid>
-                      <Grid size={{ xs: 12, md: 7 }}>
+                      <Grid size={{ xs: 12, md: 5 }}>
                         <TextField
                           fullWidth
                           size="small"
@@ -2601,6 +2798,30 @@ export default function WritersReviewClient() {
                           onChange={(e) => updateMeetingLink(e.target.value)}
                           slotProps={{ input: { sx: { borderRadius: '12px', bgcolor: '#FFFFFF', fontSize: '15px' } } }}
                         />
+                      </Grid>
+                      <Grid size={{ xs: 12, md: 3 }}>
+                        <Button
+                          fullWidth
+                          type="button"
+                          variant="outlined"
+                          startIcon={<Eye size={15} />}
+                          onClick={() => setSamplePreviewOpen(true)}
+                          sx={{
+                            borderRadius: '12px',
+                            borderColor: PALETTE.emeraldBorder,
+                            borderWidth: '1.5px',
+                            color: PALETTE.forest,
+                            fontFamily: FONT_BODY,
+                            fontWeight: 700,
+                            fontSize: '0.82rem',
+                            textTransform: 'none',
+                            py: 1,
+                            bgcolor: 'rgba(16, 185, 129, 0.06)',
+                            '&:hover': { bgcolor: PALETTE.emeraldGlass, borderColor: PALETTE.emerald },
+                          }}
+                        >
+                          Preview Sample Emails
+                        </Button>
                       </Grid>
                     </Grid>
                   </Box>
@@ -2622,10 +2843,10 @@ export default function WritersReviewClient() {
                       >
                         <Box>
                           <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: '1rem', color: PALETTE.ink }}>
-                            Tomorrow 6 PM Meeting Invites
+                            Today 6 PM Meeting Invites
                           </Typography>
                           <Typography sx={{ fontSize: '0.83rem', color: PALETTE.inkMuted, mt: 0.35 }}>
-                            Invite completed applicants in bulk, or open each AI-flagged submission below to send a custom personal note first. Every sent invite stamps timestamp &amp; moves status to Invited.
+                            Invite completed applicants in bulk, open AI-flagged submissions for custom notes, or send the live-countdown &ldquo;Today at 6 PM&rdquo; correction to all completed applicants.
                           </Typography>
                           <Stack direction="row" spacing={0.85} useFlexGap sx={{ flexWrap: 'wrap', mt: 1.25 }}>
                             <Chip
@@ -2682,34 +2903,70 @@ export default function WritersReviewClient() {
                           />
                         </Box>
 
-                        <Button
-                          type="button"
-                          variant="contained"
-                          disabled={
-                            bulkCompletedInviting ||
-                            (skipAiFlaggedInBulk ? completedInviteSummary.pendingClean === 0 : completedInviteSummary.pendingAny === 0)
-                          }
-                          startIcon={bulkCompletedInviting ? <CircularProgress size={15} color="inherit" /> : <Send size={15} />}
-                          onClick={handleBulkCompletedInvites}
-                          sx={{
-                            bgcolor: PALETTE.forest,
-                            color: '#FFFFFF',
-                            fontFamily: FONT_BODY,
-                            fontWeight: 700,
-                            fontSize: '0.82rem',
-                            textTransform: 'none',
-                            borderRadius: '12px',
-                            px: 2.2,
-                            py: 1.1,
-                            whiteSpace: 'nowrap',
-                            flexShrink: 0,
-                            '&:hover': { bgcolor: PALETTE.emerald },
-                          }}
-                        >
-                          {bulkCompletedInviting
-                            ? 'Sending Invites…'
-                            : 'Email Uninvited Completed (6 PM Invite)'}
-                        </Button>
+                        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', flexShrink: 0, width: { xs: '100%', md: 'auto' } }}>
+                          <Button
+                            type="button"
+                            variant="contained"
+                            disabled={
+                              bulkCompletedInviting ||
+                              bulkCompletedCorrecting ||
+                              completedInviteSummary.completedTotal === 0
+                            }
+                            startIcon={
+                              bulkCompletedCorrecting ? (
+                                <CircularProgress size={15} color="inherit" />
+                              ) : (
+                                <Clock size={15} />
+                              )
+                            }
+                            onClick={handleSendCompletedTodayCorrection}
+                            sx={{
+                              bgcolor: PALETTE.amber,
+                              color: '#FFFFFF',
+                              fontFamily: FONT_BODY,
+                              fontWeight: 700,
+                              fontSize: '0.82rem',
+                              textTransform: 'none',
+                              borderRadius: '12px',
+                              px: 2,
+                              py: 1.1,
+                              whiteSpace: 'nowrap',
+                              '&:hover': { bgcolor: '#B45309' },
+                            }}
+                          >
+                            {bulkCompletedCorrecting
+                              ? 'Sending Corrections…'
+                              : 'Send "Today 6 PM" Correction + Countdown (All Completed)'}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="contained"
+                            disabled={
+                              bulkCompletedInviting ||
+                              bulkCompletedCorrecting ||
+                              (skipAiFlaggedInBulk ? completedInviteSummary.pendingClean === 0 : completedInviteSummary.pendingAny === 0)
+                            }
+                            startIcon={bulkCompletedInviting ? <CircularProgress size={15} color="inherit" /> : <Send size={15} />}
+                            onClick={handleBulkCompletedInvites}
+                            sx={{
+                              bgcolor: PALETTE.forest,
+                              color: '#FFFFFF',
+                              fontFamily: FONT_BODY,
+                              fontWeight: 700,
+                              fontSize: '0.82rem',
+                              textTransform: 'none',
+                              borderRadius: '12px',
+                              px: 2.2,
+                              py: 1.1,
+                              whiteSpace: 'nowrap',
+                              '&:hover': { bgcolor: PALETTE.emerald },
+                            }}
+                          >
+                            {bulkCompletedInviting
+                              ? 'Sending Invites…'
+                              : 'Email Uninvited Completed (6 PM Invite)'}
+                          </Button>
+                        </Stack>
                       </Stack>
 
                       {bulkCompletedFeedback && (
@@ -2741,10 +2998,10 @@ export default function WritersReviewClient() {
                       >
                         <Box>
                           <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: '1rem', color: PALETTE.ink }}>
-                            Stage-Aware Recovery Campaign (Tomorrow 6 PM Deadline + Live Call Option)
+                            Stage-Aware Recovery Campaign (Today 6 PM Deadline + Live Call Option)
                           </Typography>
                           <Typography sx={{ fontSize: '0.83rem', color: PALETTE.inkMuted, mt: 0.35 }}>
-                            Every email &amp; WhatsApp note tells them tomorrow&apos;s meeting is at 6 PM, invites them to finish or message you, and offers a quick live video call if uploading the 60s video is blocking them.
+                            Every email &amp; WhatsApp note tells them today&apos;s meeting is at 6 PM, invites them to finish or message you, and offers a quick live video call if uploading the 60s video is blocking them.
                           </Typography>
                           <Stack direction="row" spacing={0.85} useFlexGap sx={{ flexWrap: 'wrap', mt: 1.25 }}>
                             {(
@@ -2777,7 +3034,45 @@ export default function WritersReviewClient() {
                           <Button
                             type="button"
                             variant="contained"
-                            disabled={bulkReminderScope !== null || draftStageSummary.allIncompleteWithEmail === 0}
+                            disabled={
+                              bulkReminderScope !== null ||
+                              bulkIncompleteCorrecting ||
+                              draftStageSummary.allIncompleteWithEmail === 0
+                            }
+                            startIcon={
+                              bulkIncompleteCorrecting ? (
+                                <CircularProgress size={15} color="inherit" />
+                              ) : (
+                                <Clock size={15} />
+                              )
+                            }
+                            onClick={handleSendIncompleteTodayCorrection}
+                            sx={{
+                              bgcolor: '#B45309',
+                              color: '#FFFFFF',
+                              fontFamily: FONT_BODY,
+                              fontWeight: 700,
+                              fontSize: '0.82rem',
+                              textTransform: 'none',
+                              borderRadius: '12px',
+                              px: 2,
+                              py: 1,
+                              whiteSpace: 'nowrap',
+                              '&:hover': { bgcolor: '#92400E' },
+                            }}
+                          >
+                            {bulkIncompleteCorrecting
+                              ? 'Sending Corrections…'
+                              : 'Send "Before 6 PM Today" Correction + Countdown (All Incomplete)'}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="contained"
+                            disabled={
+                              bulkReminderScope !== null ||
+                              bulkIncompleteCorrecting ||
+                              draftStageSummary.allIncompleteWithEmail === 0
+                            }
                             startIcon={
                               bulkReminderScope === 'all_incomplete' ? (
                                 <CircularProgress size={15} color="inherit" />
@@ -2802,7 +3097,7 @@ export default function WritersReviewClient() {
                           >
                             {bulkReminderScope === 'all_incomplete'
                               ? 'Emailing All Incomplete…'
-                              : 'Email All Incomplete (Tomorrow 6 PM + Video Call)'}
+                              : 'Email All Incomplete (Today 6 PM + Video Call)'}
                           </Button>
                           <Button
                             type="button"
@@ -3467,6 +3762,113 @@ export default function WritersReviewClient() {
         </Stack>
         {selectedApplicant && renderApplicantDetail(selectedApplicant)}
       </Drawer>
+
+      {/* Sample Email & WhatsApp Preview Modal */}
+      <Dialog
+        open={samplePreviewOpen}
+        onClose={() => setSamplePreviewOpen(false)}
+        maxWidth="md"
+        fullWidth
+        slotProps={{
+          paper: {
+            sx: {
+              borderRadius: '20px',
+              bgcolor: '#F8FAFC',
+            },
+          },
+        }}
+      >
+        <DialogTitle sx={{ pb: 1, fontFamily: FONT_DISPLAY, fontWeight: 800, color: PALETTE.ink }}>
+          Sample Email &amp; Warm WhatsApp Preview
+        </DialogTitle>
+        <DialogContent dividers sx={{ pt: 1.5 }}>
+          <Tabs
+            value={samplePreviewTab}
+            onChange={(_, val) => setSamplePreviewTab(val)}
+            variant="scrollable"
+            scrollButtons="auto"
+            sx={{
+              mb: 2,
+              borderBottom: `1px solid ${PALETTE.glassBorder}`,
+              '& .MuiTab-root': {
+                textTransform: 'none',
+                fontFamily: FONT_BODY,
+                fontWeight: 700,
+                fontSize: '0.82rem',
+              },
+            }}
+          >
+            <Tab value="completed_correction" label="Completed: Today 6 PM Correction" />
+            <Tab value="incomplete_correction" label="Incomplete: Before 6 PM Correction" />
+            <Tab value="completed_standard" label="Completed: Standard Invite" />
+            <Tab value="completed_ai" label="Completed: Custom / AI-Note" />
+          </Tabs>
+
+          <Box
+            sx={{
+              px: 1.75,
+              py: 1.25,
+              mb: 1.75,
+              borderRadius: '12px',
+              bgcolor: '#FFFFFF',
+              border: `1.5px solid ${PALETTE.glassBorder}`,
+            }}
+          >
+            <Typography sx={{ fontSize: '0.72rem', fontWeight: 700, color: PALETTE.inkSubtle, textTransform: 'uppercase' }}>
+              Email Subject
+            </Typography>
+            <Typography sx={{ fontSize: '0.92rem', fontWeight: 700, color: PALETTE.ink }}>
+              {samplePreviewContent.subject}
+            </Typography>
+          </Box>
+
+          <Box
+            component="iframe"
+            title="Email Sample Preview"
+            srcDoc={samplePreviewContent.html}
+            sx={{
+              width: '100%',
+              height: 470,
+              borderRadius: '14px',
+              border: `1.5px solid ${PALETTE.glassBorderStrong}`,
+              bgcolor: '#F6F4EF',
+              mb: 2,
+            }}
+          />
+
+          <Box
+            sx={{
+              p: 2,
+              borderRadius: '14px',
+              bgcolor: '#FFFFFF',
+              border: `1.5px solid ${PALETTE.emeraldBorder}`,
+            }}
+          >
+            <Typography sx={{ fontSize: '0.74rem', fontWeight: 800, color: PALETTE.forest, mb: 0.75, textTransform: 'uppercase' }}>
+              Matching Warm WhatsApp Message
+            </Typography>
+            <Typography sx={{ fontSize: '0.86rem', color: PALETTE.ink, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
+              {samplePreviewContent.whatsapp}
+            </Typography>
+          </Box>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 1.5 }}>
+          <Button
+            type="button"
+            variant="contained"
+            onClick={() => setSamplePreviewOpen(false)}
+            sx={{
+              bgcolor: PALETTE.forest,
+              textTransform: 'none',
+              fontWeight: 700,
+              borderRadius: '10px',
+              '&:hover': { bgcolor: PALETTE.emerald },
+            }}
+          >
+            Close Preview
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }
