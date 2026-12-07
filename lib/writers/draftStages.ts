@@ -1078,3 +1078,41 @@ export function buildOfficeHourWhatsApp(
     'Reply "In" if you might hop on tomorrow!',
   ].join('\n');
 }
+
+const TUE_OFFICE_HOUR_END_MS = Date.parse('2026-12-08T20:00:00+01:00');
+
+/**
+ * Returns the next live call banner for /innovations/writers:
+ * Tue, 8 Dec Office Hour while active, then rolling Saturdays (WAT) afterward.
+ */
+export function getNextVirtualMeetingLabel(now: Date = new Date()): string {
+  if (now.getTime() < TUE_OFFICE_HOUR_END_MS) {
+    return 'Tue, 8 Dec · 7:00 PM WAT (Office Hour)';
+  }
+
+  // Shift to Africa/Lagos (UTC+1) so Saturday rollover is consistent everywhere
+  const watNow = new Date(now.getTime() + 60 * 60 * 1000);
+  const day = watNow.getUTCDay(); // 6 = Saturday
+  let daysUntilSaturday = (6 - day + 7) % 7;
+  if (daysUntilSaturday === 0 && watNow.getUTCHours() >= 20) {
+    daysUntilSaturday = 7;
+  }
+
+  const nextSat = new Date(
+    Date.UTC(
+      watNow.getUTCFullYear(),
+      watNow.getUTCMonth(),
+      watNow.getUTCDate() + daysUntilSaturday,
+      12,
+      0,
+      0,
+    ),
+  );
+  const formatted = nextSat.toLocaleDateString('en-GB', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+  });
+  return `${formatted} · Evening (Weekend Onboarding)`;
+}

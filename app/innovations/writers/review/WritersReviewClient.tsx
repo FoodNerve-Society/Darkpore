@@ -1662,12 +1662,11 @@ export default function WritersReviewClient() {
                     borderRadius: '12px',
                     px: 2,
                     py: 1,
-                    whiteSpace: 'nowrap',
                     boxShadow: '0 6px 18px rgba(5, 150, 105, 0.22)',
                     '&:hover': { bgcolor: PALETTE.forest },
                   }}
                 >
-                  1-Click WhatsApp Shortlist Invite
+                  WhatsApp Invite
                 </Button>
                 {waDigits && (
                   <Button
@@ -1693,7 +1692,7 @@ export default function WritersReviewClient() {
                       borderRadius: '12px',
                     }}
                   >
-                    WhatsApp Tue 7 PM Q&amp;A
+                    WhatsApp Tue 7 PM
                   </Button>
                 )}
               </Stack>
@@ -1715,16 +1714,15 @@ export default function WritersReviewClient() {
                     borderRadius: '12px',
                     px: 2,
                     py: 1,
-                    whiteSpace: 'nowrap',
                     boxShadow: '0 6px 18px rgba(217, 119, 6, 0.22)',
                     '&:hover': { bgcolor: '#B45309' },
                   }}
                 >
                   {sendingReminderId === app.id
-                    ? 'Sending Reminder…'
+                    ? 'Sending…'
                     : app.reminderCount > 0
-                      ? `Send Reminder Again (${app.reminderCount} sent)`
-                      : 'Send Reminder Email'}
+                      ? `Resend Reminder (${app.reminderCount})`
+                      : 'Send Reminder'}
                 </Button>
                 {waDigits && (
                   <>
@@ -1751,7 +1749,7 @@ export default function WritersReviewClient() {
                         '&:hover': { bgcolor: PALETTE.emerald },
                       }}
                     >
-                      WhatsApp Tue 7 PM Q&amp;A
+                      WhatsApp Tue 7 PM
                     </Button>
                     <Button
                       component="a"
@@ -3119,7 +3117,7 @@ export default function WritersReviewClient() {
                             '&:hover': { bgcolor: PALETTE.emeraldGlass, borderColor: PALETTE.emerald },
                           }}
                         >
-                          Preview Sample Emails
+                          Preview Emails
                         </Button>
                       </Grid>
                     </Grid>
@@ -3136,68 +3134,14 @@ export default function WritersReviewClient() {
                     }}
                   >
                     <Stack spacing={1.5}>
-                      <Stack
-                        direction={{ xs: 'column', md: 'row' }}
-                        spacing={1.5}
-                        sx={{ justifyContent: 'space-between', alignItems: { xs: 'flex-start', md: 'center' } }}
-                      >
-                        <Box>
-                          <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: '1rem', color: PALETTE.ink }}>
-                            FoodNerve Office Hour (Tue, Dec 8 &middot; 7:00 PM WAT)
-                          </Typography>
-                          <Typography sx={{ fontSize: '0.83rem', color: PALETTE.inkMuted, mt: 0.25 }}>
-                            Invite paused applicants to ask live Q&amp;A (weekends count toward 5 days, Day-1 flat updates, &amp; calendar reminder) while keeping the form required.
-                          </Typography>
-                        </Box>
-                        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', flexShrink: 0 }}>
-                          <Button
-                            type="button"
-                            variant="outlined"
-                            startIcon={<Eye size={15} />}
-                            onClick={() => {
-                              setSamplePreviewTab('office_hour');
-                              setSamplePreviewOpen(true);
-                            }}
-                            sx={{
-                              borderRadius: '12px',
-                              borderColor: PALETTE.emeraldBorder,
-                              borderWidth: '1.5px',
-                              color: PALETTE.forest,
-                              fontFamily: FONT_BODY,
-                              fontWeight: 700,
-                              fontSize: '0.82rem',
-                              textTransform: 'none',
-                              bgcolor: '#FFFFFF',
-                            }}
-                          >
-                            Preview Tue 7 PM Email
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="contained"
-                            disabled={sendingOfficeHour}
-                            startIcon={sendingOfficeHour ? <CircularProgress size={15} color="inherit" /> : <Send size={15} />}
-                            onClick={handleSendOfficeHourInvites}
-                            sx={{
-                              bgcolor: PALETTE.forest,
-                              color: '#FFFFFF',
-                              fontFamily: FONT_BODY,
-                              fontWeight: 700,
-                              fontSize: '0.82rem',
-                              textTransform: 'none',
-                              borderRadius: '12px',
-                              px: 2.2,
-                              '&:hover': { bgcolor: PALETTE.emerald },
-                            }}
-                          >
-                            {sendingOfficeHour
-                              ? 'Sending Office Hour Invites…'
-                              : activeTab === 'incomplete' && !officeHourIncludeSilentCompleted
-                                ? `Send Office Hour Invite (${officeHourMatchingCount} in view)`
-                                : 'Send Office Hour Invite (Filtered Pool)'}
-                          </Button>
-                        </Stack>
-                      </Stack>
+                      <Box>
+                        <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: '1rem', color: PALETTE.ink }}>
+                          FoodNerve Office Hour (Tue, Dec 8 &middot; 7:00 PM WAT)
+                        </Typography>
+                        <Typography sx={{ fontSize: '0.83rem', color: PALETTE.inkMuted, mt: 0.25 }}>
+                          Invite paused applicants to ask live Q&amp;A (weekends count toward 5 days, Day-1 flat updates, &amp; calendar reminder) while keeping the form required.
+                        </Typography>
+                      </Box>
 
                       <Grid container spacing={1.5}>
                         <Grid size={{ xs: 12, md: 6 }}>
@@ -3293,6 +3237,55 @@ export default function WritersReviewClient() {
                         />
                       </Stack>
 
+                      <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+                        <Button
+                          type="button"
+                          variant="outlined"
+                          startIcon={<Eye size={15} />}
+                          onClick={() => {
+                            setSamplePreviewTab('office_hour');
+                            setSamplePreviewOpen(true);
+                          }}
+                          sx={{
+                            borderRadius: '12px',
+                            borderColor: PALETTE.emeraldBorder,
+                            borderWidth: '1.5px',
+                            color: PALETTE.forest,
+                            fontFamily: FONT_BODY,
+                            fontWeight: 700,
+                            fontSize: '0.82rem',
+                            textTransform: 'none',
+                            bgcolor: '#FFFFFF',
+                          }}
+                        >
+                          Preview Email
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="contained"
+                          disabled={sendingOfficeHour}
+                          startIcon={sendingOfficeHour ? <CircularProgress size={15} color="inherit" /> : <Send size={15} />}
+                          onClick={handleSendOfficeHourInvites}
+                          sx={{
+                            bgcolor: PALETTE.forest,
+                            color: '#FFFFFF',
+                            fontFamily: FONT_BODY,
+                            fontWeight: 700,
+                            fontSize: '0.82rem',
+                            textTransform: 'none',
+                            borderRadius: '12px',
+                            px: 2.2,
+                            '&:hover': { bgcolor: PALETTE.emerald },
+                          }}
+                        >
+                          {sendingOfficeHour
+                            ? 'Sending…'
+                            : activeTab === 'incomplete' && !officeHourIncludeSilentCompleted
+                              ? `Send Office Hour (${officeHourMatchingCount})`
+                              : 'Send Office Hour'}
+                        </Button>
+                      </Stack>
+
                       {officeHourFeedback && (
                         <Alert
                           severity={officeHourFeedback.type}
@@ -3315,11 +3308,7 @@ export default function WritersReviewClient() {
                         border: `1.5px solid ${PALETTE.emeraldBorder}`,
                       }}
                     >
-                      <Stack
-                        direction={{ xs: 'column', md: 'row' }}
-                        spacing={2}
-                        sx={{ justifyContent: 'space-between', alignItems: { xs: 'flex-start', md: 'center' } }}
-                      >
+                      <Stack spacing={1.5}>
                         <Box>
                           <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: '1rem', color: PALETTE.ink }}>
                             Today 6 PM Meeting Invites
@@ -3382,7 +3371,7 @@ export default function WritersReviewClient() {
                           />
                         </Box>
 
-                        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', flexShrink: 0, width: { xs: '100%', md: 'auto' } }}>
+                        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
                           <Button
                             type="button"
                             variant="contained"
@@ -3408,14 +3397,13 @@ export default function WritersReviewClient() {
                               textTransform: 'none',
                               borderRadius: '12px',
                               px: 2,
-                              py: 1.1,
-                              whiteSpace: 'nowrap',
+                              py: 1,
                               '&:hover': { bgcolor: '#B45309' },
                             }}
                           >
                             {bulkCompletedCorrecting
                               ? 'Sending Corrections…'
-                              : 'Send "Today 6 PM" Correction + Countdown (All Completed)'}
+                              : 'Send 6 PM Correction'}
                           </Button>
                           <Button
                             type="button"
@@ -3435,15 +3423,14 @@ export default function WritersReviewClient() {
                               fontSize: '0.82rem',
                               textTransform: 'none',
                               borderRadius: '12px',
-                              px: 2.2,
-                              py: 1.1,
-                              whiteSpace: 'nowrap',
+                              px: 2,
+                              py: 1,
                               '&:hover': { bgcolor: PALETTE.emerald },
                             }}
                           >
                             {bulkCompletedInviting
                               ? 'Sending Invites…'
-                              : 'Email Uninvited Completed (6 PM Invite)'}
+                              : 'Email Uninvited'}
                           </Button>
                         </Stack>
                       </Stack>
@@ -3470,11 +3457,7 @@ export default function WritersReviewClient() {
                         border: `1.5px solid ${PALETTE.amberBorder}`,
                       }}
                     >
-                      <Stack
-                        direction={{ xs: 'column', md: 'row' }}
-                        spacing={2}
-                        sx={{ justifyContent: 'space-between', alignItems: { xs: 'flex-start', md: 'center' } }}
-                      >
+                      <Stack spacing={1.5}>
                         <Box>
                           <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: '1rem', color: PALETTE.ink }}>
                             Stage-Aware Recovery Campaign (Today 6 PM Deadline + Live Call Option)
@@ -3509,7 +3492,7 @@ export default function WritersReviewClient() {
                           </Stack>
                         </Box>
 
-                        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', flexShrink: 0, width: { xs: '100%', md: 'auto' } }}>
+                        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
                           <Button
                             type="button"
                             variant="contained"
@@ -3536,13 +3519,12 @@ export default function WritersReviewClient() {
                               borderRadius: '12px',
                               px: 2,
                               py: 1,
-                              whiteSpace: 'nowrap',
                               '&:hover': { bgcolor: '#92400E' },
                             }}
                           >
                             {bulkIncompleteCorrecting
                               ? 'Sending Corrections…'
-                              : 'Send "Before 6 PM Today" Correction + Countdown (All Incomplete)'}
+                              : 'Send 6 PM Correction'}
                           </Button>
                           <Button
                             type="button"
@@ -3570,13 +3552,12 @@ export default function WritersReviewClient() {
                               borderRadius: '12px',
                               px: 2,
                               py: 1,
-                              whiteSpace: 'nowrap',
                               '&:hover': { bgcolor: '#B45309' },
                             }}
                           >
                             {bulkReminderScope === 'all_incomplete'
-                              ? 'Emailing All Incomplete…'
-                              : 'Email All Incomplete (Today 6 PM + Video Call)'}
+                              ? 'Emailing Incomplete…'
+                              : 'Email All Incomplete'}
                           </Button>
                           <Button
                             type="button"
@@ -3600,13 +3581,12 @@ export default function WritersReviewClient() {
                               borderRadius: '12px',
                               px: 2,
                               py: 1,
-                              whiteSpace: 'nowrap',
                               '&:hover': { bgcolor: PALETTE.emerald },
                             }}
                           >
                             {bulkReminderScope === 'page3'
-                              ? 'Sending Page 3 Emails…'
-                              : 'Email All Page 3 Drop-Offs (Video Fix)'}
+                              ? 'Sending Page 3…'
+                              : 'Email Page 3 Only'}
                           </Button>
                           <Button
                             type="button"
@@ -3632,13 +3612,12 @@ export default function WritersReviewClient() {
                               borderRadius: '12px',
                               px: 2,
                               py: 1,
-                              whiteSpace: 'nowrap',
                               '&:hover': { bgcolor: PALETTE.amberGlass, borderColor: PALETTE.amber },
                             }}
                           >
                             {bulkReminderScope === 'all_unreminded'
                               ? 'Sending Unreminded…'
-                              : 'Email All Unreminded Drafts'}
+                              : 'Email Unreminded'}
                           </Button>
                         </Stack>
                       </Stack>

@@ -47,6 +47,7 @@ import {
     type WritersLiveStatus,
     type SaveWriterDraftInput,
 } from '@/lib/actions/writers';
+import { getNextVirtualMeetingLabel } from '@/lib/writers/draftStages';
 
 const BRAND = '#1B5E20';
 const INK = '#111827';
@@ -95,18 +96,6 @@ function formatReviewedAgo(iso: string | null | undefined): string {
     if (hours < 24) return `${hours}h ago`;
     const days = Math.floor(hours / 24);
     return `${days}d ago`;
-}
-
-function getNextSundayLabel(): string {
-    const now = new Date();
-    const day = now.getDay(); // 0 = Sun
-    const daysUntilSunday = day === 0 ? 0 : 7 - day;
-    const nextSun = new Date(now.getFullYear(), now.getMonth(), now.getDate() + daysUntilSunday);
-    return nextSun.toLocaleDateString('en-GB', {
-        weekday: 'short',
-        day: 'numeric',
-        month: 'short',
-    });
 }
 
 function WhatsAppLogo({ size = 19 }: { size?: number }) {
@@ -1449,7 +1438,7 @@ export default function WritersApplicationClient({
                             }}
                         >
                             <Calendar size={15} color={BRAND} />
-                            <span>Next virtual meeting: {getNextSundayLabel()} · Evening</span>
+                            <span>Next virtual meeting: {getNextVirtualMeetingLabel()}</span>
                         </Box>
                     </Box>
 
