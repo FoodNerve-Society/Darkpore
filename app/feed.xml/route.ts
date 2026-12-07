@@ -126,7 +126,8 @@ ${itemsXml}
     status: 200,
     headers: {
       'Content-Type': 'application/xml; charset=utf-8',
-      'Cache-Control': 'public, max-age=3600, s-maxage=3600',
+      'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400',
+      'Vary': 'Host',
       'Link': `<https://pubsubhubbub.appspot.com/>; rel="hub", <https://pubsubhubbub.superfeedr.com/>; rel="hub", <${ctx.baseUrl}/feed.xml>; rel="self"`,
     },
   });

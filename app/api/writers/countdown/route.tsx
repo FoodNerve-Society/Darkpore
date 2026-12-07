@@ -219,9 +219,7 @@ export async function GET(req: NextRequest) {
       width: 560,
       height: 160,
       headers: {
-        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
-        Pragma: 'no-cache',
-        Expires: '0',
+        'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=30',
       },
     }
   );

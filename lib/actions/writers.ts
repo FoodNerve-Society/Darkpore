@@ -1608,6 +1608,97 @@ export async function sendWriterDraftReminderEmail(
   }
 }
 
+const RESEND_BATCH_MAX = 100;
+
+interface BulkEmailTarget<TMeta = undefined> {
+  id: string;
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+  meta?: TMeta;
+}
+
+async function ensureDraftToken(
+  id: string,
+  existingToken: string | null
+): Promise<string> {
+  if (existingToken) return existingToken;
+  const token = crypto.randomBytes(16).toString('hex');
+  await prisma.writerApplication.update({
+    where: { id },
+    data: { draftToken: token },
+  });
+  return token;
+}
+
+async function sendResendBatchChunked<TMeta = undefined>(
+  resend: Resend,
+  fromEmail: string,
+  targets: BulkEmailTarget<TMeta>[]
+): Promise<{
+  sentTargets: BulkEmailTarget<TMeta>[];
+  failedCount: number;
+  errors: string[];
+}> {
+  const sentTargets: BulkEmailTarget<TMeta>[] = [];
+  let failedCount = 0;
+  const errors: string[] = [];
+
+  for (let i = 0; i < targets.length; i += RESEND_BATCH_MAX) {
+    const chunk = targets.slice(i, i + RESEND_BATCH_MAX);
+    let result;
+    try {
+      result = await resend.batch.send(
+        chunk.map((item) => ({
+          from: fromEmail,
+          to: item.to,
+          subject: item.subject,
+          html: item.html,
+          text: item.text,
+        })),
+        { batchValidation: 'permissive' }
+      );
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Resend batch error';
+      failedCount += chunk.length;
+      for (const item of chunk) {
+        errors.push(`${item.to}: ${errMsg}`);
+      }
+      continue;
+    }
+
+    if (result.error) {
+      const errMsg = result.error.message || 'Resend error';
+      failedCount += chunk.length;
+      for (const item of chunk) {
+        errors.push(`${item.to}: ${errMsg}`);
+      }
+    } else {
+      const failedByIndex = new Map<number, string>();
+      for (const itemError of result.data?.errors ?? []) {
+        failedByIndex.set(itemError.index, itemError.message || 'Resend error');
+      }
+
+      chunk.forEach((item, idx) => {
+        const itemErr = failedByIndex.get(idx);
+        if (itemErr !== undefined) {
+          failedCount += 1;
+          errors.push(`${item.to}: ${itemErr}`);
+        } else {
+          sentTargets.push(item);
+        }
+      });
+    }
+
+    if (i + RESEND_BATCH_MAX < targets.length) {
+      await new Promise((resolve) => setTimeout(resolve, 550));
+    }
+  }
+
+  return { sentTargets, failedCount, errors };
+}
+
 export async function sendBulkWriterDraftReminders(
   passcode: string,
   scope: 'page3' | 'all_unreminded' | 'all_incomplete',
@@ -1680,10 +1771,8 @@ export async function sendBulkWriterDraftReminders(
     const cooldown12h = Date.now() - 12 * 60 * 60 * 1000;
     const cooldown4h = Date.now() - 4 * 60 * 60 * 1000;
 
-    let sentCount = 0;
     let skippedCount = 0;
-    let failedCount = 0;
-    const errors: string[] = [];
+    const targets: BulkEmailTarget[] = [];
 
     for (const row of incompleteDrafts) {
       const cleanEmail = (row.email || '').trim();
@@ -1720,46 +1809,32 @@ export async function sendBulkWriterDraftReminders(
 
       seenEmails.add(normEmail);
 
-      let token = row.draftToken;
-      if (!token) {
-        token = crypto.randomBytes(16).toString('hex');
-        await prisma.writerApplication.update({
-          where: { id: row.id },
-          data: { draftToken: token },
-        });
-      }
-
+      const token = await ensureDraftToken(row.id, row.draftToken);
       const resumeUrl = `https://foodnerve.com/writers?resume=${encodeURIComponent(row.id)}&token=${encodeURIComponent(token)}`;
       const { subject, html, text } = buildStageEmailContent(row, resumeUrl, {
         meetingTime: options?.meetingTime,
       });
 
-      const emailResult = await resend.emails.send({
-        from: fromEmail,
-        to: cleanEmail,
-        subject,
-        html,
-        text,
-      });
-
-      if (emailResult.error) {
-        failedCount += 1;
-        errors.push(`${cleanEmail}: ${emailResult.error.message || 'Resend error'}`);
-      } else {
-        sentCount += 1;
-        await prisma.writerApplication.update({
-          where: { id: row.id },
-          data: {
-            reminderSentAt: new Date(),
-            reminderCount: { increment: 1 },
-          },
-        });
-      }
-
-      // Pace requests gently below Resend's default per-second rate cap.
-      await new Promise((resolve) => setTimeout(resolve, 550));
+      targets.push({ id: row.id, to: cleanEmail, subject, html, text });
     }
 
+    const { sentTargets, failedCount, errors } = await sendResendBatchChunked(
+      resend,
+      fromEmail,
+      targets
+    );
+
+    if (sentTargets.length > 0) {
+      await prisma.writerApplication.updateMany({
+        where: { id: { in: sentTargets.map((t) => t.id) } },
+        data: {
+          reminderSentAt: new Date(),
+          reminderCount: { increment: 1 },
+        },
+      });
+    }
+
+    const sentCount = sentTargets.length;
     revalidatePath('/innovations/writers/review');
 
     return {
@@ -2081,10 +2156,8 @@ export async function sendBulkCompletedMeetingInvites(
     const resend = new Resend(apiKey);
     const skipAiFlagged = options?.skipAiFlagged ?? true;
 
-    let sentCount = 0;
     let skippedCount = 0;
-    let failedCount = 0;
-    const errors: string[] = [];
+    const targets: BulkEmailTarget[] = [];
 
     for (const row of completedRows) {
       const cleanEmail = (row.email || '').trim();
@@ -2114,32 +2187,26 @@ export async function sendBulkCompletedMeetingInvites(
         meetingTime: options?.meetingTime,
       });
 
-      const emailResult = await resend.emails.send({
-        from: fromEmail,
-        to: cleanEmail,
-        subject,
-        html,
-        text: bodyText,
-      });
-
-      if (emailResult.error) {
-        failedCount += 1;
-        errors.push(`${cleanEmail}: ${emailResult.error.message || 'Resend error'}`);
-      } else {
-        sentCount += 1;
-        await prisma.writerApplication.update({
-          where: { id: row.id },
-          data: {
-            meetingInviteSentAt: new Date(),
-            status: 'invited',
-          },
-        });
-      }
-
-      // Pace requests gently below Resend's default per-second rate cap.
-      await new Promise((resolve) => setTimeout(resolve, 550));
+      targets.push({ id: row.id, to: cleanEmail, subject, html, text: bodyText });
     }
 
+    const { sentTargets, failedCount, errors } = await sendResendBatchChunked(
+      resend,
+      fromEmail,
+      targets
+    );
+
+    if (sentTargets.length > 0) {
+      await prisma.writerApplication.updateMany({
+        where: { id: { in: sentTargets.map((t) => t.id) } },
+        data: {
+          meetingInviteSentAt: new Date(),
+          status: 'invited',
+        },
+      });
+    }
+
+    const sentCount = sentTargets.length;
     revalidatePath('/innovations/writers/review');
 
     return {
@@ -2222,10 +2289,11 @@ export async function sendBulkCompletedTodayCorrectionEmails(
     const resend = new Resend(apiKey);
     const targetIso = options?.targetIso || DEFAULT_MEETING_ISO;
 
-    let sentCount = 0;
     let skippedCount = 0;
-    let failedCount = 0;
-    const errors: string[] = [];
+    const targets: BulkEmailTarget<{
+      hasMeetingInviteSentAt: boolean;
+      shouldAdvanceStatus: boolean;
+    }>[] = [];
 
     for (const row of completedRows) {
       const cleanEmail = (row.email || '').trim();
@@ -2245,34 +2313,54 @@ export async function sendBulkCompletedTodayCorrectionEmails(
         recipientKey: row.id,
       });
 
-      const emailResult = await resend.emails.send({
-        from: fromEmail,
+      targets.push({
+        id: row.id,
         to: cleanEmail,
         subject,
         html,
         text,
+        meta: {
+          hasMeetingInviteSentAt: row.meetingInviteSentAt !== null,
+          shouldAdvanceStatus:
+            row.status === 'new' ||
+            row.status === 'reviewing' ||
+            row.status === 'shortlisted',
+        },
       });
-
-      if (emailResult.error) {
-        failedCount += 1;
-        errors.push(`${cleanEmail}: ${emailResult.error.message || 'Resend error'}`);
-      } else {
-        sentCount += 1;
-        const shouldAdvanceStatus =
-          row.status === 'new' || row.status === 'reviewing' || row.status === 'shortlisted';
-        await prisma.writerApplication.update({
-          where: { id: row.id },
-          data: {
-            meetingInviteSentAt: row.meetingInviteSentAt ?? new Date(),
-            ...(shouldAdvanceStatus ? { status: 'invited' } : {}),
-          },
-        });
-      }
-
-      // Pace requests gently below Resend's default per-second rate cap.
-      await new Promise((resolve) => setTimeout(resolve, 550));
     }
 
+    const { sentTargets, failedCount, errors } = await sendResendBatchChunked(
+      resend,
+      fromEmail,
+      targets
+    );
+
+    if (sentTargets.length > 0) {
+      const now = new Date();
+      const needsInviteStampIds = sentTargets
+        .filter((t) => !t.meta?.hasMeetingInviteSentAt)
+        .map((t) => t.id);
+      const advanceStatusIds = sentTargets
+        .filter((t) => t.meta?.shouldAdvanceStatus)
+        .map((t) => t.id);
+
+      await Promise.all([
+        needsInviteStampIds.length > 0
+          ? prisma.writerApplication.updateMany({
+              where: { id: { in: needsInviteStampIds } },
+              data: { meetingInviteSentAt: now },
+            })
+          : Promise.resolve(),
+        advanceStatusIds.length > 0
+          ? prisma.writerApplication.updateMany({
+              where: { id: { in: advanceStatusIds } },
+              data: { status: 'invited' },
+            })
+          : Promise.resolve(),
+      ]);
+    }
+
+    const sentCount = sentTargets.length;
     revalidatePath('/innovations/writers/review');
 
     return {
@@ -2366,10 +2454,8 @@ export async function sendBulkIncompleteTodayCorrectionEmails(
     const targetIso = options?.targetIso || DEFAULT_MEETING_ISO;
     const cooldown10m = Date.now() - 10 * 60 * 1000;
 
-    let sentCount = 0;
     let skippedCount = 0;
-    let failedCount = 0;
-    const errors: string[] = [];
+    const targets: BulkEmailTarget[] = [];
 
     for (const row of incompleteDrafts) {
       const cleanEmail = (row.email || '').trim();
@@ -2391,15 +2477,7 @@ export async function sendBulkIncompleteTodayCorrectionEmails(
 
       seenEmails.add(normEmail);
 
-      let token = row.draftToken;
-      if (!token) {
-        token = crypto.randomBytes(16).toString('hex');
-        await prisma.writerApplication.update({
-          where: { id: row.id },
-          data: { draftToken: token },
-        });
-      }
-
+      const token = await ensureDraftToken(row.id, row.draftToken);
       const resumeUrl = `https://foodnerve.com/writers?resume=${encodeURIComponent(row.id)}&token=${encodeURIComponent(token)}`;
       const { subject, html, text } = buildIncompleteTodayCorrectionEmail(row, resumeUrl, {
         meetingTime: options?.meetingTime,
@@ -2407,32 +2485,26 @@ export async function sendBulkIncompleteTodayCorrectionEmails(
         recipientKey: row.id,
       });
 
-      const emailResult = await resend.emails.send({
-        from: fromEmail,
-        to: cleanEmail,
-        subject,
-        html,
-        text,
-      });
-
-      if (emailResult.error) {
-        failedCount += 1;
-        errors.push(`${cleanEmail}: ${emailResult.error.message || 'Resend error'}`);
-      } else {
-        sentCount += 1;
-        await prisma.writerApplication.update({
-          where: { id: row.id },
-          data: {
-            reminderSentAt: new Date(),
-            reminderCount: { increment: 1 },
-          },
-        });
-      }
-
-      // Pace requests gently below Resend's default per-second rate cap.
-      await new Promise((resolve) => setTimeout(resolve, 550));
+      targets.push({ id: row.id, to: cleanEmail, subject, html, text });
     }
 
+    const { sentTargets, failedCount, errors } = await sendResendBatchChunked(
+      resend,
+      fromEmail,
+      targets
+    );
+
+    if (sentTargets.length > 0) {
+      await prisma.writerApplication.updateMany({
+        where: { id: { in: sentTargets.map((t) => t.id) } },
+        data: {
+          reminderSentAt: new Date(),
+          reminderCount: { increment: 1 },
+        },
+      });
+    }
+
+    const sentCount = sentTargets.length;
     revalidatePath('/innovations/writers/review');
 
     return {
@@ -2532,10 +2604,8 @@ export async function sendBulkOfficeHourInvites(
     const targetIso = (options.targetIso || OFFICE_HOUR_ISO).trim();
     const cooldown10m = Date.now() - 10 * 60 * 1000;
 
-    let sentCount = 0;
     let skippedCount = 0;
-    let failedCount = 0;
-    const errors: string[] = [];
+    const targets: BulkEmailTarget<{ isCompleted: boolean }>[] = [];
 
     for (const row of allRows) {
       const cleanEmail = (row.email || '').trim();
@@ -2569,14 +2639,9 @@ export async function sendBulkOfficeHourInvites(
 
       seenEmails.add(normEmail);
 
-      let token = row.draftToken;
-      if (!row.isCompleted && !token) {
-        token = crypto.randomBytes(16).toString('hex');
-        await prisma.writerApplication.update({
-          where: { id: row.id },
-          data: { draftToken: token },
-        });
-      }
+      const token = !row.isCompleted
+        ? await ensureDraftToken(row.id, row.draftToken)
+        : row.draftToken;
 
       const resumeUrl = !row.isCompleted
         ? `https://foodnerve.com/writers?resume=${encodeURIComponent(row.id)}&token=${encodeURIComponent(token || '')}`
@@ -2590,38 +2655,51 @@ export async function sendBulkOfficeHourInvites(
         recipientKey: row.id,
       });
 
-      const emailResult = await resend.emails.send({
-        from: fromEmail,
+      targets.push({
+        id: row.id,
         to: cleanEmail,
         subject,
         html,
         text,
+        meta: { isCompleted: row.isCompleted },
       });
-
-      if (emailResult.error) {
-        failedCount += 1;
-        errors.push(`${cleanEmail}: ${emailResult.error.message || 'Resend error'}`);
-      } else {
-        sentCount += 1;
-        if (row.isCompleted) {
-          await prisma.writerApplication.update({
-            where: { id: row.id },
-            data: { meetingInviteSentAt: new Date() },
-          });
-        } else {
-          await prisma.writerApplication.update({
-            where: { id: row.id },
-            data: {
-              reminderSentAt: new Date(),
-              reminderCount: { increment: 1 },
-            },
-          });
-        }
-      }
-
-      await new Promise((resolve) => setTimeout(resolve, 550));
     }
 
+    const { sentTargets, failedCount, errors } = await sendResendBatchChunked(
+      resend,
+      fromEmail,
+      targets
+    );
+
+    if (sentTargets.length > 0) {
+      const now = new Date();
+      const completedSentIds = sentTargets
+        .filter((t) => t.meta?.isCompleted)
+        .map((t) => t.id);
+      const draftSentIds = sentTargets
+        .filter((t) => !t.meta?.isCompleted)
+        .map((t) => t.id);
+
+      await Promise.all([
+        completedSentIds.length > 0
+          ? prisma.writerApplication.updateMany({
+              where: { id: { in: completedSentIds } },
+              data: { meetingInviteSentAt: now },
+            })
+          : Promise.resolve(),
+        draftSentIds.length > 0
+          ? prisma.writerApplication.updateMany({
+              where: { id: { in: draftSentIds } },
+              data: {
+                reminderSentAt: now,
+                reminderCount: { increment: 1 },
+              },
+            })
+          : Promise.resolve(),
+      ]);
+    }
+
+    const sentCount = sentTargets.length;
     revalidatePath('/innovations/writers/review');
 
     return {

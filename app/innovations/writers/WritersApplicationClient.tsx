@@ -555,6 +555,7 @@ export default function WritersApplicationClient({
     const saveInFlightRef = useRef(false);
     const pendingSaveRef = useRef(false);
     const submittedRef = useRef(false);
+    const debounceTimerRef = useRef<number | null>(null);
 
     useEffect(() => {
         submittedRef.current = Boolean(submittedApplicationId);
@@ -862,10 +863,16 @@ export default function WritersApplicationClient({
     // Debounced progressive auto-save whenever any form value or section page changes
     useEffect(() => {
         if (!hydratedRef.current || submittedApplicationId) return;
-        const timer = window.setTimeout(() => {
+        debounceTimerRef.current = window.setTimeout(() => {
+            debounceTimerRef.current = null;
             void flushDraftSave();
-        }, 800);
-        return () => window.clearTimeout(timer);
+        }, 4000);
+        return () => {
+            if (debounceTimerRef.current !== null) {
+                window.clearTimeout(debounceTimerRef.current);
+                debounceTimerRef.current = null;
+            }
+        };
     }, [
         page,
         roleTrack,
@@ -898,6 +905,19 @@ export default function WritersApplicationClient({
         submittedApplicationId,
         flushDraftSave,
     ]);
+
+    // Flush any pending debounced draft save when switching tabs/apps on mobile
+    useEffect(() => {
+        const handleVisibilityChange = () => {
+            if (document.visibilityState === 'hidden' && debounceTimerRef.current !== null) {
+                window.clearTimeout(debounceTimerRef.current);
+                debounceTimerRef.current = null;
+                void flushDraftSave();
+            }
+        };
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+    }, [flushDraftSave]);
 
     const personalWordCount = countWords(personalAntiAiText);
     const boyWordCount = countWords(boyStoryText);

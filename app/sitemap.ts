@@ -1,9 +1,52 @@
 import type { MetadataRoute } from 'next';
+import { unstable_cache } from 'next/cache';
 import { headers } from 'next/headers';
 import { prisma } from '@/lib/db/client';
 import { resolveDomainSeoContext } from '@/lib/seo/schema';
 
 export const dynamic = 'force-dynamic';
+
+const getCachedSitemapContents = unstable_cache(
+  async () => {
+    return prisma.learnContent.findMany({
+      where: {
+        status: { in: ['published', 'scheduled'] },
+      },
+      select: {
+        id: true,
+        slug: true,
+        type: true,
+        updatedAt: true,
+        createdAt: true,
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 2000,
+    });
+  },
+  ['sitemap-learn-content'],
+  { revalidate: 3600 }
+);
+
+const getCachedSitemapListings = unstable_cache(
+  async (isSociety: boolean) => {
+    return prisma.tradeListing.findMany({
+      where: isSociety
+        ? { status: 'active' }
+        : {
+            status: 'active',
+            category: { in: ['jobs', 'job', 'volunteer', 'internship', 'internships'] },
+          },
+      select: {
+        id: true,
+        postedAt: true,
+      },
+      orderBy: { postedAt: 'desc' },
+      take: 1000,
+    });
+  },
+  ['sitemap-trade-listings'],
+  { revalidate: 3600 }
+);
 
 export default async function sitemap(customHost?: string): Promise<MetadataRoute.Sitemap> {
   let host = customHost || null;
@@ -203,28 +246,16 @@ export default async function sitemap(customHost?: string): Promise<MetadataRout
   // 3. Published & Scheduled Learn Content (Articles, Livestreams, Reports, Classes)
   let contentRoutes: MetadataRoute.Sitemap = [];
   try {
-    const contents = await prisma.learnContent.findMany({
-      where: {
-        status: { in: ['published', 'scheduled'] },
-      },
-      select: {
-        id: true,
-        slug: true,
-        type: true,
-        updatedAt: true,
-        createdAt: true,
-      },
-      orderBy: { updatedAt: 'desc' },
-      take: 2000,
-    });
+    const contents = await getCachedSitemapContents();
 
     contentRoutes = contents.map((item) => {
       const canonicalPath = item.type === 'livestream'
         ? `/learn/livestream/${item.id}`
         : `/learn/${item.type}/${item.slug || item.id}`;
+      const lastModified = item.updatedAt || item.createdAt;
       return {
         url: `${ctx.baseUrl}${canonicalPath}`,
-        lastModified: item.updatedAt || item.createdAt || now,
+        lastModified: lastModified ? new Date(lastModified) : now,
         changeFrequency: item.type === 'livestream' ? 'daily' : 'weekly',
         priority: 0.8,
       };
@@ -236,46 +267,15 @@ export default async function sitemap(customHost?: string): Promise<MetadataRout
   // 4. Active Trade / Opportunity Listings
   let tradeRoutes: MetadataRoute.Sitemap = [];
   try {
-    if (ctx.isSociety) {
-      const listings = await prisma.tradeListing.findMany({
-        where: {
-          status: 'active',
-        },
-        select: {
-          id: true,
-          postedAt: true,
-        },
-        orderBy: { postedAt: 'desc' },
-        take: 1000,
-      });
+    const listings = await getCachedSitemapListings(ctx.isSociety);
+    const routePrefix = ctx.isSociety ? '/trade' : '/careers';
 
-      tradeRoutes = listings.map((l) => ({
-        url: `${ctx.baseUrl}/trade/${l.id}`,
-        lastModified: l.postedAt || now,
-        changeFrequency: 'weekly',
-        priority: 0.7,
-      }));
-    } else {
-      const listings = await prisma.tradeListing.findMany({
-        where: {
-          status: 'active',
-          category: { in: ['jobs', 'job', 'volunteer', 'internship', 'internships'] },
-        },
-        select: {
-          id: true,
-          postedAt: true,
-        },
-        orderBy: { postedAt: 'desc' },
-        take: 1000,
-      });
-
-      tradeRoutes = listings.map((l) => ({
-        url: `${ctx.baseUrl}/careers/${l.id}`,
-        lastModified: l.postedAt || now,
-        changeFrequency: 'weekly',
-        priority: 0.7,
-      }));
-    }
+    tradeRoutes = listings.map((l) => ({
+      url: `${ctx.baseUrl}${routePrefix}/${l.id}`,
+      lastModified: l.postedAt ? new Date(l.postedAt) : now,
+      changeFrequency: 'weekly',
+      priority: 0.7,
+    }));
   } catch (err) {
     console.error('Error generating sitemap trade/career routes:', err);
   }

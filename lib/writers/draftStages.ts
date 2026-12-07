@@ -17,18 +17,17 @@ export const OFFICE_HOUR_COUNTDOWN_LABEL = 'FOODNERVE OFFICE HOUR · TUE, DEC 8 
 export const OFFICE_HOUR_COUNTDOWN_FOOTER = 'Live countdown at open • Tuesday, Dec 8 • 7:00 PM (Lagos / WAT)';
 
 /**
- * Returns the cache-busted live countdown banner image URL for emails.
+ * Returns the live countdown banner image URL for emails (shared across recipients for Edge caching).
  */
 export function buildCountdownImageUrl(
   targetIso: string = DEFAULT_MEETING_ISO,
-  recipientKey?: string,
+  _recipientKey?: string,
   label?: string,
   footer?: string,
 ): string {
   const cleanTarget = (targetIso || DEFAULT_MEETING_ISO).trim();
   const params = new URLSearchParams();
   params.set('target', cleanTarget);
-  if (recipientKey?.trim()) params.set('r', recipientKey.trim());
   if (label?.trim()) params.set('label', label.trim());
   if (footer?.trim()) params.set('footer', footer.trim());
   return `https://foodnerve.com/api/writers/countdown?${params.toString()}`;

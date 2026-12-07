@@ -68,7 +68,7 @@ export async function GET(req: NextRequest) {
                 paddingLeft: '32px',
               }}
             >
-              "{blockText.length > 250 ? blockText.substring(0, 250) + '...' : blockText}"
+              &quot;{blockText.length > 250 ? blockText.substring(0, 250) + '...' : blockText}&quot;
             </span>
           </div>
 
@@ -123,6 +123,9 @@ export async function GET(req: NextRequest) {
       {
         width: 1080,
         height: 1080,
+        headers: {
+          'Cache-Control': 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400',
+        },
       }
     );
   } catch (e: any) {

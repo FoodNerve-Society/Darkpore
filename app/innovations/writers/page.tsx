@@ -1,8 +1,15 @@
 import type { Metadata } from 'next';
+import { unstable_cache } from 'next/cache';
 import WritersApplicationClient from './WritersApplicationClient';
 import { getWritersLiveStatus } from '@/lib/actions/writers';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 60;
+
+const getCachedWritersLiveStatus = unstable_cache(
+    () => getWritersLiveStatus(),
+    ['writers-live-status'],
+    { revalidate: 60 }
+);
 
 export const metadata: Metadata = {
     title: 'Get Paid to Write (Batch 3) | FoodNerve',
@@ -34,6 +41,6 @@ export const metadata: Metadata = {
 };
 
 export default async function WritersPage() {
-    const liveStatus = await getWritersLiveStatus();
+    const liveStatus = await getCachedWritersLiveStatus();
     return <WritersApplicationClient liveStatus={liveStatus} />;
 }

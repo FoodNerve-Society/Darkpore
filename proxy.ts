@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
 export default function middleware(request: NextRequest) {
-  console.log('MIDDLEWARE:', request.nextUrl.pathname);
   const url = request.nextUrl;
   const hostHeader = request.headers.get('host') || '';
   const hostname = hostHeader.split(':')[0]; // Strip port for cleaner logic

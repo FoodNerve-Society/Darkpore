@@ -85,7 +85,8 @@ PART 2: ACTIVE INFRASTRUCTURE VENTURES (DEAL ROOM BLUEPRINTS)
       status: 200,
       headers: {
         'Content-Type': 'text/plain; charset=utf-8',
-        'Cache-Control': 'public, max-age=3600, s-maxage=3600',
+        'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400',
+        'Vary': 'Host',
       },
     });
   }
@@ -200,7 +201,8 @@ ${livestreamsDump}
     status: 200,
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
-      'Cache-Control': 'public, max-age=3600, s-maxage=3600',
+      'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400',
+      'Vary': 'Host',
     },
   });
 }

@@ -714,53 +714,84 @@ export default function WritersReviewClient() {
     return () => window.clearTimeout(timer);
   }, [unlockedPasscode, filters, activeTab, fetchAdminData]);
 
-  // Live background browser notification check every 25s while Review Desk is open with Alerts On
+  // Live background browser notification check every 2m while Review Desk is open with Alerts On
   useEffect(() => {
     if (!unlockedPasscode || !browserAlertsEnabled) return;
 
-    const intervalId = window.setInterval(async () => {
-      const res = await getWriterApplicationsAdmin(
-        unlockedPasscode,
-        { completion: 'completed' },
-        reviewerName
-      );
-      if (!res.authorized) return;
+    let lastCheckAt = 0;
+    let checkInFlight = false;
 
-      if (seenCompletedIdsRef.current === null) {
-        seenCompletedIdsRef.current = new Set(res.applications.map((a) => a.id));
-        return;
-      }
+    const checkNewApplications = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (checkInFlight) return;
+      checkInFlight = true;
+      lastCheckAt = Date.now();
 
-      const newlyArrived = res.applications.filter(
-        (a) => !seenCompletedIdsRef.current?.has(a.id)
-      );
+      try {
+        const res = await getWriterApplicationsAdmin(
+          unlockedPasscode,
+          { completion: 'completed' },
+          reviewerName
+        );
+        if (!res.authorized) return;
 
-      if (newlyArrived.length > 0) {
-        newlyArrived.forEach((a) => seenCompletedIdsRef.current?.add(a.id));
-        playNotificationChime();
-
-        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-          newlyArrived.slice(0, 3).forEach((app) => {
-            const notif = new Notification('New FoodNerve Writer Application', {
-              body: `${app.fullName || 'Applicant'} (${app.university || 'Batch 3'}) just submitted.`,
-              tag: app.id,
-            });
-            notif.onclick = () => {
-              window.focus();
-              setActiveTab('pipeline');
-              selectedIdRef.current = app.id;
-              setSelectedId(app.id);
-              syncDraftControls(app);
-              notif.close();
-            };
-          });
+        if (seenCompletedIdsRef.current === null) {
+          seenCompletedIdsRef.current = new Set(res.applications.map((a) => a.id));
+          return;
         }
 
-        fetchAdminData(unlockedPasscode, filtersRef.current, false, activeTabRef.current);
-      }
-    }, 25000);
+        const newlyArrived = res.applications.filter(
+          (a) => !seenCompletedIdsRef.current?.has(a.id)
+        );
 
-    return () => window.clearInterval(intervalId);
+        if (newlyArrived.length > 0) {
+          newlyArrived.forEach((a) => seenCompletedIdsRef.current?.add(a.id));
+          playNotificationChime();
+
+          if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            newlyArrived.slice(0, 3).forEach((app) => {
+              const notif = new Notification('New FoodNerve Writer Application', {
+                body: `${app.fullName || 'Applicant'} (${app.university || 'Batch 3'}) just submitted.`,
+                tag: app.id,
+              });
+              notif.onclick = () => {
+                window.focus();
+                setActiveTab('pipeline');
+                selectedIdRef.current = app.id;
+                setSelectedId(app.id);
+                syncDraftControls(app);
+                notif.close();
+              };
+            });
+          }
+
+          fetchAdminData(unlockedPasscode, filtersRef.current, false, activeTabRef.current);
+        }
+      } finally {
+        checkInFlight = false;
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      void checkNewApplications();
+    }, 120000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastCheckAt < 10000) return;
+      void checkNewApplications();
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
+    return () => {
+      window.clearInterval(intervalId);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
+    };
   }, [unlockedPasscode, browserAlertsEnabled, reviewerName, fetchAdminData, syncDraftControls]);
 
   const handleToggleBrowserAlerts = async () => {
