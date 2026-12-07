@@ -4,7 +4,9 @@ import { NextRequest } from 'next/server';
 export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
 
-const DEFAULT_TARGET_ISO = '2026-12-06T18:00:00+01:00';
+const DEFAULT_TARGET_ISO = '2026-12-08T19:00:00+01:00';
+const DEFAULT_HEADER_LABEL = 'FOODNERVE OFFICE HOUR · TUE, DEC 8 · 7:00 PM WAT';
+const DEFAULT_FOOTER_LABEL = 'Live countdown at open • Tuesday, Dec 8 • 7:00 PM (Lagos / WAT)';
 
 function padTwo(value: number): string {
   return String(Math.max(0, Math.floor(value))).padStart(2, '0');
@@ -13,6 +15,8 @@ function padTwo(value: number): string {
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const rawTarget = (searchParams.get('target') || DEFAULT_TARGET_ISO).trim();
+  const headerLabel = (searchParams.get('label') || DEFAULT_HEADER_LABEL).trim().slice(0, 64);
+  const footerLabel = (searchParams.get('footer') || DEFAULT_FOOTER_LABEL).trim().slice(0, 84);
   const parsedMs = Date.parse(rawTarget);
   const targetMs = Number.isFinite(parsedMs) ? parsedMs : Date.parse(DEFAULT_TARGET_ISO);
   const diffMs = targetMs - Date.now();
@@ -74,7 +78,7 @@ export async function GET(req: NextRequest) {
               color: '#F5C451',
             }}
           >
-            MEETING IS TODAY · 6:00 PM WAT
+            {headerLabel}
           </span>
           <span
             style={{
@@ -203,7 +207,7 @@ export async function GET(req: NextRequest) {
           }}
         >
           <span style={{ fontSize: '11px', color: '#D1FAE5' }}>
-            Live countdown at open • Sunday, Dec 6 • 6:00 PM (Lagos / WAT)
+            {footerLabel}
           </span>
           <span style={{ fontSize: '11px', color: '#6EE7B7', fontWeight: 700 }}>
             foodnerve.com

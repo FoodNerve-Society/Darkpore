@@ -5,9 +5,16 @@ export type DraftDropOffStage =
   | 'page2_prompt'
   | 'page1_profile';
 
-export const DEFAULT_MEETING_LINK = 'https://meet.google.com/gyb-fhhu-atx';
+export const DEFAULT_MEETING_LINK = 'https://meet.google.com/deb-vvwz-pxi';
 export const DEFAULT_MEETING_TIME_LABEL = 'Today, Sunday, December 6 at 6:00 PM (WAT)';
 export const DEFAULT_MEETING_ISO = '2026-12-06T18:00:00+01:00';
+
+export const OFFICE_HOUR_MEET_LINK = 'https://meet.google.com/deb-vvwz-pxi';
+export const OFFICE_HOUR_TIME_LABEL = 'Tomorrow, Tuesday, December 8 · 7:00 – 8:00 PM (WAT)';
+export const OFFICE_HOUR_ISO = '2026-12-08T19:00:00+01:00';
+export const OFFICE_HOUR_END_ISO = '2026-12-08T20:00:00+01:00';
+export const OFFICE_HOUR_COUNTDOWN_LABEL = 'FOODNERVE OFFICE HOUR · TUE, DEC 8 · 7:00 PM WAT';
+export const OFFICE_HOUR_COUNTDOWN_FOOTER = 'Live countdown at open • Tuesday, Dec 8 • 7:00 PM (Lagos / WAT)';
 
 /**
  * Returns the cache-busted live countdown banner image URL for emails.
@@ -15,21 +22,28 @@ export const DEFAULT_MEETING_ISO = '2026-12-06T18:00:00+01:00';
 export function buildCountdownImageUrl(
   targetIso: string = DEFAULT_MEETING_ISO,
   recipientKey?: string,
+  label?: string,
+  footer?: string,
 ): string {
   const cleanTarget = (targetIso || DEFAULT_MEETING_ISO).trim();
-  const base = `https://foodnerve.com/api/writers/countdown?target=${encodeURIComponent(cleanTarget)}`;
-  return recipientKey?.trim()
-    ? `${base}&r=${encodeURIComponent(recipientKey.trim())}`
-    : base;
+  const params = new URLSearchParams();
+  params.set('target', cleanTarget);
+  if (recipientKey?.trim()) params.set('r', recipientKey.trim());
+  if (label?.trim()) params.set('label', label.trim());
+  if (footer?.trim()) params.set('footer', footer.trim());
+  return `https://foodnerve.com/api/writers/countdown?${params.toString()}`;
 }
 
 function renderCountdownImgHtml(
   targetIso: string = DEFAULT_MEETING_ISO,
   recipientKey?: string,
+  label?: string,
+  footer?: string,
 ): string {
-  const safeSrc = escapeHtml(buildCountdownImageUrl(targetIso, recipientKey));
+  const safeSrc = escapeHtml(buildCountdownImageUrl(targetIso, recipientKey, label, footer));
+  const safeAlt = escapeHtml(label?.trim() || 'Live countdown to our FoodNerve call');
   return `<div style="margin: 0 0 18px;">
-    <img src="${safeSrc}" width="528" alt="Live countdown to today's 6:00 PM WAT meeting" style="display: block; width: 100%; max-width: 528px; height: auto; border-radius: 10px; border: 1px solid #0B221D;" />
+    <img src="${safeSrc}" width="528" alt="${safeAlt}" style="display: block; width: 100%; max-width: 528px; height: auto; border-radius: 10px; border: 1px solid #0B221D;" />
   </div>`;
 }
 
@@ -779,4 +793,288 @@ export function buildStageWhatsAppMessage(
         careFooter,
       ].join('\n');
   }
+}
+
+export type OfficeHourGenderFilter = 'all' | 'male' | 'female';
+
+export interface OfficeHourFilterOptions {
+  includeDrafts: boolean;
+  includeSilentCompleted: boolean;
+  genderFilter: OfficeHourGenderFilter;
+  lagosOgunOnly: boolean;
+  adults18to26Only: boolean;
+}
+
+const LAGOS_OGUN_UNI_REGEX =
+  /unilag|lagos|lasu|lasustech|yaba|yabatech|oou|onabanjo|covenant|babcock|pan-atlantic|caleb|redeemer|funaab|abeokuta/i;
+
+export function isLagosOgunUniversity(university?: string | null): boolean {
+  return LAGOS_OGUN_UNI_REGEX.test((university || '').trim());
+}
+
+export function computeAgeFromDob(dateOfBirth?: string | null, refDate: Date = new Date()): number | null {
+  const raw = (dateOfBirth || '').trim();
+  if (!raw) return null;
+  const birth = new Date(raw);
+  if (Number.isNaN(birth.getTime())) return null;
+  let age = refDate.getFullYear() - birth.getFullYear();
+  const monthDiff = refDate.getMonth() - birth.getMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && refDate.getDate() < birth.getDate())) {
+    age -= 1;
+  }
+  return age > 10 && age < 90 ? age : null;
+}
+
+const EXCLUDED_SILENT_STATUSES = new Set(['on_site', 'retained', 'rejected', 'shortlisted']);
+
+export function matchesOfficeHourFilter(
+  row: {
+    isCompleted?: boolean;
+    status?: string | null;
+    gender?: string | null;
+    university?: string | null;
+    dateOfBirth?: string | null;
+    email?: string | null;
+  },
+  opts: OfficeHourFilterOptions,
+): boolean {
+  const email = (row.email || '').trim();
+  if (!email || !email.includes('@')) return false;
+
+  if (row.isCompleted) {
+    if (!opts.includeSilentCompleted) return false;
+    const st = (row.status || '').trim().toLowerCase();
+    if (EXCLUDED_SILENT_STATUSES.has(st)) return false;
+  } else if (!opts.includeDrafts) {
+    return false;
+  }
+
+  if (opts.genderFilter !== 'all') {
+    const g = (row.gender || '').trim().toLowerCase();
+    if (opts.genderFilter === 'male' && !g.startsWith('m')) return false;
+    if (opts.genderFilter === 'female' && !g.startsWith('f')) return false;
+  }
+
+  if (opts.lagosOgunOnly && !isLagosOgunUniversity(row.university)) {
+    return false;
+  }
+
+  if (opts.adults18to26Only) {
+    const age = computeAgeFromDob(row.dateOfBirth);
+    if (age === null || age < 18 || age > 26) return false;
+  }
+
+  return true;
+}
+
+function toGCalUtcTimestamp(iso: string, fallbackIso: string): string {
+  const ms = Date.parse(iso);
+  const date = Number.isFinite(ms) ? new Date(ms) : new Date(fallbackIso);
+  return date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+}
+
+export function buildGoogleCalendarUrl(params?: {
+  title?: string;
+  startIso?: string;
+  endIso?: string;
+  meetingLink?: string;
+  details?: string;
+}): string {
+  const title = (params?.title || 'FoodNerve Office Hour (Writers Cohort Q&A)').trim();
+  const startUtc = toGCalUtcTimestamp(params?.startIso || OFFICE_HOUR_ISO, OFFICE_HOUR_ISO);
+  const endUtc = toGCalUtcTimestamp(params?.endIso || OFFICE_HOUR_END_ISO, OFFICE_HOUR_END_ISO);
+  const meetingLink = (params?.meetingLink || OFFICE_HOUR_MEET_LINK).trim();
+  const details = (
+    params?.details ||
+    `Open Q&A with Raphael & Dr. Adefolami for FoodNerve Batch 3 Writers.\nJoin on Google Meet: ${meetingLink}`
+  ).trim();
+
+  const qs = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: title,
+    dates: `${startUtc}/${endUtc}`,
+    location: meetingLink,
+    details,
+  });
+  return `https://calendar.google.com/calendar/render?${qs.toString()}`;
+}
+
+/**
+ * Generates the stage-aware FoodNerve Office Hour Q&A email (with live countdown + Google Calendar button).
+ */
+export function buildOfficeHourEmail(
+  input: DraftStageInput & { isCompleted?: boolean },
+  resumeUrl: string,
+  options?: {
+    meetingLink?: string;
+    meetingTime?: string;
+    targetIso?: string;
+    endIso?: string;
+    recipientKey?: string;
+  },
+): { subject: string; html: string; text: string } {
+  const firstName = getFirstName(input.fullName);
+  const safeName = escapeHtml(firstName);
+  const isCompleted = Boolean(input.isCompleted);
+  const stageInfo = classifyDraftDropOff(input);
+  const meetingLink = (options?.meetingLink || OFFICE_HOUR_MEET_LINK).trim();
+  const safeLink = escapeHtml(meetingLink);
+  const meetingTime = (options?.meetingTime || OFFICE_HOUR_TIME_LABEL).trim();
+  const safeMeetingTime = escapeHtml(meetingTime);
+  const targetIso = (options?.targetIso || OFFICE_HOUR_ISO).trim();
+  const computedEndIso =
+    options?.endIso ||
+    (targetIso === OFFICE_HOUR_ISO
+      ? OFFICE_HOUR_END_ISO
+      : new Date(Date.parse(targetIso) + 60 * 60 * 1000).toISOString());
+  const calendarUrl = buildGoogleCalendarUrl({
+    startIso: targetIso,
+    endIso: computedEndIso,
+    meetingLink,
+  });
+  const safeCalendarUrl = escapeHtml(calendarUrl);
+  const safeResumeUrl = escapeHtml(resumeUrl);
+
+  const subject = isCompleted
+    ? 'FoodNerve Writers Office Hour tomorrow at 7:00 PM — join live Q&A'
+    : 'Got a question before finishing? Join our FoodNerve Office Hour tomorrow at 7:00 PM';
+
+  let stageLeadHtml = '';
+  let stageLeadText = '';
+
+  if (isCompleted) {
+    stageLeadHtml =
+      'You already finished your FoodNerve Batch 3 application. If you missed Sunday&rsquo;s call or still have questions before picking a start date, come join us live tomorrow.';
+    stageLeadText =
+      "You already finished your FoodNerve Batch 3 application. If you missed Sunday's call or still have questions before picking a start date, come join us live tomorrow.";
+  } else if (stageInfo.stage === 'video_stuck' || stageInfo.stage === 'proof_stuck') {
+    stageLeadHtml =
+      'You already wrote your story on our form. Come ask any question tomorrow at 7:00 PM &mdash; you can even do the short 60-second voice check live on the call.';
+    stageLeadText =
+      'You already wrote your story on our form. Come ask any question tomorrow at 7:00 PM — you can even do the short 60-second voice check live on the call.';
+  } else if (stageInfo.stage === 'page3_writing') {
+    stageLeadHtml =
+      'We saw you reached Step 3 and paused. Come ask how the short story prompt works &mdash; once it clicks, it takes five minutes.';
+    stageLeadText =
+      'We saw you reached Step 3 and paused. Come ask how the short story prompt works — once it clicks, it takes five minutes.';
+  } else {
+    stageLeadHtml =
+      'We saw you started applying and paused around the schedule or flat step. Come ask us anything live tomorrow before you decide.';
+    stageLeadText =
+      'We saw you started applying and paused around the schedule or flat step. Come ask us anything live tomorrow before you decide.';
+  }
+
+  const countdownBanner = renderCountdownImgHtml(
+    targetIso,
+    options?.recipientKey,
+    OFFICE_HOUR_COUNTDOWN_LABEL,
+    OFFICE_HOUR_COUNTDOWN_FOOTER,
+  );
+
+  const html = `<!DOCTYPE html>
+<html>
+  <body style="margin: 0; padding: 24px 12px; background-color: #F6F4EF; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #111827;">
+    <div style="max-width: 580px; margin: 0 auto; background: #FFFFFF; border: 1px solid #E2DDD2; border-radius: 14px; overflow: hidden;">
+      <div style="padding: 22px 26px; background: #0B221D; color: #FFFFFF;">
+        <div style="font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #F5C451; font-weight: 700; margin-bottom: 6px;">
+          FoodNerve Office Hour &bull; Open Q&amp;A Call
+        </div>
+        <h1 style="margin: 0; font-size: 20px; line-height: 1.3; font-weight: 700; color: #FFFFFF;">
+          Bring your questions tomorrow at 7:00 PM (WAT)
+        </h1>
+      </div>
+      <div style="padding: 24px 26px;">
+        ${countdownBanner}
+        <p style="margin: 0 0 14px; font-size: 15px; line-height: 1.65; color: #374151;">
+          Hi ${safeName},
+        </p>
+        <p style="margin: 0 0 14px; font-size: 15px; line-height: 1.65; color: #374151;">
+          ${stageLeadHtml}
+        </p>
+        <div style="margin: 16px 0; padding: 14px 16px; border-radius: 10px; background: #F0FDF4; border: 1px solid #BBF7D0; font-size: 14px; line-height: 1.6; color: #14532D;">
+          <p style="margin: 0 0 8px;"><strong>1. Weekends count toward the 5 days:</strong> You work 5 days a week and get 2 days off. Your 5 days can include Saturday and Sunday around lectures.</p>
+          <p style="margin: 0 0 8px;"><strong>2. Real Day-1 updates from Ikorodu:</strong> Our Batch 3 Writers&rsquo; Flat opens tomorrow morning (₦25,000/week, ₦0 rent, solar power, Starlink, laptops &amp; paid AI). We&rsquo;ll answer safety and parent questions live &mdash; parents are welcome to listen in.</p>
+          <p style="margin: 0;"><strong>3. Upcoming start dates:</strong> Seats are open for late this week, Tuesday Dec 15, and Dec 20. (To lock a seat, you still finish your saved form after the Q&amp;A.)</p>
+        </div>
+        <div style="margin: 16px 0; padding: 12px 16px; border-radius: 10px; background: #F8FAFC; border: 1px solid #E2E8F0; font-size: 14px; line-height: 1.6; color: #0F172A;">
+          <strong>When:</strong> ${safeMeetingTime}<br/>
+          <strong>Google Meet link:</strong> <a href="${safeLink}" style="color: #0B221D; word-break: break-all;">${safeLink}</a>
+        </div>
+        <div style="margin: 20px 0 14px;">
+          <a href="${safeLink}" style="display: inline-block; background: #0B221D; color: #FFFFFF; text-decoration: none; font-weight: 700; font-size: 14px; padding: 12px 20px; border-radius: 8px; margin-right: 10px; margin-bottom: 8px;">
+            Join Tuesday 7:00 PM Office Hour
+          </a>
+          <a href="${safeCalendarUrl}" style="display: inline-block; background: #F0FDF4; color: #064E3B; border: 1.5px solid #BBF7D0; text-decoration: none; font-weight: 700; font-size: 14px; padding: 10px 18px; border-radius: 8px; margin-bottom: 8px;">
+            Add to Google Calendar
+          </a>
+        </div>
+        ${
+          !isCompleted
+            ? `<p style="margin: 0 0 14px; font-size: 13.5px; line-height: 1.55; color: #374151;">
+                Ready now? <a href="${safeResumeUrl}" style="color: #064E3B; font-weight: 700;">Finish your saved form right here</a>.
+              </p>`
+            : ''
+        }
+        <hr style="border: 0; border-top: 1px solid #E5E7EB; margin: 18px 0;" />
+        <p style="margin: 0; font-size: 13px; line-height: 1.55; color: #6B7280;">
+          Want to ask early? Reply here or WhatsApp Raphael at <strong>+234 905 073 7183</strong>.<br/>
+          &mdash; Raphael &amp; Dr. Adefolami, FoodNerve
+        </p>
+      </div>
+    </div>
+  </body>
+</html>`;
+
+  const text = [
+    `Hi ${firstName},`,
+    '',
+    stageLeadText,
+    '',
+    'Three quick things to know before you join:',
+    '1. Weekends count toward the 5 days (e.g., Sat & Sun + 3 weekdays around lectures, plus 2 days off).',
+    "2. Our Liadi, Ikorodu Writers' Flat opens tomorrow morning (₦25,000/week, ₦0 rent, 24/7 solar, Starlink, laptops & paid AI). Parents are welcome to listen in.",
+    '3. Seats are open for late this week, Tuesday Dec 15, and Dec 20. Anyone who wants a seat still completes the saved form after the Q&A.',
+    '',
+    `When: ${meetingTime}`,
+    `Google Meet: ${meetingLink}`,
+    `Add to Google Calendar: ${calendarUrl}`,
+    ...(!isCompleted ? ['', `Or finish your saved form here: ${resumeUrl}`] : []),
+    '',
+    'Questions before then? WhatsApp +234 905 073 7183.',
+    '— Raphael & Dr. Adefolami, FoodNerve',
+  ].join('\n');
+
+  return { subject, html, text };
+}
+
+/**
+ * Generates a warm Grade 5 WhatsApp invite for the Tuesday 7 PM Office Hour call.
+ */
+export function buildOfficeHourWhatsApp(
+  input: DraftStageInput & { isCompleted?: boolean },
+  resumeUrl: string,
+  options?: {
+    meetingLink?: string;
+    meetingTime?: string;
+  },
+): string {
+  const firstName = getFirstName(input.fullName);
+  const meetingLink = (options?.meetingLink || OFFICE_HOUR_MEET_LINK).trim();
+  const meetingTime = (options?.meetingTime || OFFICE_HOUR_TIME_LABEL).trim();
+  const isCompleted = Boolean(input.isCompleted);
+
+  return [
+    `Hi ${firstName}, it's Raphael from FoodNerve!`,
+    '',
+    isCompleted
+      ? `We're holding a quick FoodNerve Office Hour ${meetingTime} for anyone who couldn't make Sunday's call or still has questions before locking in a start date.`
+      : `We saw you paused partway through your Batch 3 Writer form and we're hosting an open FoodNerve Office Hour ${meetingTime} so you can ask whatever stopped you.`,
+    '',
+    'Good to know upfront: weekends (Sat & Sun) count toward the 5 days, laptops + paid AI are provided in our Ikorodu flat (₦25k/week), and parents are welcome to listen in.',
+    '',
+    `Google Meet link: ${meetingLink}`,
+    ...(!isCompleted ? ['', `Your saved form link (still needed to lock a seat): ${resumeUrl}`] : []),
+    '',
+    'Reply "In" if you might hop on tomorrow!',
+  ].join('\n');
 }

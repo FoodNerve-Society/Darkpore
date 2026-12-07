@@ -1988,6 +1988,7 @@ export default function WritersApplicationClient({
 
                                         <QuestionCard
                                             title="How long do you plan to work with us?"
+                                            helper="5 work days/week + 2 days off. Weekends count (e.g., Sat & Sun + 3 weekdays around lectures)."
                                             filled={Boolean(plannedDuration)}
                                         >
                                             <PremiumDropdown
@@ -2007,6 +2008,7 @@ export default function WritersApplicationClient({
 
                                         <QuestionCard
                                             title="Are you able to live with a flatmate?"
+                                            helper="Shared flat in Liadi, Ikorodu (₦0 rent, 24/7 solar, Starlink Wi-Fi, laptops & paid AI provided)."
                                             filled={Boolean(flatmateOption)}
                                         >
                                             <PremiumDropdown
@@ -2026,7 +2028,7 @@ export default function WritersApplicationClient({
 
                                         <QuestionCard
                                             title="Tell us about one boy or young man you grew up with whose life turned out completely differently from what everyone expected — what changed his path?"
-                                            helper="Use a first name or nickname and one specific moment you witnessed yourself."
+                                            helper="Write 2–4 plain sentences with a first name or nickname (e.g., 'My classmate Tunde topped math in SS2, then dropped out in 200L after...')."
                                             filled={boyWordCount >= 15}
                                             rightMeta={
                                                 <Typography sx={{ fontSize: '0.8rem', color: MUTED, flexShrink: 0 }}>

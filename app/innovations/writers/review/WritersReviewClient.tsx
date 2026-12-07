@@ -73,6 +73,7 @@ import {
   sendBulkCompletedMeetingInvites,
   sendBulkCompletedTodayCorrectionEmails,
   sendBulkIncompleteTodayCorrectionEmails,
+  sendBulkOfficeHourInvites,
   sendBulkWriterDraftReminders,
   sendWriterDraftReminderEmail,
   sendWriterMeetingInviteEmail,
@@ -89,15 +90,23 @@ import {
   buildCompletedTodayCorrectionEmail,
   buildCompletedTodayCorrectionWhatsApp,
   buildIncompleteTodayCorrectionEmail,
+  buildOfficeHourEmail,
+  buildOfficeHourWhatsApp,
   buildOverqualifiedRejectionCopy,
   buildStageWhatsAppMessage,
   classifyDraftDropOff,
   DEFAULT_MEETING_ISO,
   DEFAULT_MEETING_LINK,
   DEFAULT_MEETING_TIME_LABEL,
+  matchesOfficeHourFilter,
+  OFFICE_HOUR_END_ISO,
+  OFFICE_HOUR_ISO,
+  OFFICE_HOUR_MEET_LINK,
+  OFFICE_HOUR_TIME_LABEL,
   renderMeetingInviteHtml,
   type CompletedInviteMode,
   type DraftStageInfo,
+  type OfficeHourGenderFilter,
 } from '@/lib/writers/draftStages';
 
 const FONT_DISPLAY = 'var(--font-sora), var(--font-dosis), sans-serif';
@@ -596,8 +605,19 @@ export default function WritersReviewClient() {
   const [bulkIncompleteCorrecting, setBulkIncompleteCorrecting] = useState(false);
   const [samplePreviewOpen, setSamplePreviewOpen] = useState(false);
   const [samplePreviewTab, setSamplePreviewTab] = useState<
-    'completed_correction' | 'incomplete_correction' | 'completed_standard' | 'completed_ai'
-  >('completed_correction');
+    'office_hour' | 'completed_correction' | 'incomplete_correction' | 'completed_standard' | 'completed_ai'
+  >('office_hour');
+  const [officeHourLink, setOfficeHourLink] = useState(OFFICE_HOUR_MEET_LINK);
+  const [officeHourTime, setOfficeHourTime] = useState(OFFICE_HOUR_TIME_LABEL);
+  const [officeHourGender, setOfficeHourGender] = useState<OfficeHourGenderFilter>('all');
+  const [officeHourLagosOnly, setOfficeHourLagosOnly] = useState(true);
+  const [officeHourAdultsOnly, setOfficeHourAdultsOnly] = useState(true);
+  const [officeHourIncludeSilentCompleted, setOfficeHourIncludeSilentCompleted] = useState(false);
+  const [sendingOfficeHour, setSendingOfficeHour] = useState(false);
+  const [officeHourFeedback, setOfficeHourFeedback] = useState<{
+    type: 'success' | 'info' | 'error';
+    text: string;
+  } | null>(null);
   const [skipAiFlaggedInBulk, setSkipAiFlaggedInBulk] = useState(true);
   const [bulkCompletedFeedback, setBulkCompletedFeedback] = useState<{
     type: 'success' | 'info' | 'error';
@@ -989,6 +1009,33 @@ export default function WritersReviewClient() {
     }
   }, [applications, activeTab, readinessBucket, referenceDayMs]);
 
+  const officeHourMatchingCount = useMemo(() => {
+    const seen = new Set<string>();
+    const opts = {
+      includeDrafts: true,
+      includeSilentCompleted: officeHourIncludeSilentCompleted,
+      genderFilter: officeHourGender,
+      lagosOgunOnly: officeHourLagosOnly,
+      adults18to26Only: officeHourAdultsOnly,
+    };
+    let count = 0;
+    for (const app of applications) {
+      const email = (app.email || '').trim().toLowerCase();
+      if (!email || seen.has(email)) continue;
+      if (matchesOfficeHourFilter(app, opts)) {
+        seen.add(email);
+        count += 1;
+      }
+    }
+    return count;
+  }, [
+    applications,
+    officeHourIncludeSilentCompleted,
+    officeHourGender,
+    officeHourLagosOnly,
+    officeHourAdultsOnly,
+  ]);
+
   const handleSwitchInviteMode = (app: WriterApplicationRecord, mode: CompletedInviteMode) => {
     setInviteMode(mode);
     setInviteFeedback(null);
@@ -1203,6 +1250,42 @@ export default function WritersReviewClient() {
     }
   };
 
+  const handleSendOfficeHourInvites = async () => {
+    if (!unlockedPasscode) return;
+    setSendingOfficeHour(true);
+    setOfficeHourFeedback(null);
+
+    const res = await sendBulkOfficeHourInvites(unlockedPasscode, {
+      includeDrafts: true,
+      includeSilentCompleted: officeHourIncludeSilentCompleted,
+      genderFilter: officeHourGender,
+      lagosOgunOnly: officeHourLagosOnly,
+      adults18to26Only: officeHourAdultsOnly,
+      meetingLink: officeHourLink,
+      meetingTime: officeHourTime,
+      targetIso: OFFICE_HOUR_ISO,
+    });
+
+    setSendingOfficeHour(false);
+
+    if (!res.success && res.error) {
+      setOfficeHourFeedback({ type: 'error', text: res.error });
+      return;
+    }
+
+    const summaryText = `Sent ${res.sentCount} Office Hour email${res.sentCount === 1 ? '' : 's'} (skipped ${res.skippedCount}${
+      res.failedCount > 0 ? `, failed ${res.failedCount}` : ''
+    }).`;
+    setOfficeHourFeedback({
+      type: res.failedCount > 0 ? 'error' : res.sentCount > 0 ? 'success' : 'info',
+      text: res.errors.length > 0 ? `${summaryText} First error: ${res.errors[0]}` : summaryText,
+    });
+
+    if (res.sentCount > 0) {
+      fetchAdminData(unlockedPasscode, filters, false, activeTab);
+    }
+  };
+
   const samplePreviewContent = useMemo(() => {
     const sampleName = selectedApplicant?.fullName || 'Adaeze Okafor';
     const sampleResumeUrl =
@@ -1224,7 +1307,21 @@ export default function WritersReviewClient() {
     let html = '';
     let whatsapp = '';
 
-    if (samplePreviewTab === 'completed_correction') {
+    if (samplePreviewTab === 'office_hour') {
+      const email = buildOfficeHourEmail(selectedApplicant || sampleDraftInput, sampleResumeUrl, {
+        meetingLink: officeHourLink,
+        meetingTime: officeHourTime,
+        targetIso: OFFICE_HOUR_ISO,
+        endIso: OFFICE_HOUR_END_ISO,
+        recipientKey: 'preview',
+      });
+      subject = email.subject;
+      html = email.html;
+      whatsapp = buildOfficeHourWhatsApp(selectedApplicant || sampleDraftInput, sampleResumeUrl, {
+        meetingLink: officeHourLink,
+        meetingTime: officeHourTime,
+      });
+    } else if (samplePreviewTab === 'completed_correction') {
       const email = buildCompletedTodayCorrectionEmail({
         fullName: sampleName,
         meetingLink,
@@ -1285,7 +1382,7 @@ export default function WritersReviewClient() {
       html: html.replaceAll('https://foodnerve.com/api/writers/countdown', '/api/writers/countdown'),
       whatsapp,
     };
-  }, [samplePreviewTab, selectedApplicant, meetingLink, meetingTime]);
+  }, [samplePreviewTab, selectedApplicant, meetingLink, meetingTime, officeHourLink, officeHourTime]);
 
   const handleSendBulkReminders = async (scope: 'page3' | 'all_unreminded' | 'all_incomplete') => {
     if (!unlockedPasscode) return;
@@ -1547,30 +1644,59 @@ export default function WritersReviewClient() {
             </Box>
 
             {app.isCompleted ? (
-              <Button
-                component="a"
-                href={buildShortlistInviteLink(app, meetingTime, meetingLink)}
-                target="_blank"
-                rel="noopener noreferrer"
-                variant="contained"
-                startIcon={<MessageCircle size={16} />}
-                sx={{
-                  bgcolor: PALETTE.emerald,
-                  color: '#FFFFFF',
-                  fontFamily: FONT_BODY,
-                  fontWeight: 700,
-                  fontSize: '0.82rem',
-                  textTransform: 'none',
-                  borderRadius: '12px',
-                  px: 2,
-                  py: 1,
-                  whiteSpace: 'nowrap',
-                  boxShadow: '0 6px 18px rgba(5, 150, 105, 0.22)',
-                  '&:hover': { bgcolor: PALETTE.forest },
-                }}
-              >
-                1-Click WhatsApp Shortlist Invite
-              </Button>
+              <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+                <Button
+                  component="a"
+                  href={buildShortlistInviteLink(app, meetingTime, meetingLink)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  variant="contained"
+                  startIcon={<MessageCircle size={16} />}
+                  sx={{
+                    bgcolor: PALETTE.emerald,
+                    color: '#FFFFFF',
+                    fontFamily: FONT_BODY,
+                    fontWeight: 700,
+                    fontSize: '0.82rem',
+                    textTransform: 'none',
+                    borderRadius: '12px',
+                    px: 2,
+                    py: 1,
+                    whiteSpace: 'nowrap',
+                    boxShadow: '0 6px 18px rgba(5, 150, 105, 0.22)',
+                    '&:hover': { bgcolor: PALETTE.forest },
+                  }}
+                >
+                  1-Click WhatsApp Shortlist Invite
+                </Button>
+                {waDigits && (
+                  <Button
+                    component="a"
+                    href={`https://wa.me/${waDigits}?text=${encodeURIComponent(
+                      buildOfficeHourWhatsApp(app, app.resumeUrl || 'https://foodnerve.com/writers', {
+                        meetingLink: officeHourLink,
+                        meetingTime: officeHourTime,
+                      })
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    variant="outlined"
+                    startIcon={<Clock size={15} />}
+                    sx={{
+                      borderColor: PALETTE.emeraldBorder,
+                      borderWidth: '1.5px',
+                      color: PALETTE.forest,
+                      fontFamily: FONT_BODY,
+                      fontWeight: 700,
+                      fontSize: '0.82rem',
+                      textTransform: 'none',
+                      borderRadius: '12px',
+                    }}
+                  >
+                    WhatsApp Tue 7 PM Q&amp;A
+                  </Button>
+                )}
+              </Stack>
             ) : (
               <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
                 <Button
@@ -1601,28 +1727,55 @@ export default function WritersReviewClient() {
                       : 'Send Reminder Email'}
                 </Button>
                 {waDigits && (
-                  <Button
-                    component="a"
-                    href={`https://wa.me/${waDigits}?text=${encodeURIComponent(
-                      buildStageWhatsAppMessage(app, app.resumeUrl || 'https://foodnerve.com/writers', { meetingTime })
-                    )}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    variant="outlined"
-                    startIcon={<MessageCircle size={15} />}
-                    sx={{
-                      borderColor: PALETTE.emeraldBorder,
-                      borderWidth: '1.5px',
-                      color: PALETTE.forest,
-                      fontFamily: FONT_BODY,
-                      fontWeight: 700,
-                      fontSize: '0.82rem',
-                      textTransform: 'none',
-                      borderRadius: '12px',
-                    }}
-                  >
-                    WhatsApp Follow-Up
-                  </Button>
+                  <>
+                    <Button
+                      component="a"
+                      href={`https://wa.me/${waDigits}?text=${encodeURIComponent(
+                        buildOfficeHourWhatsApp(app, app.resumeUrl || 'https://foodnerve.com/writers', {
+                          meetingLink: officeHourLink,
+                          meetingTime: officeHourTime,
+                        })
+                      )}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      variant="contained"
+                      startIcon={<Clock size={15} />}
+                      sx={{
+                        bgcolor: PALETTE.forest,
+                        color: '#FFFFFF',
+                        fontFamily: FONT_BODY,
+                        fontWeight: 700,
+                        fontSize: '0.82rem',
+                        textTransform: 'none',
+                        borderRadius: '12px',
+                        '&:hover': { bgcolor: PALETTE.emerald },
+                      }}
+                    >
+                      WhatsApp Tue 7 PM Q&amp;A
+                    </Button>
+                    <Button
+                      component="a"
+                      href={`https://wa.me/${waDigits}?text=${encodeURIComponent(
+                        buildStageWhatsAppMessage(app, app.resumeUrl || 'https://foodnerve.com/writers', { meetingTime })
+                      )}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      variant="outlined"
+                      startIcon={<MessageCircle size={15} />}
+                      sx={{
+                        borderColor: PALETTE.emeraldBorder,
+                        borderWidth: '1.5px',
+                        color: PALETTE.forest,
+                        fontFamily: FONT_BODY,
+                        fontWeight: 700,
+                        fontSize: '0.82rem',
+                        textTransform: 'none',
+                        borderRadius: '12px',
+                      }}
+                    >
+                      WhatsApp Follow-Up
+                    </Button>
+                  </>
                 )}
               </Stack>
             )}
@@ -2972,6 +3125,186 @@ export default function WritersReviewClient() {
                     </Grid>
                   </Box>
 
+                  {/* FoodNerve Office Hour (Tue, Dec 8 · 7:00 PM WAT) Campaign */}
+                  <Box
+                    sx={{
+                      p: 2.25,
+                      mb: 2.25,
+                      borderRadius: '16px',
+                      bgcolor: 'rgba(16, 185, 129, 0.06)',
+                      border: `1.5px solid ${PALETTE.emeraldBorder}`,
+                    }}
+                  >
+                    <Stack spacing={1.5}>
+                      <Stack
+                        direction={{ xs: 'column', md: 'row' }}
+                        spacing={1.5}
+                        sx={{ justifyContent: 'space-between', alignItems: { xs: 'flex-start', md: 'center' } }}
+                      >
+                        <Box>
+                          <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: '1rem', color: PALETTE.ink }}>
+                            FoodNerve Office Hour (Tue, Dec 8 &middot; 7:00 PM WAT)
+                          </Typography>
+                          <Typography sx={{ fontSize: '0.83rem', color: PALETTE.inkMuted, mt: 0.25 }}>
+                            Invite paused applicants to ask live Q&amp;A (weekends count toward 5 days, Day-1 flat updates, &amp; calendar reminder) while keeping the form required.
+                          </Typography>
+                        </Box>
+                        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', flexShrink: 0 }}>
+                          <Button
+                            type="button"
+                            variant="outlined"
+                            startIcon={<Eye size={15} />}
+                            onClick={() => {
+                              setSamplePreviewTab('office_hour');
+                              setSamplePreviewOpen(true);
+                            }}
+                            sx={{
+                              borderRadius: '12px',
+                              borderColor: PALETTE.emeraldBorder,
+                              borderWidth: '1.5px',
+                              color: PALETTE.forest,
+                              fontFamily: FONT_BODY,
+                              fontWeight: 700,
+                              fontSize: '0.82rem',
+                              textTransform: 'none',
+                              bgcolor: '#FFFFFF',
+                            }}
+                          >
+                            Preview Tue 7 PM Email
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="contained"
+                            disabled={sendingOfficeHour}
+                            startIcon={sendingOfficeHour ? <CircularProgress size={15} color="inherit" /> : <Send size={15} />}
+                            onClick={handleSendOfficeHourInvites}
+                            sx={{
+                              bgcolor: PALETTE.forest,
+                              color: '#FFFFFF',
+                              fontFamily: FONT_BODY,
+                              fontWeight: 700,
+                              fontSize: '0.82rem',
+                              textTransform: 'none',
+                              borderRadius: '12px',
+                              px: 2.2,
+                              '&:hover': { bgcolor: PALETTE.emerald },
+                            }}
+                          >
+                            {sendingOfficeHour
+                              ? 'Sending Office Hour Invites…'
+                              : activeTab === 'incomplete' && !officeHourIncludeSilentCompleted
+                                ? `Send Office Hour Invite (${officeHourMatchingCount} in view)`
+                                : 'Send Office Hour Invite (Filtered Pool)'}
+                          </Button>
+                        </Stack>
+                      </Stack>
+
+                      <Grid container spacing={1.5}>
+                        <Grid size={{ xs: 12, md: 6 }}>
+                          <TextField
+                            fullWidth
+                            size="small"
+                            label="Office Hour Time Label"
+                            value={officeHourTime}
+                            onChange={(e) => setOfficeHourTime(e.target.value)}
+                            slotProps={{ input: { sx: { borderRadius: '12px', bgcolor: '#FFFFFF', fontSize: '14px' } } }}
+                          />
+                        </Grid>
+                        <Grid size={{ xs: 12, md: 6 }}>
+                          <TextField
+                            fullWidth
+                            size="small"
+                            label="Office Hour Google Meet Link"
+                            value={officeHourLink}
+                            onChange={(e) => setOfficeHourLink(e.target.value)}
+                            slotProps={{ input: { sx: { borderRadius: '12px', bgcolor: '#FFFFFF', fontSize: '14px' } } }}
+                          />
+                        </Grid>
+                      </Grid>
+
+                      <Stack direction="row" spacing={0.85} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+                        {(
+                          [
+                            { id: 'all', label: 'All Genders' },
+                            { id: 'male', label: 'Men Only' },
+                            { id: 'female', label: 'Women Only' },
+                          ] as Array<{ id: OfficeHourGenderFilter; label: string }>
+                        ).map((opt) => {
+                          const active = officeHourGender === opt.id;
+                          return (
+                            <Chip
+                              key={opt.id}
+                              label={opt.label}
+                              size="small"
+                              onClick={() => setOfficeHourGender(opt.id)}
+                              sx={{
+                                fontFamily: FONT_BODY,
+                                fontWeight: 700,
+                                fontSize: '0.75rem',
+                                cursor: 'pointer',
+                                bgcolor: active ? PALETTE.forest : '#FFFFFF',
+                                color: active ? '#FFFFFF' : PALETTE.inkMuted,
+                                border: `1.5px solid ${active ? PALETTE.forest : PALETTE.glassBorder}`,
+                              }}
+                            />
+                          );
+                        })}
+                        <Chip
+                          label={`Lagos & Ogun Only: ${officeHourLagosOnly ? 'ON' : 'OFF'}`}
+                          size="small"
+                          onClick={() => setOfficeHourLagosOnly((v) => !v)}
+                          sx={{
+                            fontFamily: FONT_BODY,
+                            fontWeight: 700,
+                            fontSize: '0.75rem',
+                            cursor: 'pointer',
+                            bgcolor: officeHourLagosOnly ? PALETTE.emeraldGlass : '#FFFFFF',
+                            color: officeHourLagosOnly ? PALETTE.forest : PALETTE.inkMuted,
+                            border: `1.5px solid ${officeHourLagosOnly ? PALETTE.emeraldBorder : PALETTE.glassBorder}`,
+                          }}
+                        />
+                        <Chip
+                          label={`Adults 18–26 Only: ${officeHourAdultsOnly ? 'ON' : 'OFF'}`}
+                          size="small"
+                          onClick={() => setOfficeHourAdultsOnly((v) => !v)}
+                          sx={{
+                            fontFamily: FONT_BODY,
+                            fontWeight: 700,
+                            fontSize: '0.75rem',
+                            cursor: 'pointer',
+                            bgcolor: officeHourAdultsOnly ? PALETTE.emeraldGlass : '#FFFFFF',
+                            color: officeHourAdultsOnly ? PALETTE.forest : PALETTE.inkMuted,
+                            border: `1.5px solid ${officeHourAdultsOnly ? PALETTE.emeraldBorder : PALETTE.glassBorder}`,
+                          }}
+                        />
+                        <Chip
+                          label={`Include Silent Completed: ${officeHourIncludeSilentCompleted ? 'ON' : 'OFF'}`}
+                          size="small"
+                          onClick={() => setOfficeHourIncludeSilentCompleted((v) => !v)}
+                          sx={{
+                            fontFamily: FONT_BODY,
+                            fontWeight: 700,
+                            fontSize: '0.75rem',
+                            cursor: 'pointer',
+                            bgcolor: officeHourIncludeSilentCompleted ? 'rgba(37, 99, 235, 0.12)' : '#FFFFFF',
+                            color: officeHourIncludeSilentCompleted ? '#1D4ED8' : PALETTE.inkMuted,
+                            border: `1.5px solid ${officeHourIncludeSilentCompleted ? 'rgba(37, 99, 235, 0.35)' : PALETTE.glassBorder}`,
+                          }}
+                        />
+                      </Stack>
+
+                      {officeHourFeedback && (
+                        <Alert
+                          severity={officeHourFeedback.type}
+                          onClose={() => setOfficeHourFeedback(null)}
+                          sx={{ borderRadius: '12px' }}
+                        >
+                          {officeHourFeedback.text}
+                        </Alert>
+                      )}
+                    </Stack>
+                  </Box>
+
                   {activeTab === 'pipeline' && (
                     <Box
                       sx={{
@@ -4008,6 +4341,7 @@ export default function WritersReviewClient() {
               },
             }}
           >
+            <Tab value="office_hour" label="Tue 7 PM: Office Hour Q&A" />
             <Tab value="completed_correction" label="Completed: Today 6 PM Correction" />
             <Tab value="incomplete_correction" label="Incomplete: Before 6 PM Correction" />
             <Tab value="completed_standard" label="Completed: Standard Invite" />

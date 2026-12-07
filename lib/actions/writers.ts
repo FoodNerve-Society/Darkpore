@@ -9,12 +9,19 @@ import {
   buildCompletedMeetingInviteCopy,
   buildCompletedTodayCorrectionEmail,
   buildIncompleteTodayCorrectionEmail,
+  buildOfficeHourEmail,
   buildStageEmailContent,
   classifyDraftDropOff,
   DEFAULT_MEETING_ISO,
+  matchesOfficeHourFilter,
+  OFFICE_HOUR_END_ISO,
+  OFFICE_HOUR_ISO,
+  OFFICE_HOUR_MEET_LINK,
+  OFFICE_HOUR_TIME_LABEL,
   renderMeetingInviteHtml,
   renderRejectionEmailHtml,
   type DraftDropOffStage,
+  type OfficeHourFilterOptions,
 } from '@/lib/writers/draftStages';
 
 export type WriterRoleTrack = 'student_writer' | 'staff_writer';
@@ -2444,6 +2451,195 @@ export async function sendBulkIncompleteTodayCorrectionEmails(
       failedCount: 0,
       errors: [],
       error: 'Unexpected error sending incomplete Today correction emails.',
+    };
+  }
+}
+
+export async function sendBulkOfficeHourInvites(
+  passcode: string,
+  options: OfficeHourFilterOptions & {
+    meetingLink?: string;
+    meetingTime?: string;
+    targetIso?: string;
+  }
+): Promise<{
+  success: boolean;
+  sentCount: number;
+  skippedCount: number;
+  failedCount: number;
+  errors: string[];
+  error?: string;
+}> {
+  try {
+    if (!passcode || passcode.trim() !== getWritersAdminPasscode()) {
+      return {
+        success: false,
+        sentCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        errors: [],
+        error: 'Invalid admin passcode.',
+      };
+    }
+
+    const apiKey = process.env.RESEND_API_KEY;
+    if (!apiKey) {
+      return {
+        success: false,
+        sentCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        errors: [],
+        error: 'Email delivery (RESEND_API_KEY) is not configured on this server.',
+      };
+    }
+
+    const allRows = await prisma.writerApplication.findMany({
+      orderBy: [{ isCompleted: 'desc' }, { currentPage: 'desc' }, { updatedAt: 'desc' }],
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        gender: true,
+        university: true,
+        dateOfBirth: true,
+        isCompleted: true,
+        status: true,
+        currentPage: true,
+        boyStoryText: true,
+        aiFounderSearchText: true,
+        videoUrl: true,
+        schoolAgeProofUrl: true,
+        draftToken: true,
+        reminderSentAt: true,
+        meetingInviteSentAt: true,
+      },
+    });
+
+    const completedEmails = new Set(
+      allRows
+        .filter((r) => r.isCompleted)
+        .map((r) => (r.email || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+
+    const seenEmails = new Set<string>();
+    const fromEmail =
+      process.env.RESEND_FROM_EMAIL?.trim() || 'FoodNerve <onboarding@resend.dev>';
+    const resend = new Resend(apiKey);
+    const meetingLink = (options.meetingLink || OFFICE_HOUR_MEET_LINK).trim();
+    const meetingTime = (options.meetingTime || OFFICE_HOUR_TIME_LABEL).trim();
+    const targetIso = (options.targetIso || OFFICE_HOUR_ISO).trim();
+    const cooldown10m = Date.now() - 10 * 60 * 1000;
+
+    let sentCount = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+    const errors: string[] = [];
+
+    for (const row of allRows) {
+      const cleanEmail = (row.email || '').trim();
+      const normEmail = cleanEmail.toLowerCase();
+
+      if (!cleanEmail || !isValidEmail(cleanEmail)) {
+        skippedCount += 1;
+        continue;
+      }
+
+      if (!row.isCompleted && completedEmails.has(normEmail)) {
+        skippedCount += 1;
+        continue;
+      }
+
+      if (!matchesOfficeHourFilter(row, options)) {
+        skippedCount += 1;
+        continue;
+      }
+
+      if (seenEmails.has(normEmail)) {
+        skippedCount += 1;
+        continue;
+      }
+
+      const lastSentAt = row.isCompleted ? row.meetingInviteSentAt : row.reminderSentAt;
+      if (lastSentAt && lastSentAt.getTime() >= cooldown10m) {
+        skippedCount += 1;
+        continue;
+      }
+
+      seenEmails.add(normEmail);
+
+      let token = row.draftToken;
+      if (!row.isCompleted && !token) {
+        token = crypto.randomBytes(16).toString('hex');
+        await prisma.writerApplication.update({
+          where: { id: row.id },
+          data: { draftToken: token },
+        });
+      }
+
+      const resumeUrl = !row.isCompleted
+        ? `https://foodnerve.com/writers?resume=${encodeURIComponent(row.id)}&token=${encodeURIComponent(token || '')}`
+        : 'https://foodnerve.com/writers';
+
+      const { subject, html, text } = buildOfficeHourEmail(row, resumeUrl, {
+        meetingLink,
+        meetingTime,
+        targetIso,
+        endIso: targetIso === OFFICE_HOUR_ISO ? OFFICE_HOUR_END_ISO : undefined,
+        recipientKey: row.id,
+      });
+
+      const emailResult = await resend.emails.send({
+        from: fromEmail,
+        to: cleanEmail,
+        subject,
+        html,
+        text,
+      });
+
+      if (emailResult.error) {
+        failedCount += 1;
+        errors.push(`${cleanEmail}: ${emailResult.error.message || 'Resend error'}`);
+      } else {
+        sentCount += 1;
+        if (row.isCompleted) {
+          await prisma.writerApplication.update({
+            where: { id: row.id },
+            data: { meetingInviteSentAt: new Date() },
+          });
+        } else {
+          await prisma.writerApplication.update({
+            where: { id: row.id },
+            data: {
+              reminderSentAt: new Date(),
+              reminderCount: { increment: 1 },
+            },
+          });
+        }
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 550));
+    }
+
+    revalidatePath('/innovations/writers/review');
+
+    return {
+      success: sentCount > 0 || failedCount === 0,
+      sentCount,
+      skippedCount,
+      failedCount,
+      errors,
+    };
+  } catch (error) {
+    console.error('Error sending bulk Office Hour invites:', error);
+    return {
+      success: false,
+      sentCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      errors: [],
+      error: 'Unexpected error sending Office Hour invites.',
     };
   }
 }
