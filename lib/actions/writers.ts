@@ -13,11 +13,9 @@ import {
   buildStageEmailContent,
   classifyDraftDropOff,
   DEFAULT_MEETING_ISO,
+  getNextOfficeHourSession,
   matchesOfficeHourFilter,
-  OFFICE_HOUR_END_ISO,
-  OFFICE_HOUR_ISO,
   OFFICE_HOUR_MEET_LINK,
-  OFFICE_HOUR_TIME_LABEL,
   renderMeetingInviteHtml,
   renderRejectionEmailHtml,
   type DraftDropOffStage,
@@ -2599,9 +2597,10 @@ export async function sendBulkOfficeHourInvites(
     const fromEmail =
       process.env.RESEND_FROM_EMAIL?.trim() || 'FoodNerve <onboarding@resend.dev>';
     const resend = new Resend(apiKey);
+    const session = getNextOfficeHourSession();
     const meetingLink = (options.meetingLink || OFFICE_HOUR_MEET_LINK).trim();
-    const meetingTime = (options.meetingTime || OFFICE_HOUR_TIME_LABEL).trim();
-    const targetIso = (options.targetIso || OFFICE_HOUR_ISO).trim();
+    const meetingTime = (options.meetingTime || session.timeLabel).trim();
+    const targetIso = (options.targetIso || session.startIso).trim();
     const cooldown10m = Date.now() - 10 * 60 * 1000;
 
     let skippedCount = 0;
@@ -2651,7 +2650,7 @@ export async function sendBulkOfficeHourInvites(
         meetingLink,
         meetingTime,
         targetIso,
-        endIso: targetIso === OFFICE_HOUR_ISO ? OFFICE_HOUR_END_ISO : undefined,
+        endIso: targetIso === session.startIso ? session.endIso : undefined,
         recipientKey: row.id,
       });
 

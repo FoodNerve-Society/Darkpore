@@ -98,11 +98,9 @@ import {
   DEFAULT_MEETING_ISO,
   DEFAULT_MEETING_LINK,
   DEFAULT_MEETING_TIME_LABEL,
+  getNextOfficeHourSession,
   matchesOfficeHourFilter,
-  OFFICE_HOUR_END_ISO,
-  OFFICE_HOUR_ISO,
   OFFICE_HOUR_MEET_LINK,
-  OFFICE_HOUR_TIME_LABEL,
   renderMeetingInviteHtml,
   type CompletedInviteMode,
   type DraftStageInfo,
@@ -474,7 +472,6 @@ function getMeetingTimeServerSnapshot(): string {
   return DEFAULT_MEETING_TIME_LABEL;
 }
 
-const WA_OFFICE_HOUR_SENT_KEY = 'writers_wa_office_hour_sent_2026_12_08';
 const waSentListeners = new Set<() => void>();
 
 function subscribeWaSent(cb: () => void) {
@@ -484,9 +481,9 @@ function subscribeWaSent(cb: () => void) {
   };
 }
 
-function getWaSentRawSnapshot(): string {
+function getWaSentRawSnapshotForKey(storageKey: string): string {
   try {
-    return window.localStorage.getItem(WA_OFFICE_HOUR_SENT_KEY) || '[]';
+    return window.localStorage.getItem(storageKey) || '[]';
   } catch {
     return '[]';
   }
@@ -629,8 +626,10 @@ export default function WritersReviewClient() {
   const [samplePreviewTab, setSamplePreviewTab] = useState<
     'office_hour' | 'completed_correction' | 'incomplete_correction' | 'completed_standard' | 'completed_ai'
   >('office_hour');
+  const nextOfficeHourSession = useMemo(() => getNextOfficeHourSession(), []);
+  const waSentStorageKey = `writers_wa_office_hour_sent_${nextOfficeHourSession.sessionKey}`;
   const [officeHourLink, setOfficeHourLink] = useState(OFFICE_HOUR_MEET_LINK);
-  const [officeHourTime, setOfficeHourTime] = useState(OFFICE_HOUR_TIME_LABEL);
+  const [officeHourTime, setOfficeHourTime] = useState(() => getNextOfficeHourSession().timeLabel);
   const [officeHourGender, setOfficeHourGender] = useState<OfficeHourGenderFilter>('all');
   const [officeHourLagosOnly, setOfficeHourLagosOnly] = useState(true);
   const [officeHourAdultsOnly, setOfficeHourAdultsOnly] = useState(true);
@@ -639,9 +638,14 @@ export default function WritersReviewClient() {
   const [hideWaSentInList, setHideWaSentInList] = useState(false);
   const [sendingOfficeHour, setSendingOfficeHour] = useState(false);
 
+  const getWaSentSnapshot = useCallback(
+    () => getWaSentRawSnapshotForKey(waSentStorageKey),
+    [waSentStorageKey]
+  );
+
   const waSentRaw = useSyncExternalStore(
     subscribeWaSent,
-    getWaSentRawSnapshot,
+    getWaSentSnapshot,
     getWaSentRawServerSnapshot
   );
   const waSentIds = useMemo<Set<string>>(() => {
@@ -653,25 +657,28 @@ export default function WritersReviewClient() {
     }
   }, [waSentRaw]);
 
-  const markWaSent = useCallback((id: string) => {
-    try {
-      const raw = window.localStorage.getItem(WA_OFFICE_HOUR_SENT_KEY) || '[]';
-      const parsed = JSON.parse(raw);
-      const list = Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
-      if (!list.includes(id)) {
-        list.push(id);
-        window.localStorage.setItem(WA_OFFICE_HOUR_SENT_KEY, JSON.stringify(list));
-      }
-    } catch {}
-    waSentListeners.forEach((cb) => cb());
-  }, []);
+  const markWaSent = useCallback(
+    (id: string) => {
+      try {
+        const raw = window.localStorage.getItem(waSentStorageKey) || '[]';
+        const parsed = JSON.parse(raw);
+        const list = Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+        if (!list.includes(id)) {
+          list.push(id);
+          window.localStorage.setItem(waSentStorageKey, JSON.stringify(list));
+        }
+      } catch {}
+      waSentListeners.forEach((cb) => cb());
+    },
+    [waSentStorageKey]
+  );
 
   const clearWaSent = useCallback(() => {
     try {
-      window.localStorage.setItem(WA_OFFICE_HOUR_SENT_KEY, '[]');
+      window.localStorage.setItem(waSentStorageKey, '[]');
     } catch {}
     waSentListeners.forEach((cb) => cb());
-  }, []);
+  }, [waSentStorageKey]);
 
   const buildOfficeHourWaHref = useCallback(
     (app: WriterApplicationRecord): string | null => {
@@ -680,10 +687,11 @@ export default function WritersReviewClient() {
       const msg = buildOfficeHourWhatsApp(app, app.resumeUrl || 'https://foodnerve.com/writers', {
         meetingLink: officeHourLink,
         meetingTime: officeHourTime,
+        sessionTitle: nextOfficeHourSession.title,
       });
       return `https://wa.me/${waDigits}?text=${encodeURIComponent(msg)}`;
     },
-    [officeHourLink, officeHourTime]
+    [officeHourLink, officeHourTime, nextOfficeHourSession.title]
   );
   const [officeHourFeedback, setOfficeHourFeedback] = useState<{
     type: 'success' | 'info' | 'error';
@@ -1397,7 +1405,7 @@ export default function WritersReviewClient() {
       adults18to26Only: officeHourAdultsOnly,
       meetingLink: officeHourLink,
       meetingTime: officeHourTime,
-      targetIso: OFFICE_HOUR_ISO,
+      targetIso: nextOfficeHourSession.startIso,
     });
 
     setSendingOfficeHour(false);
@@ -1445,8 +1453,9 @@ export default function WritersReviewClient() {
       const email = buildOfficeHourEmail(selectedApplicant || sampleDraftInput, sampleResumeUrl, {
         meetingLink: officeHourLink,
         meetingTime: officeHourTime,
-        targetIso: OFFICE_HOUR_ISO,
-        endIso: OFFICE_HOUR_END_ISO,
+        targetIso: nextOfficeHourSession.startIso,
+        endIso: nextOfficeHourSession.endIso,
+        sessionTitle: nextOfficeHourSession.title,
         recipientKey: 'preview',
       });
       subject = email.subject;
@@ -1454,6 +1463,7 @@ export default function WritersReviewClient() {
       whatsapp = buildOfficeHourWhatsApp(selectedApplicant || sampleDraftInput, sampleResumeUrl, {
         meetingLink: officeHourLink,
         meetingTime: officeHourTime,
+        sessionTitle: nextOfficeHourSession.title,
       });
     } else if (samplePreviewTab === 'completed_correction') {
       const email = buildCompletedTodayCorrectionEmail({
@@ -1516,7 +1526,7 @@ export default function WritersReviewClient() {
       html: html.replaceAll('https://foodnerve.com/api/writers/countdown', '/api/writers/countdown'),
       whatsapp,
     };
-  }, [samplePreviewTab, selectedApplicant, meetingLink, meetingTime, officeHourLink, officeHourTime]);
+  }, [samplePreviewTab, selectedApplicant, meetingLink, meetingTime, officeHourLink, officeHourTime, nextOfficeHourSession]);
 
   const handleSendBulkReminders = async (scope: 'page3' | 'all_unreminded' | 'all_incomplete') => {
     if (!unlockedPasscode) return;
@@ -3279,7 +3289,7 @@ export default function WritersReviewClient() {
                     </Grid>
                   </Box>
 
-                  {/* FoodNerve Office Hour (Tue, Dec 8 · 7:00 PM WAT) Campaign */}
+                  {/* Rolling Office Hour / Weekend Onboarding Campaign */}
                   <Box
                     sx={{
                       p: 2.25,
@@ -3292,7 +3302,7 @@ export default function WritersReviewClient() {
                     <Stack spacing={1.5}>
                       <Box>
                         <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: '1rem', color: PALETTE.ink }}>
-                          FoodNerve Office Hour (Tue, Dec 8 &middot; 7:00 PM WAT)
+                          {nextOfficeHourSession.title} ({nextOfficeHourSession.shortDateLabel} &middot; 7:00 PM WAT)
                         </Typography>
                         <Typography sx={{ fontSize: '0.83rem', color: PALETTE.inkMuted, mt: 0.25 }}>
                           Invite paused applicants to ask live Q&amp;A (weekends count toward 5 days, Day-1 flat updates, &amp; calendar reminder) while keeping the form required.
@@ -4575,7 +4585,7 @@ export default function WritersReviewClient() {
               },
             }}
           >
-            <Tab value="office_hour" label="Tue 7 PM: Office Hour Q&A" />
+            <Tab value="office_hour" label={`${nextOfficeHourSession.shortDateLabel} 7 PM: Live Call Q&A`} />
             <Tab value="completed_correction" label="Completed: Today 6 PM Correction" />
             <Tab value="incomplete_correction" label="Incomplete: Before 6 PM Correction" />
             <Tab value="completed_standard" label="Completed: Standard Invite" />

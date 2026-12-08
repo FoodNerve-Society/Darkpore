@@ -1,24 +1,22 @@
 import { ImageResponse } from 'next/og';
 import { NextRequest } from 'next/server';
+import { getNextOfficeHourSession } from '@/lib/writers/draftStages';
 
 export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
-
-const DEFAULT_TARGET_ISO = '2026-12-08T19:00:00+01:00';
-const DEFAULT_HEADER_LABEL = 'FOODNERVE OFFICE HOUR · TUE, DEC 8 · 7:00 PM WAT';
-const DEFAULT_FOOTER_LABEL = 'Live countdown at open • Tuesday, Dec 8 • 7:00 PM (Lagos / WAT)';
 
 function padTwo(value: number): string {
   return String(Math.max(0, Math.floor(value))).padStart(2, '0');
 }
 
 export async function GET(req: NextRequest) {
+  const session = getNextOfficeHourSession();
   const { searchParams } = new URL(req.url);
-  const rawTarget = (searchParams.get('target') || DEFAULT_TARGET_ISO).trim();
-  const headerLabel = (searchParams.get('label') || DEFAULT_HEADER_LABEL).trim().slice(0, 64);
-  const footerLabel = (searchParams.get('footer') || DEFAULT_FOOTER_LABEL).trim().slice(0, 84);
+  const rawTarget = (searchParams.get('target') || session.startIso).trim();
+  const headerLabel = (searchParams.get('label') || session.countdownHeader).trim().slice(0, 64);
+  const footerLabel = (searchParams.get('footer') || session.countdownFooter).trim().slice(0, 84);
   const parsedMs = Date.parse(rawTarget);
-  const targetMs = Number.isFinite(parsedMs) ? parsedMs : Date.parse(DEFAULT_TARGET_ISO);
+  const targetMs = Number.isFinite(parsedMs) ? parsedMs : Date.parse(session.startIso);
   const diffMs = targetMs - Date.now();
 
   const isBeforeMeeting = diffMs > 0;

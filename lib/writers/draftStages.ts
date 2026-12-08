@@ -10,7 +10,7 @@ export const DEFAULT_MEETING_TIME_LABEL = 'Today, Sunday, December 6 at 6:00 PM 
 export const DEFAULT_MEETING_ISO = '2026-12-06T18:00:00+01:00';
 
 export const OFFICE_HOUR_MEET_LINK = 'https://meet.google.com/deb-vvwz-pxi';
-export const OFFICE_HOUR_TIME_LABEL = 'Today, Tuesday, December 8 · 7:00 – 8:00 PM (WAT)';
+export const OFFICE_HOUR_TIME_LABEL = 'Tuesday, December 8 · 7:00 – 8:00 PM (WAT)';
 export const OFFICE_HOUR_ISO = '2026-12-08T19:00:00+01:00';
 export const OFFICE_HOUR_END_ISO = '2026-12-08T20:00:00+01:00';
 export const OFFICE_HOUR_COUNTDOWN_LABEL = 'FOODNERVE OFFICE HOUR · TUE, DEC 8 · 7:00 PM WAT';
@@ -872,6 +872,99 @@ function toGCalUtcTimestamp(iso: string, fallbackIso: string): string {
   return date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
 }
 
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+const LONG_MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const;
+
+export interface NextOfficeHourSession {
+  sessionKey: string;
+  title: string;
+  startIso: string;
+  endIso: string;
+  shortDateLabel: string;
+  timeLabel: string;
+  shortBannerLabel: string;
+  countdownHeader: string;
+  countdownFooter: string;
+  calendarTitle: string;
+}
+
+const TUE_OFFICE_HOUR_END_MS = Date.parse('2026-12-08T20:00:00+01:00');
+
+/**
+ * Returns the upcoming FoodNerve live Q&A / Weekend Onboarding session in Africa/Lagos (WAT):
+ * Tuesday Dec 8 7–8 PM until 8 PM WAT on Dec 8, then rolling Saturdays 7–8 PM WAT afterward.
+ */
+export function getNextOfficeHourSession(now: Date = new Date()): NextOfficeHourSession {
+  if (now.getTime() < TUE_OFFICE_HOUR_END_MS) {
+    return {
+      sessionKey: '2026-12-08',
+      title: 'FoodNerve Office Hour',
+      startIso: '2026-12-08T19:00:00+01:00',
+      endIso: '2026-12-08T20:00:00+01:00',
+      shortDateLabel: 'Tue, Dec 8',
+      timeLabel: 'Tuesday, December 8 · 7:00 – 8:00 PM (WAT)',
+      shortBannerLabel: 'Tue, 8 Dec · 7:00 PM WAT (Office Hour)',
+      countdownHeader: 'FOODNERVE OFFICE HOUR · TUE, DEC 8 · 7:00 PM WAT',
+      countdownFooter: 'Live countdown at open • Tuesday, Dec 8 • 7:00 PM (Lagos / WAT)',
+      calendarTitle: 'FoodNerve Office Hour (Writers Cohort Q&A)',
+    };
+  }
+
+  // Shift to Africa/Lagos (UTC+1) so Saturday rollover is consistent everywhere
+  const watNow = new Date(now.getTime() + 60 * 60 * 1000);
+  const day = watNow.getUTCDay(); // 6 = Saturday
+  let daysUntilSaturday = (6 - day + 7) % 7;
+  if (daysUntilSaturday === 0 && watNow.getUTCHours() >= 20) {
+    daysUntilSaturday = 7;
+  }
+
+  const nextSat = new Date(
+    Date.UTC(
+      watNow.getUTCFullYear(),
+      watNow.getUTCMonth(),
+      watNow.getUTCDate() + daysUntilSaturday,
+      12,
+      0,
+      0,
+    ),
+  );
+
+  const yyyy = nextSat.getUTCFullYear();
+  const monthIdx = nextSat.getUTCMonth();
+  const mm = String(monthIdx + 1).padStart(2, '0');
+  const dayNum = nextSat.getUTCDate();
+  const dd = String(dayNum).padStart(2, '0');
+  const shortMonth = SHORT_MONTHS[monthIdx];
+  const longMonth = LONG_MONTHS[monthIdx];
+  const sessionKey = `${yyyy}-${mm}-${dd}`;
+
+  return {
+    sessionKey,
+    title: 'FoodNerve Weekend Onboarding & Q&A',
+    startIso: `${sessionKey}T19:00:00+01:00`,
+    endIso: `${sessionKey}T20:00:00+01:00`,
+    shortDateLabel: `Sat, ${shortMonth} ${dayNum}`,
+    timeLabel: `Saturday, ${longMonth} ${dayNum} · 7:00 – 8:00 PM (WAT)`,
+    shortBannerLabel: `Sat, ${dayNum} ${shortMonth} · 7:00 PM WAT (Weekend Onboarding)`,
+    countdownHeader: `FOODNERVE WEEKEND CALL · SAT, ${shortMonth.toUpperCase()} ${dayNum} · 7:00 PM WAT`,
+    countdownFooter: `Live countdown at open • Saturday, ${shortMonth} ${dayNum} • 7:00 PM (Lagos / WAT)`,
+    calendarTitle: 'FoodNerve Weekend Onboarding & Q&A (Writers Cohort)',
+  };
+}
+
 export function buildGoogleCalendarUrl(params?: {
   title?: string;
   startIso?: string;
@@ -879,9 +972,10 @@ export function buildGoogleCalendarUrl(params?: {
   meetingLink?: string;
   details?: string;
 }): string {
-  const title = (params?.title || 'FoodNerve Office Hour (Writers Cohort Q&A)').trim();
-  const startUtc = toGCalUtcTimestamp(params?.startIso || OFFICE_HOUR_ISO, OFFICE_HOUR_ISO);
-  const endUtc = toGCalUtcTimestamp(params?.endIso || OFFICE_HOUR_END_ISO, OFFICE_HOUR_END_ISO);
+  const session = getNextOfficeHourSession();
+  const title = (params?.title || session.calendarTitle).trim();
+  const startUtc = toGCalUtcTimestamp(params?.startIso || session.startIso, session.startIso);
+  const endUtc = toGCalUtcTimestamp(params?.endIso || session.endIso, session.endIso);
   const meetingLink = (params?.meetingLink || OFFICE_HOUR_MEET_LINK).trim();
   const details = (
     params?.details ||
@@ -899,7 +993,8 @@ export function buildGoogleCalendarUrl(params?: {
 }
 
 /**
- * Generates the stage-aware FoodNerve Office Hour Q&A email (with live countdown + Google Calendar button).
+ * Generates the stage-aware FoodNerve Office Hour / Weekend Onboarding Q&A email
+ * using explicit calendar dates so copy stays accurate as days roll forward.
  */
 export function buildOfficeHourEmail(
   input: DraftStageInput & { isCompleted?: boolean },
@@ -910,23 +1005,29 @@ export function buildOfficeHourEmail(
     targetIso?: string;
     endIso?: string;
     recipientKey?: string;
+    now?: Date;
+    sessionTitle?: string;
   },
 ): { subject: string; html: string; text: string } {
+  const session = getNextOfficeHourSession(options?.now);
   const firstName = getFirstName(input.fullName);
   const safeName = escapeHtml(firstName);
   const isCompleted = Boolean(input.isCompleted);
   const stageInfo = classifyDraftDropOff(input);
+  const sessionTitle = (options?.sessionTitle || session.title).trim();
+  const safeSessionTitle = escapeHtml(sessionTitle);
   const meetingLink = (options?.meetingLink || OFFICE_HOUR_MEET_LINK).trim();
   const safeLink = escapeHtml(meetingLink);
-  const meetingTime = (options?.meetingTime || OFFICE_HOUR_TIME_LABEL).trim();
+  const meetingTime = (options?.meetingTime || session.timeLabel).trim();
   const safeMeetingTime = escapeHtml(meetingTime);
-  const targetIso = (options?.targetIso || OFFICE_HOUR_ISO).trim();
+  const targetIso = (options?.targetIso || session.startIso).trim();
   const computedEndIso =
     options?.endIso ||
-    (targetIso === OFFICE_HOUR_ISO
-      ? OFFICE_HOUR_END_ISO
+    (targetIso === session.startIso
+      ? session.endIso
       : new Date(Date.parse(targetIso) + 60 * 60 * 1000).toISOString());
   const calendarUrl = buildGoogleCalendarUrl({
+    title: session.calendarTitle,
     startIso: targetIso,
     endIso: computedEndIso,
     meetingLink,
@@ -935,39 +1036,33 @@ export function buildOfficeHourEmail(
   const safeResumeUrl = escapeHtml(resumeUrl);
 
   const subject = isCompleted
-    ? 'FoodNerve Writers Office Hour tonight at 7:00 PM — join live Q&A'
-    : 'Got a question before finishing? Join our FoodNerve Office Hour tonight at 7:00 PM';
+    ? `${sessionTitle} (${session.shortDateLabel}, 7:00 PM WAT) — join live Q&A`
+    : `Got a question before finishing? Join our ${sessionTitle} (${session.shortDateLabel}, 7:00 PM WAT)`;
 
   let stageLeadHtml = '';
   let stageLeadText = '';
 
   if (isCompleted) {
-    stageLeadHtml =
-      'You already finished your FoodNerve Batch 3 application. If you missed Sunday&rsquo;s call or still have questions before picking a start date, come join us live tonight.';
-    stageLeadText =
-      "You already finished your FoodNerve Batch 3 application. If you missed Sunday's call or still have questions before picking a start date, come join us live tonight.";
+    stageLeadHtml = `You already finished your FoodNerve Batch 3 application. If you still have questions before picking a start date, come join us live on ${safeMeetingTime}.`;
+    stageLeadText = `You already finished your FoodNerve Batch 3 application. If you still have questions before picking a start date, come join us live on ${meetingTime}.`;
   } else if (stageInfo.stage === 'video_stuck' || stageInfo.stage === 'proof_stuck') {
-    stageLeadHtml =
-      'You already wrote your story on our form. Come ask any question tonight at 7:00 PM &mdash; you can even do the short 60-second voice check live on the call.';
-    stageLeadText =
-      'You already wrote your story on our form. Come ask any question tonight at 7:00 PM — you can even do the short 60-second voice check live on the call.';
+    stageLeadHtml = `You already wrote your story on our form. Come ask any question on ${safeMeetingTime} &mdash; you can even do the short 60-second voice check live on the call.`;
+    stageLeadText = `You already wrote your story on our form. Come ask any question on ${meetingTime} — you can even do the short 60-second voice check live on the call.`;
   } else if (stageInfo.stage === 'page3_writing') {
     stageLeadHtml =
       'We saw you reached Step 3 and paused. Come ask how the short story prompt works &mdash; once it clicks, it takes five minutes.';
     stageLeadText =
       'We saw you reached Step 3 and paused. Come ask how the short story prompt works — once it clicks, it takes five minutes.';
   } else {
-    stageLeadHtml =
-      'We saw you started applying and paused around the schedule or flat step. Come ask us anything live tonight before you decide.';
-    stageLeadText =
-      'We saw you started applying and paused around the schedule or flat step. Come ask us anything live tonight before you decide.';
+    stageLeadHtml = `We saw you started applying and paused around the schedule or flat step. Come ask us anything live on ${safeMeetingTime} before you decide.`;
+    stageLeadText = `We saw you started applying and paused around the schedule or flat step. Come ask us anything live on ${meetingTime} before you decide.`;
   }
 
   const countdownBanner = renderCountdownImgHtml(
     targetIso,
     options?.recipientKey,
-    OFFICE_HOUR_COUNTDOWN_LABEL,
-    OFFICE_HOUR_COUNTDOWN_FOOTER,
+    session.countdownHeader,
+    session.countdownFooter,
   );
 
   const html = `<!DOCTYPE html>
@@ -976,10 +1071,10 @@ export function buildOfficeHourEmail(
     <div style="max-width: 580px; margin: 0 auto; background: #FFFFFF; border: 1px solid #E2DDD2; border-radius: 14px; overflow: hidden;">
       <div style="padding: 22px 26px; background: #0B221D; color: #FFFFFF;">
         <div style="font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #F5C451; font-weight: 700; margin-bottom: 6px;">
-          FoodNerve Office Hour &bull; Open Q&amp;A Call
+          ${safeSessionTitle} &bull; Open Q&amp;A Call
         </div>
         <h1 style="margin: 0; font-size: 20px; line-height: 1.3; font-weight: 700; color: #FFFFFF;">
-          Bring your questions tonight at 7:00 PM (WAT)
+          Join us live: ${safeMeetingTime}
         </h1>
       </div>
       <div style="padding: 24px 26px;">
@@ -992,8 +1087,8 @@ export function buildOfficeHourEmail(
         </p>
         <div style="margin: 16px 0; padding: 14px 16px; border-radius: 10px; background: #F0FDF4; border: 1px solid #BBF7D0; font-size: 14px; line-height: 1.6; color: #14532D;">
           <p style="margin: 0 0 8px;"><strong>1. Weekends count toward the 5 days:</strong> You work 5 days a week and get 2 days off. Your 5 days can include Saturday and Sunday around lectures.</p>
-          <p style="margin: 0 0 8px;"><strong>2. Real Day-1 updates from Ikorodu:</strong> Our Batch 3 Writers&rsquo; Flat opened this morning (₦25,000/week, ₦0 rent, solar power, Starlink, laptops &amp; paid AI). We&rsquo;ll answer safety and parent questions live &mdash; parents are welcome to listen in.</p>
-          <p style="margin: 0;"><strong>3. Upcoming start dates:</strong> Seats are open for late this week, Tuesday Dec 15, and Dec 20. (To lock a seat, you still finish your saved form after the Q&amp;A.)</p>
+          <p style="margin: 0 0 8px;"><strong>2. Live updates from Ikorodu:</strong> Our Batch 3 Writers&rsquo; Flat is open in Liadi, Ikorodu (₦25,000/week, ₦0 rent, solar power, Starlink, laptops &amp; paid AI). We&rsquo;ll answer safety and parent questions live &mdash; parents are welcome to listen in.</p>
+          <p style="margin: 0;"><strong>3. Rolling start dates:</strong> New seats open weekly on a rolling basis. (To lock a seat, you still finish your saved form after the Q&amp;A.)</p>
         </div>
         <div style="margin: 16px 0; padding: 12px 16px; border-radius: 10px; background: #F8FAFC; border: 1px solid #E2E8F0; font-size: 14px; line-height: 1.6; color: #0F172A;">
           <strong>When:</strong> ${safeMeetingTime}<br/>
@@ -1001,7 +1096,7 @@ export function buildOfficeHourEmail(
         </div>
         <div style="margin: 20px 0 14px;">
           <a href="${safeLink}" style="display: inline-block; background: #0B221D; color: #FFFFFF; text-decoration: none; font-weight: 700; font-size: 14px; padding: 12px 20px; border-radius: 8px; margin-right: 10px; margin-bottom: 8px;">
-            Join Tuesday 7:00 PM Office Hour
+            Join Live Call (${escapeHtml(session.shortDateLabel)})
           </a>
           <a href="${safeCalendarUrl}" style="display: inline-block; background: #F0FDF4; color: #064E3B; border: 1.5px solid #BBF7D0; text-decoration: none; font-weight: 700; font-size: 14px; padding: 10px 18px; border-radius: 8px; margin-bottom: 8px;">
             Add to Google Calendar
@@ -1031,15 +1126,15 @@ export function buildOfficeHourEmail(
     '',
     'Three quick things to know before you join:',
     '1. Weekends count toward the 5 days (e.g., Sat & Sun + 3 weekdays around lectures, plus 2 days off).',
-    "2. Our Liadi, Ikorodu Writers' Flat opened this morning (₦25,000/week, ₦0 rent, 24/7 solar, Starlink, laptops & paid AI). Parents are welcome to listen in.",
-    '3. Seats are open for late this week, Tuesday Dec 15, and Dec 20. Anyone who wants a seat still completes the saved form after the Q&A.',
+    "2. Our Batch 3 Writers' Flat is open in Liadi, Ikorodu (₦25,000/week, ₦0 rent, 24/7 solar, Starlink, laptops & paid AI). Parents are welcome to listen in.",
+    '3. New seats open weekly on a rolling basis. Anyone who wants a seat still completes the saved form after the Q&A.',
     '',
     `When: ${meetingTime}`,
     `Google Meet: ${meetingLink}`,
     `Add to Google Calendar: ${calendarUrl}`,
     ...(!isCompleted ? ['', `Or finish your saved form here: ${resumeUrl}`] : []),
     '',
-    'Questions before then? WhatsApp +234 905 073 7183.',
+    'Questions before the call? WhatsApp +234 905 073 7183.',
     '— Raphael & Dr. Adefolami, FoodNerve',
   ].join('\n');
 
@@ -1047,7 +1142,8 @@ export function buildOfficeHourEmail(
 }
 
 /**
- * Generates a warm Grade 5 WhatsApp invite for the Tuesday 7 PM Office Hour call.
+ * Generates a warm Grade 5 WhatsApp invite for the upcoming FoodNerve live call
+ * using explicit calendar dates (no relative day words).
  */
 export function buildOfficeHourWhatsApp(
   input: DraftStageInput & { isCompleted?: boolean },
@@ -1055,30 +1151,34 @@ export function buildOfficeHourWhatsApp(
   options?: {
     meetingLink?: string;
     meetingTime?: string;
+    now?: Date;
+    sessionTitle?: string;
   },
 ): string {
+  const session = getNextOfficeHourSession(options?.now);
   const firstName = getFirstName(input.fullName);
   const meetingLink = (options?.meetingLink || OFFICE_HOUR_MEET_LINK).trim();
-  const meetingTime = (options?.meetingTime || OFFICE_HOUR_TIME_LABEL).trim();
+  const meetingTime = (options?.meetingTime || session.timeLabel).trim();
+  const sessionTitle = (options?.sessionTitle || session.title).trim();
   const isCompleted = Boolean(input.isCompleted);
 
   if (isCompleted) {
     return [
       `Hi ${firstName}, it's Raphael from FoodNerve.`,
       '',
-      `Thanks for finishing your Batch 3 Writer form! We are live ${meetingTime} for our FoodNerve Office Hour Q&A. Come join us to ask questions and lock in your start date.`,
+      `Thanks for finishing your Batch 3 Writer form! Our next ${sessionTitle} is on ${meetingTime}. Come join us to ask questions and lock in your start date.`,
       '',
       'Join the call here:',
       meetingLink,
       '',
-      'Reply "In" if you will join us tonight!',
+      'Reply "In" if you will join the call!',
     ].join('\n');
   }
 
   return [
     `Hi ${firstName}, it's Raphael from FoodNerve.`,
     '',
-    `We are live ${meetingTime} for our FoodNerve Office Hour Q&A. Come ask any question about the flat, schedule, or form. Parents can listen in too.`,
+    `Our next ${sessionTitle} is on ${meetingTime}. Come ask any question about the flat, schedule, or form. Parents can listen in too.`,
     '',
     'Join the call here:',
     meetingLink,
@@ -1088,44 +1188,14 @@ export function buildOfficeHourWhatsApp(
     '',
     'Quick note: weekends count toward your 5 work days. We provide laptops, Starlink, and 24/7 solar at our Ikorodu flat (₦25,000/week, ₦0 rent).',
     '',
-    'Reply "In" if you will join us tonight!',
+    'Reply "In" if you will join the call!',
   ].join('\n');
 }
-
-const TUE_OFFICE_HOUR_END_MS = Date.parse('2026-12-08T20:00:00+01:00');
 
 /**
  * Returns the next live call banner for /innovations/writers:
  * Tue, 8 Dec Office Hour while active, then rolling Saturdays (WAT) afterward.
  */
 export function getNextVirtualMeetingLabel(now: Date = new Date()): string {
-  if (now.getTime() < TUE_OFFICE_HOUR_END_MS) {
-    return 'Tue, 8 Dec · 7:00 PM WAT (Office Hour)';
-  }
-
-  // Shift to Africa/Lagos (UTC+1) so Saturday rollover is consistent everywhere
-  const watNow = new Date(now.getTime() + 60 * 60 * 1000);
-  const day = watNow.getUTCDay(); // 6 = Saturday
-  let daysUntilSaturday = (6 - day + 7) % 7;
-  if (daysUntilSaturday === 0 && watNow.getUTCHours() >= 20) {
-    daysUntilSaturday = 7;
-  }
-
-  const nextSat = new Date(
-    Date.UTC(
-      watNow.getUTCFullYear(),
-      watNow.getUTCMonth(),
-      watNow.getUTCDate() + daysUntilSaturday,
-      12,
-      0,
-      0,
-    ),
-  );
-  const formatted = nextSat.toLocaleDateString('en-GB', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    timeZone: 'UTC',
-  });
-  return `${formatted} · Evening (Weekend Onboarding)`;
+  return getNextOfficeHourSession(now).shortBannerLabel;
 }
