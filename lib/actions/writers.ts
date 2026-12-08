@@ -199,6 +199,8 @@ export interface WriterApplicationRecord {
   reminderSentAt: string | null;
   reminderCount: number;
   meetingInviteSentAt: string | null;
+  waOfficeHourSentAt: string | null;
+  waOfficeHourSession: string | null;
   resumeUrl: string | null;
   rating: number | null;
   internalNotes: string | null;
@@ -1342,6 +1344,10 @@ export async function getWriterApplicationsAdmin(
         meetingInviteSentAt: app.meetingInviteSentAt
           ? app.meetingInviteSentAt.toISOString()
           : null,
+        waOfficeHourSentAt: app.waOfficeHourSentAt
+          ? app.waOfficeHourSentAt.toISOString()
+          : null,
+        waOfficeHourSession: app.waOfficeHourSession ?? null,
         resumeUrl:
           !app.isCompleted && app.draftToken
             ? `https://foodnerve.com/writers?resume=${encodeURIComponent(app.id)}&token=${encodeURIComponent(app.draftToken)}`
@@ -1996,6 +2002,88 @@ export async function markWriterMeetingInvited(
     return {
       success: false,
       error: 'Failed to stamp meeting invite.',
+    };
+  }
+}
+
+export async function markWriterWhatsAppOfficeHourSent(
+  passcode: string,
+  applicationId: string,
+  sessionKey?: string
+): Promise<{
+  success: boolean;
+  waOfficeHourSentAt?: string;
+  waOfficeHourSession?: string;
+  error?: string;
+}> {
+  try {
+    if (!passcode || passcode.trim() !== getWritersAdminPasscode()) {
+      return { success: false, error: 'Invalid admin passcode.' };
+    }
+
+    const cleanId = (applicationId || '').trim();
+    if (!cleanId) {
+      return { success: false, error: 'Application ID is required.' };
+    }
+
+    const resolvedSession = (sessionKey || getNextOfficeHourSession().sessionKey)
+      .trim()
+      .slice(0, 32);
+    const sentAt = new Date();
+
+    await prisma.writerApplication.update({
+      where: { id: cleanId },
+      data: {
+        waOfficeHourSentAt: sentAt,
+        waOfficeHourSession: resolvedSession,
+      },
+    });
+
+    return {
+      success: true,
+      waOfficeHourSentAt: sentAt.toISOString(),
+      waOfficeHourSession: resolvedSession,
+    };
+  } catch (error) {
+    console.error('Error stamping writer WhatsApp Office Hour send:', error);
+    return {
+      success: false,
+      error: 'Failed to save WhatsApp sent status.',
+    };
+  }
+}
+
+export async function clearWriterWhatsAppOfficeHourSession(
+  passcode: string,
+  sessionKey?: string
+): Promise<{
+  success: boolean;
+  clearedCount?: number;
+  error?: string;
+}> {
+  try {
+    if (!passcode || passcode.trim() !== getWritersAdminPasscode()) {
+      return { success: false, error: 'Invalid admin passcode.' };
+    }
+
+    const resolvedSession = (sessionKey || getNextOfficeHourSession().sessionKey)
+      .trim()
+      .slice(0, 32);
+
+    const result = await prisma.writerApplication.updateMany({
+      where: { waOfficeHourSession: resolvedSession },
+      data: { waOfficeHourSession: null },
+    });
+
+    return {
+      success: true,
+      clearedCount: result.count,
+    };
+  } catch (error) {
+    console.error('Error clearing writer WhatsApp session checkmarks:', error);
+    return {
+      success: false,
+      error: 'Failed to clear WhatsApp checkmarks.',
     };
   }
 }

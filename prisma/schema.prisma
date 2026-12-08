@@ -1058,6 +1058,8 @@ model WriterApplication {
   updatedAt            DateTime         @updatedAt
   writingExperience    String           @default("")
   meetingInviteSentAt  DateTime?
+  waOfficeHourSentAt   DateTime?
+  waOfficeHourSession  String?
 
   @@index([status, roleTrack])
   @@index([isCompleted, status])

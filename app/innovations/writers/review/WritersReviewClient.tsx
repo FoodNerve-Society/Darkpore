@@ -68,8 +68,10 @@ import {
   X,
 } from 'lucide-react';
 import {
+  clearWriterWhatsAppOfficeHourSession,
   getWriterApplicationsAdmin,
   markWriterMeetingInvited,
+  markWriterWhatsAppOfficeHourSent,
   sendBulkCompletedMeetingInvites,
   sendBulkCompletedTodayCorrectionEmails,
   sendBulkIncompleteTodayCorrectionEmails,
@@ -472,27 +474,6 @@ function getMeetingTimeServerSnapshot(): string {
   return DEFAULT_MEETING_TIME_LABEL;
 }
 
-const waSentListeners = new Set<() => void>();
-
-function subscribeWaSent(cb: () => void) {
-  waSentListeners.add(cb);
-  return () => {
-    waSentListeners.delete(cb);
-  };
-}
-
-function getWaSentRawSnapshotForKey(storageKey: string): string {
-  try {
-    return window.localStorage.getItem(storageKey) || '[]';
-  } catch {
-    return '[]';
-  }
-}
-
-function getWaSentRawServerSnapshot(): string {
-  return '[]';
-}
-
 function playNotificationChime() {
   try {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -627,7 +608,6 @@ export default function WritersReviewClient() {
     'office_hour' | 'completed_correction' | 'incomplete_correction' | 'completed_standard' | 'completed_ai'
   >('office_hour');
   const nextOfficeHourSession = useMemo(() => getNextOfficeHourSession(), []);
-  const waSentStorageKey = `writers_wa_office_hour_sent_${nextOfficeHourSession.sessionKey}`;
   const [officeHourLink, setOfficeHourLink] = useState(OFFICE_HOUR_MEET_LINK);
   const [officeHourTime, setOfficeHourTime] = useState(() => getNextOfficeHourSession().timeLabel);
   const [officeHourGender, setOfficeHourGender] = useState<OfficeHourGenderFilter>('all');
@@ -638,47 +618,15 @@ export default function WritersReviewClient() {
   const [hideWaSentInList, setHideWaSentInList] = useState(false);
   const [sendingOfficeHour, setSendingOfficeHour] = useState(false);
 
-  const getWaSentSnapshot = useCallback(
-    () => getWaSentRawSnapshotForKey(waSentStorageKey),
-    [waSentStorageKey]
+  const waSentIds = useMemo<Set<string>>(
+    () =>
+      new Set(
+        applications
+          .filter((a) => a.waOfficeHourSession === nextOfficeHourSession.sessionKey)
+          .map((a) => a.id)
+      ),
+    [applications, nextOfficeHourSession.sessionKey]
   );
-
-  const waSentRaw = useSyncExternalStore(
-    subscribeWaSent,
-    getWaSentSnapshot,
-    getWaSentRawServerSnapshot
-  );
-  const waSentIds = useMemo<Set<string>>(() => {
-    try {
-      const parsed = JSON.parse(waSentRaw);
-      return new Set(Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []);
-    } catch {
-      return new Set();
-    }
-  }, [waSentRaw]);
-
-  const markWaSent = useCallback(
-    (id: string) => {
-      try {
-        const raw = window.localStorage.getItem(waSentStorageKey) || '[]';
-        const parsed = JSON.parse(raw);
-        const list = Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
-        if (!list.includes(id)) {
-          list.push(id);
-          window.localStorage.setItem(waSentStorageKey, JSON.stringify(list));
-        }
-      } catch {}
-      waSentListeners.forEach((cb) => cb());
-    },
-    [waSentStorageKey]
-  );
-
-  const clearWaSent = useCallback(() => {
-    try {
-      window.localStorage.setItem(waSentStorageKey, '[]');
-    } catch {}
-    waSentListeners.forEach((cb) => cb());
-  }, [waSentStorageKey]);
 
   const buildOfficeHourWaHref = useCallback(
     (app: WriterApplicationRecord): string | null => {
@@ -783,6 +731,70 @@ export default function WritersReviewClient() {
     },
     [reviewerName, activeTab, syncDraftControls]
   );
+
+  const markWaSent = useCallback(
+    (id: string) => {
+      const sessionKey = nextOfficeHourSession.sessionKey;
+      const nowIso = new Date().toISOString();
+      let prevSession: string | null = null;
+      let prevSentAt: string | null = null;
+
+      setApplications((prev) =>
+        prev.map((a) => {
+          if (a.id !== id) return a;
+          prevSession = a.waOfficeHourSession ?? null;
+          prevSentAt = a.waOfficeHourSentAt ?? null;
+          return {
+            ...a,
+            waOfficeHourSession: sessionKey,
+            waOfficeHourSentAt: nowIso,
+          };
+        })
+      );
+
+      if (!unlockedPasscode) return;
+      void markWriterWhatsAppOfficeHourSent(unlockedPasscode, id, sessionKey).then((res) => {
+        if (!res.success) {
+          setApplications((prev) =>
+            prev.map((a) =>
+              a.id === id
+                ? {
+                    ...a,
+                    waOfficeHourSession: prevSession,
+                    waOfficeHourSentAt: prevSentAt,
+                  }
+                : a
+            )
+          );
+          setOfficeHourFeedback({
+            type: 'error',
+            text: res.error || 'Failed to save WhatsApp sent status.',
+          });
+        }
+      });
+    },
+    [unlockedPasscode, nextOfficeHourSession.sessionKey]
+  );
+
+  const clearWaSent = useCallback(() => {
+    const sessionKey = nextOfficeHourSession.sessionKey;
+    setApplications((prev) =>
+      prev.map((a) =>
+        a.waOfficeHourSession === sessionKey ? { ...a, waOfficeHourSession: null } : a
+      )
+    );
+
+    if (!unlockedPasscode) return;
+    void clearWriterWhatsAppOfficeHourSession(unlockedPasscode, sessionKey).then((res) => {
+      if (!res.success) {
+        setOfficeHourFeedback({
+          type: 'error',
+          text: res.error || 'Failed to reset WhatsApp sent checkmarks.',
+        });
+        fetchAdminData(unlockedPasscode, filtersRef.current, false, activeTabRef.current);
+      }
+    });
+  }, [unlockedPasscode, nextOfficeHourSession.sessionKey, fetchAdminData]);
 
   // Sync unlocked server filters smoothly when filter controls or active tab change
   useEffect(() => {
@@ -1945,14 +1957,20 @@ export default function WritersReviewClient() {
             )}
           </Stack>
 
-          {!app.isCompleted && (reminderFeedback || app.reminderSentAt) && (
+          {(!app.isCompleted && (reminderFeedback || app.reminderSentAt)) || app.waOfficeHourSentAt ? (
             <Stack spacing={1} sx={{ mb: 1.5 }}>
-              {app.reminderSentAt && (
+              {!app.isCompleted && app.reminderSentAt && (
                 <Typography sx={{ fontSize: '0.78rem', fontWeight: 600, color: '#92400E' }}>
                   Last email reminder sent: {formatDateTime(app.reminderSentAt)} ({app.reminderCount} total)
                 </Typography>
               )}
-              {reminderFeedback && (
+              {app.waOfficeHourSentAt && (
+                <Typography sx={{ fontSize: '0.78rem', fontWeight: 600, color: PALETTE.forest }}>
+                  Last WhatsApp sent: {formatDateTime(app.waOfficeHourSentAt)}
+                  {app.waOfficeHourSession ? ` (Session ${app.waOfficeHourSession})` : ''}
+                </Typography>
+              )}
+              {!app.isCompleted && reminderFeedback && (
                 <Alert
                   severity={reminderFeedback.type}
                   sx={{ py: 0.25, px: 1.5, borderRadius: '10px', fontSize: '0.82rem' }}
@@ -1961,7 +1979,7 @@ export default function WritersReviewClient() {
                 </Alert>
               )}
             </Stack>
-          )}
+          ) : null}
 
           {/* Compact Metadata Grid */}
           <Grid container spacing={1.2}>
