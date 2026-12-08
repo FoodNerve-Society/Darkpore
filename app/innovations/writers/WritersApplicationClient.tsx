@@ -9,6 +9,9 @@ import {
     LinearProgress,
     CircularProgress,
     Collapse,
+    Dialog,
+    DialogContent,
+    Alert,
     Tooltip,
     IconButton,
     alpha,
@@ -35,11 +38,13 @@ import PremiumDatePicker from '@/components/PremiumDatePicker';
 import PremiumSwitch from '@/components/PremiumSwitch';
 import PremiumButton from '@/components/PremiumButton';
 import InlineVideoRecorder from './InlineVideoRecorder';
+import WriterOptOutSheet from './WriterOptOutSheet';
 import {
     submitWriterApplication,
     saveWriterApplicationDraft,
     getWriterApplicationDraft,
     sendWriterReferralInvite,
+    reopenWriterApplicationDraft,
     type WriterRoleTrack,
     type WriterPlannedDuration,
     type WriterConfirmedPerks,
@@ -47,7 +52,12 @@ import {
     type WritersLiveStatus,
     type SaveWriterDraftInput,
 } from '@/lib/actions/writers';
-import { getNextVirtualMeetingLabel } from '@/lib/writers/draftStages';
+import {
+    getNextVirtualMeetingLabel,
+    WRITER_WITHDRAW_REASON_OPTIONS,
+    parseWithdrawReason,
+    type WriterWithdrawReasonCode,
+} from '@/lib/writers/draftStages';
 
 const BRAND = '#1B5E20';
 const INK = '#111827';
@@ -56,6 +66,7 @@ const BORDER = 'rgba(17, 24, 39, 0.09)';
 const AMBER = '#B45309';
 const DANGER = '#DC2626';
 const DRAFT_STORAGE_KEY = 'foodnerve_writers_application_draft_v1';
+const SUBMITTED_TOKEN_KEY = 'foodnerve_writers_submitted_token_v1';
 
 const livePulse = keyframes`
   0% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.55); }
@@ -552,14 +563,61 @@ export default function WritersApplicationClient({
     const hydratedRef = useRef(false);
     const draftIdRef = useRef<string | null>(null);
     const draftTokenRef = useRef<string | null>(null);
+    const [draftCredentials, setDraftCredentials] = useState<{
+        applicationId: string;
+        draftToken: string;
+    } | null>(null);
     const saveInFlightRef = useRef(false);
     const pendingSaveRef = useRef(false);
     const submittedRef = useRef(false);
+    const withdrawnRef = useRef(false);
+    const [withdrawnState, setWithdrawnState] = useState<{
+        reason: string | null;
+        futureBatchOk: boolean | null;
+    } | null>(null);
+    const [optOutDialogOpen, setOptOutDialogOpen] = useState(false);
+    const [optOutInitialReason, setOptOutInitialReason] = useState<
+        Exclude<WriterWithdrawReasonCode, 'closed_by_reviewer'> | undefined
+    >(undefined);
+    const [reopening, setReopening] = useState(false);
+    const [reopenError, setReopenError] = useState<string | null>(null);
+    const [isMobileInputFocused, setIsMobileInputFocused] = useState(false);
     const debounceTimerRef = useRef<number | null>(null);
+
+    const setDraftCreds = useCallback((id: string | null, token: string | null) => {
+        draftIdRef.current = id;
+        draftTokenRef.current = token;
+        setDraftCredentials(id && token ? { applicationId: id, draftToken: token } : null);
+    }, []);
 
     useEffect(() => {
         submittedRef.current = Boolean(submittedApplicationId);
     }, [submittedApplicationId]);
+
+    useEffect(() => {
+        const isTextInput = (el: EventTarget | null): boolean => {
+            if (!(el instanceof HTMLElement)) return false;
+            return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA';
+        };
+        const handleFocusIn = (e: FocusEvent) => {
+            if (window.innerWidth < 768 && isTextInput(e.target)) {
+                setIsMobileInputFocused(true);
+            }
+        };
+        const handleFocusOut = () => {
+            window.setTimeout(() => {
+                if (window.innerWidth >= 768 || !isTextInput(document.activeElement)) {
+                    setIsMobileInputFocused(false);
+                }
+            }, 60);
+        };
+        document.addEventListener('focusin', handleFocusIn);
+        document.addEventListener('focusout', handleFocusOut);
+        return () => {
+            document.removeEventListener('focusin', handleFocusIn);
+            document.removeEventListener('focusout', handleFocusOut);
+        };
+    }, []);
 
     const videoMethod: 'r2_upload' | 'google_drive' | 'external_link' | '' = useMemo(() => {
         if (videoTab === 'record' || videoTab === 'upload') return 'r2_upload';
@@ -645,7 +703,7 @@ export default function WritersApplicationClient({
     }, [currentDraftPayload]);
 
     const flushDraftSave = useCallback(async (override?: Partial<SaveWriterDraftInput>) => {
-        if (!hydratedRef.current || submittedRef.current) return;
+        if (!hydratedRef.current || submittedRef.current || withdrawnRef.current) return;
         if (override) {
             latestPayloadRef.current = { ...latestPayloadRef.current, ...override };
         }
@@ -658,6 +716,7 @@ export default function WritersApplicationClient({
         try {
             do {
                 pendingSaveRef.current = false;
+                if (withdrawnRef.current) break;
                 const payload = latestPayloadRef.current;
                 const hasAnyValue =
                     Boolean(payload.roleTrack) ||
@@ -693,19 +752,24 @@ export default function WritersApplicationClient({
                     draftToken: draftTokenRef.current || undefined,
                 });
 
+                if (res.alreadyWithdrawn) {
+                    withdrawnRef.current = true;
+                    setWithdrawnState((prev) => prev ?? { reason: null, futureBatchOk: null });
+                    setSaveState('idle');
+                    break;
+                }
+
                 if (res.alreadyCompleted) {
                     try {
                         window.localStorage.removeItem(DRAFT_STORAGE_KEY);
                     } catch {}
-                    draftIdRef.current = null;
-                    draftTokenRef.current = null;
+                    setDraftCreds(null, null);
                     setSaveState('idle');
                     break;
                 }
 
                 if (res.success && res.applicationId && res.draftToken) {
-                    draftIdRef.current = res.applicationId;
-                    draftTokenRef.current = res.draftToken;
+                    setDraftCreds(res.applicationId, res.draftToken);
                     try {
                         window.localStorage.setItem(
                             DRAFT_STORAGE_KEY,
@@ -717,13 +781,13 @@ export default function WritersApplicationClient({
                     } catch {}
                     setSaveState('saved');
                 }
-            } while (pendingSaveRef.current && !submittedRef.current);
+            } while (pendingSaveRef.current && !submittedRef.current && !withdrawnRef.current);
         } catch {
             // Non-blocking auto-save fallback
         } finally {
             saveInFlightRef.current = false;
         }
-    }, []);
+    }, [setDraftCreds]);
 
     // Hydrate saved draft from resume link or localStorage on mount
     useEffect(() => {
@@ -787,8 +851,7 @@ export default function WritersApplicationClient({
                 }
 
                 const d = res.draft;
-                draftIdRef.current = res.applicationId;
-                draftTokenRef.current = targetToken;
+                setDraftCreds(res.applicationId, targetToken);
 
                 setRoleTrack(d.roleTrack);
                 setFullName(d.fullName);
@@ -842,8 +905,17 @@ export default function WritersApplicationClient({
                 }
                 setConfirmedPerks(d.confirmedPerks);
                 setPage(d.currentPage || 1);
-                setResumedDraft(true);
-                setSaveState('saved');
+                if (res.isWithdrawn) {
+                    withdrawnRef.current = true;
+                    setWithdrawnState({
+                        reason: res.withdrawReason ?? null,
+                        futureBatchOk: res.futureBatchOk ?? null,
+                    });
+                    setSaveState('idle');
+                } else {
+                    setResumedDraft(true);
+                    setSaveState('saved');
+                }
             } catch {
                 // Non-blocking hydration fallback
             } finally {
@@ -858,11 +930,13 @@ export default function WritersApplicationClient({
         return () => {
             cancelled = true;
         };
-    }, []);
+    }, [setDraftCreds]);
 
     // Debounced progressive auto-save whenever any form value or section page changes
     useEffect(() => {
-        if (!hydratedRef.current || submittedApplicationId) return;
+        if (!hydratedRef.current || submittedApplicationId || withdrawnRef.current || withdrawnState) {
+            return;
+        }
         debounceTimerRef.current = window.setTimeout(() => {
             debounceTimerRef.current = null;
             void flushDraftSave();
@@ -903,6 +977,7 @@ export default function WritersApplicationClient({
         schoolAgeProofUrl,
         confirmedPerks,
         submittedApplicationId,
+        withdrawnState,
         flushDraftSave,
     ]);
 
@@ -912,7 +987,9 @@ export default function WritersApplicationClient({
             if (document.visibilityState === 'hidden' && debounceTimerRef.current !== null) {
                 window.clearTimeout(debounceTimerRef.current);
                 debounceTimerRef.current = null;
-                void flushDraftSave();
+                if (!withdrawnRef.current) {
+                    void flushDraftSave();
+                }
             }
         };
         document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -1055,8 +1132,12 @@ export default function WritersApplicationClient({
         setSubmitError(null);
         setResumedDraft(false);
         setSaveState('idle');
-        draftIdRef.current = null;
-        draftTokenRef.current = null;
+        withdrawnRef.current = false;
+        setWithdrawnState(null);
+        setOptOutDialogOpen(false);
+        setOptOutInitialReason(undefined);
+        setReopenError(null);
+        setDraftCreds(null, null);
         try {
             window.localStorage.removeItem(DRAFT_STORAGE_KEY);
         } catch {}
@@ -1326,10 +1407,18 @@ export default function WritersApplicationClient({
             }
             setSubmittedApplicationId(res.applicationId);
             setSubmitting(false);
-            draftIdRef.current = null;
-            draftTokenRef.current = null;
+            setDraftCreds(null, null);
             try {
                 window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+                if (res.draftToken) {
+                    window.localStorage.setItem(
+                        SUBMITTED_TOKEN_KEY,
+                        JSON.stringify({
+                            applicationId: res.applicationId,
+                            draftToken: res.draftToken,
+                        })
+                    );
+                }
             } catch {}
             scrollToTop();
         } catch (err: any) {
@@ -1344,6 +1433,47 @@ export default function WritersApplicationClient({
         'Availability, Audition & Verification',
         'Residency Terms Confirmation',
     ];
+
+    const firstName = fullName.trim().split(/\s+/)[0] || undefined;
+    const showFloatingOptOut =
+        !submittedApplicationId &&
+        !withdrawnState &&
+        Boolean(draftCredentials?.applicationId) &&
+        (email.includes('@') || whatsappPhone.replace(/\D/g, '').length >= 7) &&
+        !isMobileInputFocused;
+
+    const handleReopenDraft = async () => {
+        if (!draftCredentials?.applicationId || !draftCredentials?.draftToken) return;
+        setReopenError(null);
+        setReopening(true);
+        try {
+            const res = await reopenWriterApplicationDraft(
+                draftCredentials.applicationId,
+                draftCredentials.draftToken
+            );
+            if (!res.success) {
+                setReopenError(res.error || 'Could not reopen your draft right now.');
+                setReopening(false);
+                return;
+            }
+            withdrawnRef.current = false;
+            setWithdrawnState(null);
+            setResumedDraft(true);
+            setSaveState('saved');
+            setReopening(false);
+            scrollToTop();
+        } catch (err: any) {
+            setReopenError(err?.message || 'Could not reopen your draft.');
+            setReopening(false);
+        }
+    };
+
+    const parsedWithdrawn = withdrawnState ? parseWithdrawReason(withdrawnState.reason) : null;
+    const matchedWithdrawnOption = parsedWithdrawn
+        ? WRITER_WITHDRAW_REASON_OPTIONS.find((opt) => opt.code === parsedWithdrawn.code)
+        : undefined;
+    const withdrawnReasonLabel =
+        parsedWithdrawn?.label || matchedWithdrawnOption?.label || '';
 
     return (
         <Box
@@ -1542,7 +1672,7 @@ export default function WritersApplicationClient({
                                 Page {page} of 4 — {sectionTitles[page - 1]}
                             </Typography>
                             <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 1.25, flexShrink: 0 }}>
-                                {!submittedApplicationId && (saveState !== 'idle' || resumedDraft) && (
+                                {!submittedApplicationId && !withdrawnState && (saveState !== 'idle' || resumedDraft) && (
                                     <Typography sx={{ fontSize: '0.75rem', color: MUTED, fontWeight: 500 }}>
                                         {saveState === 'saving'
                                             ? 'Saving progress…'
@@ -1608,8 +1738,76 @@ export default function WritersApplicationClient({
                             </Link>
                         </Box>
                     </Box>
+                ) : withdrawnState ? (
+                    <Box
+                        sx={{
+                            bgcolor: '#FFFFFF',
+                            border: `1.5px solid ${BORDER}`,
+                            borderRadius: '18px',
+                            p: { xs: 3, sm: 4.5 },
+                            boxShadow: '0 2px 14px rgba(17, 24, 39, 0.04)',
+                            display: 'grid',
+                            gap: 1.75,
+                        }}
+                    >
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, color: BRAND }}>
+                            <CheckCircle2 size={24} />
+                            <Typography sx={{ fontSize: '1.2rem', fontWeight: 800, color: INK }}>
+                                Your draft is closed
+                            </Typography>
+                        </Box>
+                        <Typography sx={{ fontSize: '0.93rem', color: MUTED, lineHeight: 1.6 }}>
+                            We stopped follow-up messages for this form{firstName ? `, ${firstName}` : ''}.
+                        </Typography>
+                        {(withdrawnReasonLabel || withdrawnState.futureBatchOk) && (
+                            <Box
+                                sx={{
+                                    p: 2,
+                                    borderRadius: '14px',
+                                    bgcolor: '#F9FAFB',
+                                    border: `1px solid ${BORDER}`,
+                                    display: 'grid',
+                                    gap: 0.5,
+                                }}
+                            >
+                                {withdrawnReasonLabel && (
+                                    <Typography sx={{ fontSize: '0.88rem', color: INK, fontWeight: 600 }}>
+                                        Reason: {withdrawnReasonLabel}
+                                    </Typography>
+                                )}
+                                {parsedWithdrawn?.note && (
+                                    <Typography sx={{ fontSize: '0.84rem', color: MUTED }}>
+                                        Note: {parsedWithdrawn.note}
+                                    </Typography>
+                                )}
+                                {withdrawnState.futureBatchOk && (
+                                    <Typography sx={{ fontSize: '0.84rem', color: BRAND, fontWeight: 600 }}>
+                                        We noted that we can still check back with you for a future batch.
+                                    </Typography>
+                                )}
+                            </Box>
+                        )}
+                        {reopenError && (
+                            <Alert severity="error" sx={{ borderRadius: '12px' }}>
+                                {reopenError}
+                            </Alert>
+                        )}
+                        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.25, pt: 0.5 }}>
+                            <PremiumButton
+                                type="button"
+                                baseColor={BRAND}
+                                disabled={reopening || !draftCredentials}
+                                startIcon={
+                                    reopening ? <CircularProgress size={16} color="inherit" /> : undefined
+                                }
+                                onClick={handleReopenDraft}
+                            >
+                                {reopening ? 'Reopening…' : 'Reopen my draft & continue'}
+                            </PremiumButton>
+                        </Box>
+                    </Box>
                 ) : (
-                    <Box sx={{ display: 'grid', gap: 2 }}>
+                    <Box sx={{ display: 'grid', gap: 2, pb: showFloatingOptOut ? 11 : 0 }}>
                         {/* Sliding Viewport Wrapper */}
                         <Box sx={{ overflow: 'hidden', mx: -0.5, px: 0.5, py: 0.5 }}>
                             <Box
@@ -2033,6 +2231,45 @@ export default function WritersApplicationClient({
                                                     setPageError(null);
                                                 }}
                                             />
+                                            {flatmateOption === 'no' && (
+                                                <Box
+                                                    sx={{
+                                                        mt: 1.5,
+                                                        p: 1.5,
+                                                        borderRadius: '12px',
+                                                        bgcolor: 'rgba(180, 83, 9, 0.08)',
+                                                        border: '1px solid rgba(180, 83, 9, 0.24)',
+                                                        fontSize: '0.84rem',
+                                                        lineHeight: 1.5,
+                                                        color: '#78350F',
+                                                    }}
+                                                >
+                                                    Batch 3 is a shared on-site flat in Ikorodu. If that won&apos;t work for you,{' '}
+                                                    <Box
+                                                        component="button"
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setOptOutInitialReason('shared_flat');
+                                                            setOptOutDialogOpen(true);
+                                                        }}
+                                                        sx={{
+                                                            p: 0,
+                                                            border: 'none',
+                                                            bgcolor: 'transparent',
+                                                            color: '#92400E',
+                                                            fontFamily: 'inherit',
+                                                            fontSize: 'inherit',
+                                                            fontWeight: 700,
+                                                            textDecoration: 'underline',
+                                                            cursor: 'pointer',
+                                                            display: 'inline',
+                                                        }}
+                                                    >
+                                                        close your draft &amp; skip follow-ups
+                                                    </Box>
+                                                    .
+                                                </Box>
+                                            )}
                                         </QuestionCard>
 
                                         <QuestionCard
@@ -2524,6 +2761,99 @@ export default function WritersApplicationClient({
                     </Box>
                 )}
             </Container>
+
+            {showFloatingOptOut && (
+                <Box
+                    role="region"
+                    aria-label="Opt out of follow-up messages"
+                    sx={{
+                        position: 'fixed',
+                        bottom: { xs: 14, sm: 20 },
+                        left: '50%',
+                        transform: 'translateX(-50%)',
+                        width: 'calc(100% - 24px)',
+                        maxWidth: 600,
+                        zIndex: 1200,
+                        bgcolor: 'rgba(255, 255, 255, 0.94)',
+                        backdropFilter: 'blur(12px)',
+                        border: `1px solid ${BORDER}`,
+                        borderRadius: '16px',
+                        boxShadow: '0 10px 30px rgba(17, 24, 39, 0.12)',
+                        px: { xs: 1.75, sm: 2.25 },
+                        py: 1.25,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: 1.25,
+                    }}
+                >
+                    <Typography sx={{ fontSize: '0.84rem', color: INK, lineHeight: 1.4 }}>
+                        <strong>We follow up on unfinished forms.</strong>{' '}
+                        <Box component="span" sx={{ color: MUTED }}>
+                            Changed your mind?
+                        </Box>
+                    </Typography>
+                    <PremiumButton
+                        type="button"
+                        variant="outlined"
+                        baseColor={BRAND}
+                        onClick={() => {
+                            setOptOutInitialReason(undefined);
+                            setOptOutDialogOpen(true);
+                        }}
+                        sx={{ py: '6px', px: '14px', fontSize: '0.82rem', flexShrink: 0 }}
+                    >
+                        Opt out in 1 tap
+                    </PremiumButton>
+                </Box>
+            )}
+
+            <Dialog
+                open={optOutDialogOpen}
+                onClose={() => setOptOutDialogOpen(false)}
+                maxWidth="sm"
+                fullWidth
+                slotProps={{
+                    paper: {
+                        sx: {
+                            borderRadius: '18px',
+                            p: { xs: 0.5, sm: 1 },
+                            bgcolor: '#FFFFFF',
+                        },
+                    },
+                }}
+            >
+                <DialogContent sx={{ p: { xs: 2.25, sm: 3 } }}>
+                    {optOutDialogOpen && (
+                        <WriterOptOutSheet
+                            key={optOutInitialReason || 'default'}
+                            applicationId={draftCredentials?.applicationId}
+                            draftToken={draftCredentials?.draftToken}
+                            firstName={firstName}
+                            initialReasonCode={optOutInitialReason}
+                            requireVerification={
+                                !draftCredentials?.applicationId || !draftCredentials?.draftToken
+                            }
+                            onCancel={() => setOptOutDialogOpen(false)}
+                            onCompleted={(result) => {
+                                if (debounceTimerRef.current !== null) {
+                                    window.clearTimeout(debounceTimerRef.current);
+                                    debounceTimerRef.current = null;
+                                }
+                                withdrawnRef.current = true;
+                                setWithdrawnState({
+                                    reason: result.reasonCode,
+                                    futureBatchOk: result.futureBatchOk,
+                                });
+                                setSaveState('idle');
+                                setOptOutDialogOpen(false);
+                                scrollToTop();
+                            }}
+                        />
+                    )}
+                </DialogContent>
+            </Dialog>
         </Box>
     );
 }

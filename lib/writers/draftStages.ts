@@ -50,6 +50,106 @@ export type CompletedInviteMode = 'standard' | 'ai_personal' | 'reject_overquali
 
 export interface StageMessagingOptions {
   meetingTime?: string;
+  optOutUrl?: string;
+}
+
+export type WriterWithdrawReasonCode =
+  | 'exams_schedule'
+  | 'ikorodu_onsite'
+  | 'shared_flat'
+  | 'video_step'
+  | 'pay_terms'
+  | 'other_role'
+  | 'closed_by_reviewer';
+
+export const WRITER_WITHDRAW_REASON_OPTIONS = [
+  {
+    code: 'exams_schedule',
+    label: 'Exams or school schedule right now',
+    shortLabel: 'Exams / Schedule',
+    suggestFutureBatch: true,
+  },
+  {
+    code: 'ikorodu_onsite',
+    label: "Can't stay on-site in Ikorodu",
+    shortLabel: 'On-Site Ikorodu',
+  },
+  {
+    code: 'shared_flat',
+    label: "Can't live in a shared flat",
+    shortLabel: 'Shared Flat',
+  },
+  {
+    code: 'video_step',
+    label: "Don't want to record the 60-second video",
+    shortLabel: '60s Video',
+  },
+  {
+    code: 'pay_terms',
+    label: "Pay or terms don't fit what I need",
+    shortLabel: 'Pay / Terms',
+  },
+  {
+    code: 'other_role',
+    label: 'Got another role / not interested',
+    shortLabel: 'Other Role / Not Interested',
+  },
+] as const;
+
+export function parseWithdrawReason(raw?: string | null): {
+  code: string;
+  label: string;
+  shortLabel: string;
+  note: string;
+} {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) {
+    return {
+      code: '',
+      label: 'Stopped application',
+      shortLabel: 'Withdrawn',
+      note: '',
+    };
+  }
+
+  const colonIdx = trimmed.indexOf(':');
+  const candidateCode = (colonIdx >= 0 ? trimmed.slice(0, colonIdx) : trimmed).trim();
+  const note = colonIdx >= 0 ? trimmed.slice(colonIdx + 1).trim() : '';
+
+  if (candidateCode === 'closed_by_reviewer') {
+    return {
+      code: 'closed_by_reviewer',
+      label: 'Closed by reviewer (not moving forward)',
+      shortLabel: 'Closed by Reviewer',
+      note,
+    };
+  }
+
+  const matched = WRITER_WITHDRAW_REASON_OPTIONS.find((opt) => opt.code === candidateCode);
+  if (matched) {
+    return {
+      code: matched.code,
+      label: matched.label,
+      shortLabel: matched.shortLabel,
+      note,
+    };
+  }
+
+  return {
+    code: 'closed_by_reviewer',
+    label: trimmed,
+    shortLabel: trimmed.length > 28 ? `${trimmed.slice(0, 25)}...` : trimmed,
+    note: '',
+  };
+}
+
+export function buildWriterOptOutUrl(id?: string | null, token?: string | null): string {
+  const cleanId = (id || '').trim();
+  const cleanToken = (token || '').trim();
+  if (cleanId && cleanToken) {
+    return `https://foodnerve.com/writers/opt-out?id=${encodeURIComponent(cleanId)}&token=${encodeURIComponent(cleanToken)}`;
+  }
+  return 'https://foodnerve.com/writers/opt-out';
 }
 
 export interface CompletedInviteCopyInput {
@@ -157,6 +257,19 @@ export function classifyDraftDropOff(input: DraftStageInput): DraftStageInfo {
   };
 }
 
+function renderOptOutHtmlFooter(optOutUrl?: string): string {
+  const clean = (optOutUrl || '').trim();
+  if (!clean) return '';
+  const safeUrl = escapeHtml(clean);
+  return `<p style="margin: 10px 0 0; font-size: 12px; line-height: 1.5; color: #9CA3AF;">Not pursuing Batch 3? <a href="${safeUrl}" style="color: #6B7280; text-decoration: underline;">Stop follow-up emails here</a>.</p>`;
+}
+
+function renderOptOutTextFooter(optOutUrl?: string): string {
+  const clean = (optOutUrl || '').trim();
+  if (!clean) return '';
+  return `\nNot pursuing Batch 3? Stop follow-up emails here: ${clean}`;
+}
+
 function wrapEmailHtml(params: {
   eyebrow: string;
   heading: string;
@@ -165,6 +278,7 @@ function wrapEmailHtml(params: {
   calloutHtml?: string;
   ctaLabel: string;
   resumeUrl: string;
+  optOutUrl?: string;
 }): string {
   const safeUrl = escapeHtml(params.resumeUrl);
   const bodyParagraphs = params.paragraphsHtml
@@ -208,6 +322,7 @@ function wrapEmailHtml(params: {
           Questions or need help finishing up? Reply to this email or message Raphael on WhatsApp at <strong>+234 905 073 7183</strong>.<br/>
           &mdash; FoodNerve Writers Cohort &bull; Darkpore Media Africa
         </p>
+        ${renderOptOutHtmlFooter(params.optOutUrl)}
       </div>
     </div>
   </body>
@@ -340,6 +455,7 @@ export function buildCompletedTodayCorrectionEmail(params: {
   meetingTime?: string;
   targetIso?: string;
   recipientKey?: string;
+  optOutUrl?: string;
 }): { subject: string; html: string; text: string } {
   const firstName = getFirstName(params.fullName);
   const safeName = escapeHtml(firstName);
@@ -388,6 +504,7 @@ export function buildCompletedTodayCorrectionEmail(params: {
           Reply or message me on WhatsApp at <strong>+234 905 073 7183</strong> once you see this so I know you got the time update.<br/>
           &mdash; Raphael, FoodNerve
         </p>
+        ${renderOptOutHtmlFooter(params.optOutUrl)}
       </div>
     </div>
   </body>
@@ -404,6 +521,7 @@ export function buildCompletedTodayCorrectionEmail(params: {
     '',
     'Reply or message me on WhatsApp at +234 905 073 7183 once you see this.',
     '— Raphael, FoodNerve',
+    ...(params.optOutUrl?.trim() ? [renderOptOutTextFooter(params.optOutUrl)] : []),
   ].join('\n');
 
   return { subject, html, text };
@@ -471,6 +589,7 @@ export function buildIncompleteTodayCorrectionEmail(
     calloutHtml: `<strong>Deadline today:</strong> Finish before <strong>${safeMeetingTime}</strong>, or WhatsApp <strong>+234 905 073 7183</strong> right now for help or a quick live call.`,
     ctaLabel: 'Finish Before 6:00 PM Today',
     resumeUrl,
+    optOutUrl: options?.optOutUrl,
   });
 
   const text = [
@@ -483,6 +602,7 @@ export function buildIncompleteTodayCorrectionEmail(
     '',
     'If you have any issues at all, message me on WhatsApp at +234 905 073 7183. And if you cannot send in your 60-second video, I am open to having a quick live video call with you answering the question live — the video is just to be assured you are a real person and have good articulation of the English language.',
     '— Raphael, FoodNerve',
+    ...(options?.optOutUrl?.trim() ? [renderOptOutTextFooter(options.optOutUrl)] : []),
   ].join('\n');
 
   return { subject, html, text, stageInfo };
@@ -497,6 +617,7 @@ export function renderMeetingInviteHtml(params: {
   bodyText: string;
   meetingLink?: string;
   meetingTime?: string;
+  optOutUrl?: string;
 }): string {
   const meetingLink = (params.meetingLink || '').trim();
   const hasHttpLink = /^https?:\/\//i.test(meetingLink);
@@ -545,6 +666,7 @@ export function renderMeetingInviteHtml(params: {
           Questions? Reply to this email or message Raphael on WhatsApp at <strong>+234 905 073 7183</strong>.<br/>
           &mdash; FoodNerve Writers Cohort &bull; Darkpore Media Africa
         </p>
+        ${renderOptOutHtmlFooter(params.optOutUrl)}
       </div>
     </div>
   </body>
@@ -572,6 +694,8 @@ export function buildStageEmailContent(
   const videoCallPlainNote =
     `If you have any issues at all, message me on WhatsApp at +234 905 073 7183. And if you cannot send in your 60-second video, I am open to having a quick live video call with you where you answer the question live — the video is simply to be assured you are a real person and have good articulation of the English language.`;
 
+  const optOutLines = options?.optOutUrl?.trim() ? [renderOptOutTextFooter(options.optOutUrl)] : [];
+
   switch (stageInfo.stage) {
     case 'video_stuck': {
       const subject = 'Meeting is today at 6 PM — finish your FoodNerve form (or do a quick live video call)';
@@ -588,6 +712,7 @@ export function buildStageEmailContent(
           `<strong>Meeting time:</strong> ${safeMeetingTime}.<br/><strong>Stuck on the video?</strong> Message <strong>+234 905 073 7183</strong> on WhatsApp and we can do a quick live video call answering the prompt.`,
         ctaLabel: 'Resume & Submit Step 3',
         resumeUrl,
+        optOutUrl: options?.optOutUrl,
       });
       const text = [
         `Hi ${firstName},`,
@@ -599,6 +724,7 @@ export function buildStageEmailContent(
         '',
         videoCallPlainNote,
         '- Raphael, FoodNerve',
+        ...optOutLines,
       ].join('\n');
 
       return { subject, html, text, stageInfo };
@@ -619,6 +745,7 @@ export function buildStageEmailContent(
           `<strong>Meeting time:</strong> ${safeMeetingTime}. Open your saved link below to attach your document and submit before 6 PM.`,
         ctaLabel: 'Upload Proof & Submit',
         resumeUrl,
+        optOutUrl: options?.optOutUrl,
       });
       const text = [
         `Hi ${firstName},`,
@@ -630,6 +757,7 @@ export function buildStageEmailContent(
         '',
         videoCallPlainNote,
         '- Raphael, FoodNerve',
+        ...optOutLines,
       ].join('\n');
 
       return { subject, html, text, stageInfo };
@@ -650,6 +778,7 @@ export function buildStageEmailContent(
           `<strong>Meeting time:</strong> ${safeMeetingTime}. Need a quick live video call instead of uploading? Message <strong>+234 905 073 7183</strong> on WhatsApp.`,
         ctaLabel: 'Resume Step 3',
         resumeUrl,
+        optOutUrl: options?.optOutUrl,
       });
       const text = [
         `Hi ${firstName},`,
@@ -661,6 +790,7 @@ export function buildStageEmailContent(
         '',
         videoCallPlainNote,
         '- Raphael, FoodNerve',
+        ...optOutLines,
       ].join('\n');
 
       return { subject, html, text, stageInfo };
@@ -681,6 +811,7 @@ export function buildStageEmailContent(
           `<strong>Meeting time:</strong> ${safeMeetingTime}. Open your link below to complete Steps 2 &amp; 3 before 6 PM.`,
         ctaLabel: 'Continue Step 2',
         resumeUrl,
+        optOutUrl: options?.optOutUrl,
       });
       const text = [
         `Hi ${firstName},`,
@@ -692,6 +823,7 @@ export function buildStageEmailContent(
         '',
         videoCallPlainNote,
         '- Raphael, FoodNerve',
+        ...optOutLines,
       ].join('\n');
 
       return { subject, html, text, stageInfo };
@@ -712,6 +844,7 @@ export function buildStageEmailContent(
           `<strong>Meeting time:</strong> ${safeMeetingTime}. Finish your form before 6 PM, or WhatsApp <strong>+234 905 073 7183</strong> if anything blocks you.`,
         ctaLabel: 'Resume Application',
         resumeUrl,
+        optOutUrl: options?.optOutUrl,
       });
       const text = [
         `Hi ${firstName},`,
@@ -721,6 +854,7 @@ export function buildStageEmailContent(
         '',
         videoCallPlainNote,
         '- Raphael, FoodNerve',
+        ...optOutLines,
       ].join('\n');
 
       return { subject, html, text, stageInfo };
@@ -824,12 +958,13 @@ export function computeAgeFromDob(dateOfBirth?: string | null, refDate: Date = n
   return age > 10 && age < 90 ? age : null;
 }
 
-const EXCLUDED_SILENT_STATUSES = new Set(['on_site', 'retained', 'rejected', 'shortlisted']);
+const EXCLUDED_SILENT_STATUSES = new Set(['on_site', 'retained', 'rejected', 'shortlisted', 'withdrawn']);
 
 export function matchesOfficeHourFilter(
   row: {
     isCompleted?: boolean;
     status?: string | null;
+    emailOptOutAt?: string | Date | null;
     gender?: string | null;
     university?: string | null;
     dateOfBirth?: string | null;
@@ -837,6 +972,10 @@ export function matchesOfficeHourFilter(
   },
   opts: OfficeHourFilterOptions,
 ): boolean {
+  if ((row.status || '').trim().toLowerCase() === 'withdrawn' || Boolean(row.emailOptOutAt)) {
+    return false;
+  }
+
   const email = (row.email || '').trim();
   if (!email || !email.includes('@')) return false;
 
@@ -1007,6 +1146,7 @@ export function buildOfficeHourEmail(
     recipientKey?: string;
     now?: Date;
     sessionTitle?: string;
+    optOutUrl?: string;
   },
 ): { subject: string; html: string; text: string } {
   const session = getNextOfficeHourSession(options?.now);
@@ -1114,6 +1254,7 @@ export function buildOfficeHourEmail(
           Want to ask early? Reply here or WhatsApp Raphael at <strong>+234 905 073 7183</strong>.<br/>
           &mdash; Raphael &amp; Dr. Adefolami, FoodNerve
         </p>
+        ${renderOptOutHtmlFooter(options?.optOutUrl)}
       </div>
     </div>
   </body>
@@ -1136,6 +1277,7 @@ export function buildOfficeHourEmail(
     '',
     'Questions before the call? WhatsApp +234 905 073 7183.',
     '— Raphael & Dr. Adefolami, FoodNerve',
+    ...(options?.optOutUrl?.trim() ? [renderOptOutTextFooter(options.optOutUrl)] : []),
   ].join('\n');
 
   return { subject, html, text };

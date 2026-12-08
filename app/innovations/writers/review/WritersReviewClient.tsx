@@ -71,6 +71,7 @@ import {
   clearWriterWhatsAppOfficeHourSession,
   getWriterApplicationsAdmin,
   markWriterMeetingInvited,
+  markWriterNotMovingForwardAdmin,
   markWriterWhatsAppOfficeHourSent,
   sendBulkCompletedMeetingInvites,
   sendBulkCompletedTodayCorrectionEmails,
@@ -103,6 +104,7 @@ import {
   getNextOfficeHourSession,
   matchesOfficeHourFilter,
   OFFICE_HOUR_MEET_LINK,
+  parseWithdrawReason,
   renderMeetingInviteHtml,
   type CompletedInviteMode,
   type DraftStageInfo,
@@ -209,6 +211,12 @@ const STATUS_META: Record<
     color: '#475569',
     border: 'rgba(100, 116, 139, 0.26)',
   },
+  withdrawn: {
+    label: 'Self-Withdrawn',
+    bg: 'rgba(100, 116, 139, 0.11)',
+    color: '#334155',
+    border: 'rgba(100, 116, 139, 0.30)',
+  },
 };
 
 const DURATION_LABELS: Record<string, string> = {
@@ -291,7 +299,13 @@ function computeAgeLabel(dob: string): string | null {
   return age !== null ? `${age} yrs` : null;
 }
 
-type ReadinessBucket = 'all' | 'ready_now' | 'ready_later' | 'invited' | 'accepted' | 'rejected';
+type ReadinessBucket = 'all' | 'ready_now' | 'ready_later' | 'invited' | 'accepted' | 'rejected' | 'withdrawn';
+
+function isApplicantOptedOut(
+  app: Pick<WriterApplicationRecord, 'status' | 'emailOptOutAt'>
+): boolean {
+  return app.status === 'withdrawn' || Boolean(app.emailOptOutAt);
+}
 
 function isReadyNowStart(availableStartDate: string, referenceMs: number): boolean {
   if (!availableStartDate) return false;
@@ -586,7 +600,9 @@ export default function WritersReviewClient() {
   const [draftRating, setDraftRating] = useState<number | null>(null);
   const [draftNotes, setDraftNotes] = useState('');
   const [savingReview, setSavingReview] = useState(false);
+  const [archivingNotMovingForward, setArchivingNotMovingForward] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [showWithdrawnDrafts, setShowWithdrawnDrafts] = useState(false);
   const [sendingReminderId, setSendingReminderId] = useState<string | null>(null);
   const [reminderFeedback, setReminderFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [bulkReminderScope, setBulkReminderScope] = useState<'page3' | 'all_unreminded' | 'all_incomplete' | null>(null);
@@ -987,6 +1003,45 @@ export default function WritersReviewClient() {
     fetchAdminData(unlockedPasscode, filters, false);
   };
 
+  const handleMarkNotMovingForward = async (app: WriterApplicationRecord) => {
+    if (!unlockedPasscode) return;
+    setArchivingNotMovingForward(true);
+    setSaveFeedback(null);
+
+    const res = await markWriterNotMovingForwardAdmin(unlockedPasscode, app.id);
+    setArchivingNotMovingForward(false);
+
+    if (!res.success) {
+      setSaveFeedback({
+        type: 'error',
+        text: res.error || 'Failed to mark application as not moving forward.',
+      });
+      return;
+    }
+
+    const nextOptOutAt = res.emailOptOutAt || new Date().toISOString();
+    const nextReason = res.withdrawReason || 'closed_by_reviewer';
+    setApplications((prev) =>
+      prev.map((item) =>
+        item.id === app.id
+          ? {
+              ...item,
+              status: 'withdrawn',
+              emailOptOutAt: nextOptOutAt,
+              withdrawReason: nextReason,
+              futureBatchOk: false,
+              updatedAt: nextOptOutAt,
+            }
+          : item
+      )
+    );
+    setDraftStatus('withdrawn');
+    setSaveFeedback({
+      type: 'success',
+      text: 'Closed silently (no email sent) — messaging locked.',
+    });
+  };
+
   const handleSendDraftReminder = async (app: WriterApplicationRecord) => {
     if (!unlockedPasscode) return;
     setSendingReminderId(app.id);
@@ -1033,6 +1088,7 @@ export default function WritersReviewClient() {
     };
     if (activeTab !== 'incomplete') return counts;
     for (const app of applications) {
+      if (isApplicantOptedOut(app)) continue;
       const info = classifyDraftDropOff(app);
       counts[info.stage] += 1;
       if (app.email) counts.allIncompleteWithEmail += 1;
@@ -1058,7 +1114,7 @@ export default function WritersReviewClient() {
       summary.completedTotal += 1;
       if (app.meetingInviteSentAt || app.status === 'invited') {
         summary.invitedStamped += 1;
-      } else if (app.status !== 'rejected' && app.email) {
+      } else if (app.status !== 'rejected' && !isApplicantOptedOut(app) && app.email) {
         summary.pendingAny += 1;
         if (app.personalAntiAiPasted || app.boyStoryPasted) {
           summary.pendingAiFlagged += 1;
@@ -1078,12 +1134,15 @@ export default function WritersReviewClient() {
       invited: 0,
       accepted: 0,
       rejected: 0,
+      withdrawn: 0,
     };
     if (activeTab !== 'pipeline') return counts;
     for (const app of applications) {
       if (!app.isCompleted) continue;
       counts.all += 1;
-      if (app.status === 'rejected') {
+      if (isApplicantOptedOut(app)) {
+        counts.withdrawn += 1;
+      } else if (app.status === 'rejected') {
         counts.rejected += 1;
       } else if (isReadyNowStart(app.availableStartDate, referenceDayMs)) {
         counts.ready_now += 1;
@@ -1100,8 +1159,31 @@ export default function WritersReviewClient() {
     return counts;
   }, [applications, activeTab, referenceDayMs]);
 
+  const withdrawnDraftCount = useMemo(
+    () => applications.filter((a) => !a.isCompleted && isApplicantOptedOut(a)).length,
+    [applications]
+  );
+
+  const withdrawnDropOffSummary = useMemo(() => {
+    if (activeTab !== 'incomplete' || !showWithdrawnDrafts || withdrawnDraftCount === 0) return '';
+    const counts = new Map<string, number>();
+    for (const a of applications) {
+      if (a.isCompleted || !isApplicantOptedOut(a)) continue;
+      const label = parseWithdrawReason(a.withdrawReason).shortLabel;
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    if (counts.size === 0) return '';
+    const parts = Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([label, count]) => `${label}: ${count}`);
+    return `Drop-off reasons: ${parts.join(' · ')}`;
+  }, [applications, activeTab, showWithdrawnDrafts, withdrawnDraftCount]);
+
   const displayedApplications = useMemo(() => {
     let base = applications;
+    if (activeTab === 'incomplete' && !showWithdrawnDrafts) {
+      base = base.filter((a) => !isApplicantOptedOut(a));
+    }
     if (activeTab === 'pipeline' && readinessBucket !== 'all') {
       const sortByStartAsc = (list: WriterApplicationRecord[]) =>
         [...list].sort((a, b) => (a.availableStartDate || '9999').localeCompare(b.availableStartDate || '9999'));
@@ -1110,14 +1192,20 @@ export default function WritersReviewClient() {
         case 'ready_now':
           base = sortByStartAsc(
             applications.filter(
-              (a) => a.status !== 'rejected' && isReadyNowStart(a.availableStartDate, referenceDayMs)
+              (a) =>
+                a.status !== 'rejected' &&
+                !isApplicantOptedOut(a) &&
+                isReadyNowStart(a.availableStartDate, referenceDayMs)
             )
           );
           break;
         case 'ready_later':
           base = sortByStartAsc(
             applications.filter(
-              (a) => a.status !== 'rejected' && !isReadyNowStart(a.availableStartDate, referenceDayMs)
+              (a) =>
+                a.status !== 'rejected' &&
+                !isApplicantOptedOut(a) &&
+                !isReadyNowStart(a.availableStartDate, referenceDayMs)
             )
           );
           break;
@@ -1129,6 +1217,9 @@ export default function WritersReviewClient() {
           break;
         case 'rejected':
           base = applications.filter((a) => a.status === 'rejected');
+          break;
+        case 'withdrawn':
+          base = applications.filter((a) => isApplicantOptedOut(a));
           break;
       }
     }
@@ -1152,6 +1243,7 @@ export default function WritersReviewClient() {
   }, [
     applications,
     activeTab,
+    showWithdrawnDrafts,
     readinessBucket,
     referenceDayMs,
     applyOfficeHourFilterToList,
@@ -1657,8 +1749,61 @@ export default function WritersReviewClient() {
     window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
+  const renderOptedOutBadges = (app: WriterApplicationRecord, compact = false) => {
+    const reason = parseWithdrawReason(app.withdrawReason);
+    const chipHeight = compact ? 22 : 24;
+    const chipFont = compact ? '0.68rem' : '0.73rem';
+    return (
+      <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+        <Chip
+          label="Opted Out — Messages Stopped"
+          size="small"
+          sx={{
+            height: chipHeight,
+            fontFamily: FONT_BODY,
+            fontWeight: 700,
+            fontSize: chipFont,
+            bgcolor: 'rgba(100, 116, 139, 0.11)',
+            color: '#334155',
+            border: '1.5px solid rgba(100, 116, 139, 0.30)',
+          }}
+        />
+        <Chip
+          label={reason.shortLabel}
+          size="small"
+          sx={{
+            height: chipHeight,
+            fontFamily: FONT_BODY,
+            fontWeight: 700,
+            fontSize: chipFont,
+            bgcolor: 'rgba(15, 23, 42, 0.05)',
+            color: PALETTE.inkMuted,
+            border: `1px solid ${PALETTE.glassBorder}`,
+          }}
+        />
+        {app.futureBatchOk && (
+          <Chip
+            label="Open Next Batch"
+            size="small"
+            sx={{
+              height: chipHeight,
+              fontFamily: FONT_BODY,
+              fontWeight: 700,
+              fontSize: chipFont,
+              bgcolor: 'rgba(37, 99, 235, 0.09)',
+              color: '#1D4ED8',
+              border: '1.5px solid rgba(37, 99, 235, 0.28)',
+            }}
+          />
+        )}
+      </Stack>
+    );
+  };
+
   const renderApplicantDetail = (app: WriterApplicationRecord) => {
     const statusMeta = STATUS_META[app.status as WriterApplicationStatus] || STATUS_META.new;
+    const optedOut = isApplicantOptedOut(app);
+    const parsedWithdraw = optedOut ? parseWithdrawReason(app.withdrawReason) : null;
     const draftStage = !app.isCompleted ? classifyDraftDropOff(app) : null;
     const antiAiWords = countWords(app.personalAntiAiText);
     const boyStoryWords = countWords(app.boyStoryText);
@@ -1799,7 +1944,9 @@ export default function WritersReviewClient() {
               )}
             </Box>
 
-            {app.isCompleted ? (
+            {optedOut ? (
+              renderOptedOutBadges(app, false)
+            ) : app.isCompleted ? (
               <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
                 <Button
                   component="a"
@@ -1956,6 +2103,25 @@ export default function WritersReviewClient() {
               </Stack>
             )}
           </Stack>
+
+          {optedOut && parsedWithdraw && (
+            <Box
+              sx={{
+                px: 1.5,
+                py: 1.1,
+                mb: 1.5,
+                borderRadius: '12px',
+                bgcolor: 'rgba(100, 116, 139, 0.09)',
+                border: '1.5px solid rgba(100, 116, 139, 0.28)',
+              }}
+            >
+              <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, color: '#334155' }}>
+                Opted out: {app.emailOptOutAt ? formatDateTime(app.emailOptOutAt) : 'Closed'} · Reason: {parsedWithdraw.label}
+                {parsedWithdraw.note ? ` — "${parsedWithdraw.note}"` : ''}
+                {app.futureBatchOk ? ' · Open Next Batch' : ''}
+              </Typography>
+            </Box>
+          )}
 
           {(!app.isCompleted && (reminderFeedback || app.reminderSentAt)) || app.waOfficeHourSentAt ? (
             <Stack spacing={1} sx={{ mb: 1.5 }}>
@@ -2180,7 +2346,7 @@ export default function WritersReviewClient() {
                 <Button
                   type="button"
                   variant="contained"
-                  disabled={!app.email || sendingInvite || !inviteSubject.trim() || !inviteBody.trim()}
+                  disabled={optedOut || !app.email || sendingInvite || !inviteSubject.trim() || !inviteBody.trim()}
                   startIcon={sendingInvite ? <CircularProgress size={15} color="inherit" /> : <Send size={15} />}
                   onClick={() => handleSendCustomMeetingInvite(app)}
                   sx={{
@@ -2203,7 +2369,7 @@ export default function WritersReviewClient() {
                       : 'Send Custom Invite Email'}
                 </Button>
 
-                {waDigits && (
+                {!optedOut && waDigits && (
                   <Button
                     component="a"
                     href={`https://wa.me/${waDigits}?text=${encodeURIComponent(inviteBody)}`}
@@ -2226,7 +2392,7 @@ export default function WritersReviewClient() {
                   </Button>
                 )}
 
-                {waDigits && inviteMode !== 'reject_overqualified' && (
+                {!optedOut && waDigits && inviteMode !== 'reject_overqualified' && (
                   <Button
                     component="a"
                     href={`https://wa.me/${waDigits}?text=${encodeURIComponent(
@@ -2260,7 +2426,7 @@ export default function WritersReviewClient() {
                   <Button
                     type="button"
                     variant="outlined"
-                    disabled={stampingInvite}
+                    disabled={optedOut || stampingInvite}
                     startIcon={stampingInvite ? <CircularProgress size={14} /> : <Check size={15} />}
                     onClick={() => handleStampMeetingInvited(app)}
                     sx={{
@@ -2766,26 +2932,58 @@ export default function WritersReviewClient() {
                 </Alert>
               )}
             </Box>
-            <Button
-              type="button"
-              variant="contained"
-              disabled={savingReview}
-              startIcon={savingReview ? <CircularProgress size={16} color="inherit" /> : <Save size={16} />}
-              onClick={handleSaveReview}
-              sx={{
-                bgcolor: PALETTE.forest,
-                color: '#FFFFFF',
-                borderRadius: '12px',
-                px: 3,
-                py: 1.1,
-                fontFamily: FONT_BODY,
-                fontWeight: 700,
-                textTransform: 'none',
-                '&:hover': { bgcolor: PALETTE.emerald },
-              }}
-            >
-              {savingReview ? 'Saving...' : 'Save Review'}
-            </Button>
+            <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              {!optedOut &&
+                app.status !== 'rejected' &&
+                app.status !== 'on_site' &&
+                app.status !== 'retained' && (
+                  <Button
+                    type="button"
+                    variant="outlined"
+                    disabled={archivingNotMovingForward || savingReview}
+                    startIcon={archivingNotMovingForward ? <CircularProgress size={15} color="inherit" /> : undefined}
+                    onClick={() => handleMarkNotMovingForward(app)}
+                    sx={{
+                      borderColor: 'rgba(100, 116, 139, 0.35)',
+                      borderWidth: '1.5px',
+                      color: '#475569',
+                      borderRadius: '12px',
+                      px: 2,
+                      py: 1,
+                      fontFamily: FONT_BODY,
+                      fontWeight: 700,
+                      fontSize: '0.82rem',
+                      textTransform: 'none',
+                      '&:hover': {
+                        bgcolor: 'rgba(100, 116, 139, 0.08)',
+                        borderColor: '#475569',
+                      },
+                    }}
+                  >
+                    {archivingNotMovingForward ? 'Closing…' : 'Not Moving Forward (No Email)'}
+                  </Button>
+                )}
+              <Button
+                type="button"
+                variant="contained"
+                disabled={savingReview || archivingNotMovingForward}
+                startIcon={savingReview ? <CircularProgress size={16} color="inherit" /> : <Save size={16} />}
+                onClick={handleSaveReview}
+                sx={{
+                  bgcolor: PALETTE.forest,
+                  color: '#FFFFFF',
+                  borderRadius: '12px',
+                  px: 3,
+                  py: 1.1,
+                  fontFamily: FONT_BODY,
+                  fontWeight: 700,
+                  textTransform: 'none',
+                  '&:hover': { bgcolor: PALETTE.emerald },
+                }}
+              >
+                {savingReview ? 'Saving...' : 'Save Review'}
+              </Button>
+            </Stack>
           </Stack>
         </Box>
       </Stack>
@@ -3465,6 +3663,22 @@ export default function WritersReviewClient() {
                             />
                           </>
                         )}
+                        {activeTab === 'incomplete' && (
+                          <Chip
+                            label={`Show Withdrawn / Opted Out (${withdrawnDraftCount})`}
+                            size="small"
+                            onClick={() => setShowWithdrawnDrafts((v) => !v)}
+                            sx={{
+                              fontFamily: FONT_BODY,
+                              fontWeight: 700,
+                              fontSize: '0.75rem',
+                              cursor: 'pointer',
+                              bgcolor: showWithdrawnDrafts ? '#334155' : '#FFFFFF',
+                              color: showWithdrawnDrafts ? '#FFFFFF' : PALETTE.inkMuted,
+                              border: `1.5px solid ${showWithdrawnDrafts ? '#334155' : PALETTE.glassBorder}`,
+                            }}
+                          />
+                        )}
                       </Stack>
 
                       <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
@@ -4048,6 +4262,7 @@ export default function WritersReviewClient() {
                           ['invited', `Invited (${completedBucketCounts.invited})`, '#065F46'],
                           ['accepted', `Accepted / On-Site (${completedBucketCounts.accepted})`, '#7C3AED'],
                           ['rejected', `Rejected (${completedBucketCounts.rejected})`, '#B91C1C'],
+                          ['withdrawn', `Withdrawn (${completedBucketCounts.withdrawn})`, '#475569'],
                         ] as Array<[ReadinessBucket, string, string]>
                       ).map(([bucket, label, accentColor]) => {
                         const selected = readinessBucket === bucket;
@@ -4072,6 +4287,23 @@ export default function WritersReviewClient() {
                         );
                       })}
                     </Stack>
+                  )}
+
+                  {withdrawnDropOffSummary && (
+                    <Box
+                      sx={{
+                        px: 2,
+                        py: 1.1,
+                        mb: 2,
+                        borderRadius: '12px',
+                        bgcolor: 'rgba(100, 116, 139, 0.08)',
+                        border: '1.5px solid rgba(100, 116, 139, 0.24)',
+                      }}
+                    >
+                      <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, color: '#334155' }}>
+                        {withdrawnDropOffSummary}
+                      </Typography>
+                    </Box>
                   )}
 
                   {/* Split Workbench */}
@@ -4102,6 +4334,7 @@ export default function WritersReviewClient() {
                         <Stack spacing={1.25} sx={{ maxHeight: { lg: '78vh' }, overflowY: { lg: 'auto' }, pr: { lg: 0.5 } }}>
                           {displayedApplications.map((app) => {
                             const isSelected = app.id === selectedId;
+                            const optedOut = isApplicantOptedOut(app);
                             const sMeta = STATUS_META[app.status as WriterApplicationStatus] || STATUS_META.new;
                             const draftStage = !app.isCompleted ? classifyDraftDropOff(app) : null;
                             const appAge = computeAgeNumber(app.dateOfBirth);
@@ -4303,7 +4536,11 @@ export default function WritersReviewClient() {
                                     />
                                   )}
                                 </Stack>
-                                {waOfficeHref && (
+                                {optedOut ? (
+                                  <Box sx={{ mt: 1.25, pt: 1, borderTop: `1px solid ${PALETTE.glassBorder}` }}>
+                                    {renderOptedOutBadges(app, true)}
+                                  </Box>
+                                ) : waOfficeHref ? (
                                   <Box sx={{ mt: 1.25, pt: 1, borderTop: `1px solid ${PALETTE.glassBorder}` }}>
                                     <Button
                                       component="a"
@@ -4353,7 +4590,7 @@ export default function WritersReviewClient() {
                                           : 'WhatsApp Call + Continue Link'}
                                     </Button>
                                   </Box>
-                                )}
+                                ) : null}
                               </Box>
                             );
                           })}

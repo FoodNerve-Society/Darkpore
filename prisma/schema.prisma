@@ -1060,6 +1060,9 @@ model WriterApplication {
   meetingInviteSentAt  DateTime?
   waOfficeHourSentAt   DateTime?
   waOfficeHourSession  String?
+  emailOptOutAt        DateTime?
+  withdrawReason       String?
+  futureBatchOk        Boolean?
 
   @@index([status, roleTrack])
   @@index([isCompleted, status])

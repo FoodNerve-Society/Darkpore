@@ -37,6 +37,16 @@ export default function middleware(request: NextRequest) {
   requestHeaders.set('x-tenant-id', tenant_id); // keep original tenant_id just in case
   requestHeaders.set('x-theme-id', theme_id);
 
+  // Rewrite /writers and /writers/* directly to /innovations/writers* on any host
+  if (url.pathname === '/writers' || url.pathname.startsWith('/writers/')) {
+    rewriteUrl.pathname = `/innovations${url.pathname}`;
+    return NextResponse.rewrite(rewriteUrl.toString(), {
+      request: {
+        headers: requestHeaders,
+      },
+    });
+  }
+
   // Bypass routing for auth pages so they map to the root /app/join and /app/finishSignUp
   if (url.pathname.startsWith('/join') || url.pathname.startsWith('/finishSignUp')) {
     const isPublicSite = !hostname.includes('.org') && !hostname.startsWith('society.');

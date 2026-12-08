@@ -11,6 +11,7 @@ import {
   buildIncompleteTodayCorrectionEmail,
   buildOfficeHourEmail,
   buildStageEmailContent,
+  buildWriterOptOutUrl,
   classifyDraftDropOff,
   DEFAULT_MEETING_ISO,
   getNextOfficeHourSession,
@@ -18,6 +19,7 @@ import {
   OFFICE_HOUR_MEET_LINK,
   renderMeetingInviteHtml,
   renderRejectionEmailHtml,
+  WRITER_WITHDRAW_REASON_OPTIONS,
   type DraftDropOffStage,
   type OfficeHourFilterOptions,
 } from '@/lib/writers/draftStages';
@@ -39,7 +41,8 @@ export type WriterApplicationStatus =
   | 'invited'
   | 'on_site'
   | 'retained'
-  | 'rejected';
+  | 'rejected'
+  | 'withdrawn';
 
 export interface WriterReferralInput {
   friendName: string;
@@ -201,6 +204,9 @@ export interface WriterApplicationRecord {
   meetingInviteSentAt: string | null;
   waOfficeHourSentAt: string | null;
   waOfficeHourSession: string | null;
+  emailOptOutAt: string | null;
+  withdrawReason: string | null;
+  futureBatchOk: boolean | null;
   resumeUrl: string | null;
   rating: number | null;
   internalNotes: string | null;
@@ -214,6 +220,8 @@ export interface WriterAdminStats {
   completedCount: number;
   incompleteCount: number;
   incompleteWithEmailCount: number;
+  withdrawnCount: number;
+  futureBatchCount: number;
   shortlisted: number;
   invitedOrOnSite: number;
   studentCount: number;
@@ -253,7 +261,12 @@ const VALID_STATUSES = new Set<WriterApplicationStatus>([
   'on_site',
   'retained',
   'rejected',
+  'withdrawn',
 ]);
+
+const VALID_USER_WITHDRAW_REASONS = new Set<string>(
+  WRITER_WITHDRAW_REASON_OPTIONS.map((opt) => opt.code)
+);
 
 const DEFAULT_PERKS: WriterConfirmedPerks = {
   weeklyPayFriday: false,
@@ -509,6 +522,7 @@ export async function saveWriterApplicationDraft(
   draftToken?: string;
   savedAt?: string;
   alreadyCompleted?: boolean;
+  alreadyWithdrawn?: boolean;
   error?: string;
 }> {
   try {
@@ -521,7 +535,13 @@ export async function saveWriterApplicationDraft(
     if (cleanId && cleanToken) {
       const existing = await prisma.writerApplication.findUnique({
         where: { id: cleanId },
-        select: { id: true, draftToken: true, isCompleted: true },
+        select: {
+          id: true,
+          draftToken: true,
+          isCompleted: true,
+          status: true,
+          emailOptOutAt: true,
+        },
       });
 
       if (existing && existing.draftToken === cleanToken) {
@@ -529,6 +549,13 @@ export async function saveWriterApplicationDraft(
           return {
             success: false,
             alreadyCompleted: true,
+            applicationId: existing.id,
+          };
+        }
+        if (existing.status === 'withdrawn' || existing.emailOptOutAt !== null) {
+          return {
+            success: false,
+            alreadyWithdrawn: true,
             applicationId: existing.id,
           };
         }
@@ -624,6 +651,9 @@ export async function getWriterApplicationDraft(
   | {
       found: true;
       isCompleted: false;
+      isWithdrawn: boolean;
+      withdrawReason: string | null;
+      futureBatchOk: boolean | null;
       applicationId: string;
       draft: WriterDraftData;
     }
@@ -654,6 +684,9 @@ export async function getWriterApplicationDraft(
     return {
       found: true,
       isCompleted: false,
+      isWithdrawn: row.status === 'withdrawn' || row.emailOptOutAt !== null,
+      withdrawReason: row.withdrawReason ?? null,
+      futureBatchOk: row.futureBatchOk ?? null,
       applicationId: row.id,
       draft: {
         roleTrack: (VALID_ROLE_TRACKS.has(row.roleTrack as WriterRoleTrack)
@@ -704,7 +737,7 @@ export async function getWriterApplicationDraft(
 
 export async function submitWriterApplication(
   input: SubmitWriterApplicationInput
-): Promise<{ success: boolean; applicationId?: string; error?: string }> {
+): Promise<{ success: boolean; applicationId?: string; draftToken?: string; error?: string }> {
   try {
     const roleTrack = input.roleTrack;
     if (!VALID_ROLE_TRACKS.has(roleTrack)) {
@@ -894,6 +927,7 @@ export async function submitWriterApplication(
     };
 
     let createdId: string | null = null;
+    let createdToken: string | undefined;
     if (cleanDraftId && cleanDraftToken) {
       const existingDraft = await prisma.writerApplication.findUnique({
         where: { id: cleanDraftId },
@@ -907,22 +941,30 @@ export async function submitWriterApplication(
       ) {
         const updated = await prisma.writerApplication.update({
           where: { id: existingDraft.id },
-          data: confirmedPayload,
-          select: { id: true },
+          data: {
+            ...confirmedPayload,
+            emailOptOutAt: null,
+            withdrawReason: null,
+            futureBatchOk: null,
+          },
+          select: { id: true, draftToken: true },
         });
         createdId = updated.id;
+        createdToken = updated.draftToken || cleanDraftToken;
       }
     }
 
     if (!createdId) {
+      const generatedToken = crypto.randomBytes(16).toString('hex');
       const created = await prisma.writerApplication.create({
         data: {
           ...confirmedPayload,
-          draftToken: crypto.randomBytes(16).toString('hex'),
+          draftToken: generatedToken,
         },
-        select: { id: true },
+        select: { id: true, draftToken: true },
       });
       createdId = created.id;
+      createdToken = created.draftToken || generatedToken;
     }
 
     const created = { id: createdId };
@@ -1082,7 +1124,7 @@ export async function submitWriterApplication(
       }
     }
 
-    return { success: true, applicationId: created.id };
+    return { success: true, applicationId: created.id, draftToken: createdToken };
   } catch (error) {
     console.error('Error submitting writer application:', error);
     return {
@@ -1348,6 +1390,11 @@ export async function getWriterApplicationsAdmin(
           ? app.waOfficeHourSentAt.toISOString()
           : null,
         waOfficeHourSession: app.waOfficeHourSession ?? null,
+        emailOptOutAt: app.emailOptOutAt
+          ? app.emailOptOutAt.toISOString()
+          : null,
+        withdrawReason: app.withdrawReason ?? null,
+        futureBatchOk: app.futureBatchOk ?? null,
         resumeUrl:
           !app.isCompleted && app.draftToken
             ? `https://foodnerve.com/writers?resume=${encodeURIComponent(app.id)}&token=${encodeURIComponent(app.draftToken)}`
@@ -1367,6 +1414,8 @@ export async function getWriterApplicationsAdmin(
     let completedCount = 0;
     let incompleteCount = 0;
     let incompleteWithEmailCount = 0;
+    let withdrawnCount = 0;
+    let futureBatchCount = 0;
     let shortlisted = 0;
     let invitedOrOnSite = 0;
     let studentCount = 0;
@@ -1374,10 +1423,18 @@ export async function getWriterApplicationsAdmin(
     let ambassadorCount = 0;
 
     for (const app of allApplications) {
+      const isOptedOut = app.status === 'withdrawn' || app.emailOptOutAt !== null;
+      if (isOptedOut) {
+        withdrawnCount += 1;
+        if (app.futureBatchOk === true) futureBatchCount += 1;
+      }
+
       if (!app.isCompleted) {
-        incompleteCount += 1;
-        if (isValidEmail(app.email)) {
-          incompleteWithEmailCount += 1;
+        if (!isOptedOut) {
+          incompleteCount += 1;
+          if (isValidEmail(app.email)) {
+            incompleteWithEmailCount += 1;
+          }
         }
         continue;
       }
@@ -1404,6 +1461,8 @@ export async function getWriterApplicationsAdmin(
       completedCount,
       incompleteCount,
       incompleteWithEmailCount,
+      withdrawnCount,
+      futureBatchCount,
       shortlisted,
       invitedOrOnSite,
       studentCount,
@@ -1529,12 +1588,20 @@ export async function sendWriterDraftReminderEmail(
         videoUrl: true,
         schoolAgeProofUrl: true,
         isCompleted: true,
+        status: true,
+        emailOptOutAt: true,
         draftToken: true,
       },
     });
 
     if (!row) {
       return { success: false, error: 'Draft application not found.' };
+    }
+    if (row.status === 'withdrawn' || row.emailOptOutAt !== null) {
+      return {
+        success: false,
+        error: 'This applicant opted out of follow-up emails.',
+      };
     }
     if (row.isCompleted) {
       return { success: false, error: 'This application has already been submitted.' };
@@ -1543,14 +1610,7 @@ export async function sendWriterDraftReminderEmail(
       return { success: false, error: 'No valid email address was saved on this draft yet.' };
     }
 
-    let token = row.draftToken;
-    if (!token) {
-      token = crypto.randomBytes(16).toString('hex');
-      await prisma.writerApplication.update({
-        where: { id: row.id },
-        data: { draftToken: token },
-      });
-    }
+    const token = await ensureDraftToken(row.id, row.draftToken);
 
     const apiKey = process.env.RESEND_API_KEY;
     if (!apiKey) {
@@ -1561,11 +1621,13 @@ export async function sendWriterDraftReminderEmail(
     }
 
     const resumeUrl = `https://foodnerve.com/writers?resume=${encodeURIComponent(row.id)}&token=${encodeURIComponent(token)}`;
+    const optOutUrl = buildWriterOptOutUrl(row.id, token);
     const fromEmail =
       process.env.RESEND_FROM_EMAIL?.trim() || 'FoodNerve <onboarding@resend.dev>';
     const { subject, html, text, stageInfo } = buildStageEmailContent(
       row,
-      resumeUrl
+      resumeUrl,
+      { optOutUrl }
     );
 
     const resend = new Resend(apiKey);
@@ -1575,6 +1637,7 @@ export async function sendWriterDraftReminderEmail(
       subject,
       html,
       text,
+      headers: buildOptOutHeaders(optOutUrl),
     });
 
     if (emailResult.error) {
@@ -1620,7 +1683,24 @@ interface BulkEmailTarget<TMeta = undefined> {
   subject: string;
   html: string;
   text: string;
+  headers?: Record<string, string>;
   meta?: TMeta;
+}
+
+function buildOptOutHeaders(optOutUrl: string): Record<string, string> {
+  return { 'List-Unsubscribe': `<${optOutUrl}>` };
+}
+
+async function getOptedOutEmailSet(): Promise<Set<string>> {
+  const rows = await prisma.writerApplication.findMany({
+    where: {
+      OR: [{ emailOptOutAt: { not: null } }, { status: 'withdrawn' }],
+    },
+    select: { email: true },
+  });
+  return new Set(
+    rows.map((r) => (r.email || '').trim().toLowerCase()).filter(Boolean)
+  );
 }
 
 async function ensureDraftToken(
@@ -1660,6 +1740,7 @@ async function sendResendBatchChunked<TMeta = undefined>(
           subject: item.subject,
           html: item.html,
           text: item.text,
+          ...(item.headers ? { headers: item.headers } : {}),
         })),
         { batchValidation: 'permissive' }
       );
@@ -1739,7 +1820,7 @@ export async function sendBulkWriterDraftReminders(
       };
     }
 
-    const [incompleteDrafts, completedRows] = await Promise.all([
+    const [incompleteDrafts, completedRows, optedOutEmails] = await Promise.all([
       prisma.writerApplication.findMany({
         where: { isCompleted: false },
         orderBy: [{ currentPage: 'desc' }, { updatedAt: 'desc' }],
@@ -1752,6 +1833,8 @@ export async function sendBulkWriterDraftReminders(
           aiFounderSearchText: true,
           videoUrl: true,
           schoolAgeProofUrl: true,
+          status: true,
+          emailOptOutAt: true,
           draftToken: true,
           reminderSentAt: true,
           reminderCount: true,
@@ -1761,6 +1844,7 @@ export async function sendBulkWriterDraftReminders(
         where: { isCompleted: true },
         select: { email: true },
       }),
+      getOptedOutEmailSet(),
     ]);
 
     const completedEmails = new Set(
@@ -1779,6 +1863,11 @@ export async function sendBulkWriterDraftReminders(
     const targets: BulkEmailTarget[] = [];
 
     for (const row of incompleteDrafts) {
+      if (row.status === 'withdrawn' || row.emailOptOutAt !== null) {
+        skippedCount += 1;
+        continue;
+      }
+
       const cleanEmail = (row.email || '').trim();
       const normEmail = cleanEmail.toLowerCase();
       if (!cleanEmail || !isValidEmail(cleanEmail)) {
@@ -1786,7 +1875,11 @@ export async function sendBulkWriterDraftReminders(
         continue;
       }
 
-      if (completedEmails.has(normEmail) || seenEmails.has(normEmail)) {
+      if (
+        optedOutEmails.has(normEmail) ||
+        completedEmails.has(normEmail) ||
+        seenEmails.has(normEmail)
+      ) {
         skippedCount += 1;
         continue;
       }
@@ -1815,11 +1908,20 @@ export async function sendBulkWriterDraftReminders(
 
       const token = await ensureDraftToken(row.id, row.draftToken);
       const resumeUrl = `https://foodnerve.com/writers?resume=${encodeURIComponent(row.id)}&token=${encodeURIComponent(token)}`;
+      const optOutUrl = buildWriterOptOutUrl(row.id, token);
       const { subject, html, text } = buildStageEmailContent(row, resumeUrl, {
         meetingTime: options?.meetingTime,
+        optOutUrl,
       });
 
-      targets.push({ id: row.id, to: cleanEmail, subject, html, text });
+      targets.push({
+        id: row.id,
+        to: cleanEmail,
+        subject,
+        html,
+        text,
+        headers: buildOptOutHeaders(optOutUrl),
+      });
     }
 
     const { sentTargets, failedCount, errors } = await sendResendBatchChunked(
@@ -1894,11 +1996,24 @@ export async function sendWriterMeetingInviteEmail(
 
     const row = await prisma.writerApplication.findUnique({
       where: { id: cleanId },
-      select: { id: true, email: true, fullName: true },
+      select: {
+        id: true,
+        email: true,
+        fullName: true,
+        status: true,
+        emailOptOutAt: true,
+        draftToken: true,
+      },
     });
 
     if (!row) {
       return { success: false, error: 'Applicant not found.' };
+    }
+    if (row.status === 'withdrawn' || row.emailOptOutAt !== null) {
+      return {
+        success: false,
+        error: 'This applicant opted out of follow-up emails.',
+      };
     }
     if (!row.email || !isValidEmail(row.email)) {
       return { success: false, error: 'No valid email address is saved on this application.' };
@@ -1912,6 +2027,8 @@ export async function sendWriterMeetingInviteEmail(
       };
     }
 
+    const token = await ensureDraftToken(row.id, row.draftToken);
+    const optOutUrl = buildWriterOptOutUrl(row.id, token);
     const fromEmail =
       process.env.RESEND_FROM_EMAIL?.trim() || 'FoodNerve <onboarding@resend.dev>';
     const html = renderMeetingInviteHtml({
@@ -1919,7 +2036,9 @@ export async function sendWriterMeetingInviteEmail(
       bodyText: cleanBody,
       meetingLink: payload.meetingLink,
       meetingTime: payload.meetingTime,
+      optOutUrl,
     });
+    const textWithOptOut = `${cleanBody}\n\nNot pursuing Batch 3? Stop follow-up emails here: ${optOutUrl}`;
 
     const resend = new Resend(apiKey);
     const emailResult = await resend.emails.send({
@@ -1927,7 +2046,8 @@ export async function sendWriterMeetingInviteEmail(
       to: row.email.trim(),
       subject: cleanSubject,
       html,
-      text: cleanBody,
+      text: textWithOptOut,
+      headers: buildOptOutHeaders(optOutUrl),
     });
 
     if (emailResult.error) {
@@ -2220,21 +2340,27 @@ export async function sendBulkCompletedMeetingInvites(
       };
     }
 
-    const completedRows = await prisma.writerApplication.findMany({
-      where: {
-        isCompleted: true,
-        status: { not: 'rejected' },
-        meetingInviteSentAt: null,
-      },
-      orderBy: { submittedAt: 'desc' },
-      select: {
-        id: true,
-        fullName: true,
-        email: true,
-        personalAntiAiPasted: true,
-        boyStoryPasted: true,
-      },
-    });
+    const [completedRows, optedOutEmails] = await Promise.all([
+      prisma.writerApplication.findMany({
+        where: {
+          isCompleted: true,
+          status: { not: 'rejected' },
+          meetingInviteSentAt: null,
+        },
+        orderBy: { submittedAt: 'desc' },
+        select: {
+          id: true,
+          fullName: true,
+          email: true,
+          status: true,
+          emailOptOutAt: true,
+          draftToken: true,
+          personalAntiAiPasted: true,
+          boyStoryPasted: true,
+        },
+      }),
+      getOptedOutEmailSet(),
+    ]);
 
     const seenEmails = new Set<string>();
     const fromEmail =
@@ -2246,9 +2372,19 @@ export async function sendBulkCompletedMeetingInvites(
     const targets: BulkEmailTarget[] = [];
 
     for (const row of completedRows) {
+      if (row.status === 'withdrawn' || row.emailOptOutAt !== null) {
+        skippedCount += 1;
+        continue;
+      }
+
       const cleanEmail = (row.email || '').trim();
       const normEmail = cleanEmail.toLowerCase();
-      if (!cleanEmail || !isValidEmail(cleanEmail) || seenEmails.has(normEmail)) {
+      if (
+        !cleanEmail ||
+        !isValidEmail(cleanEmail) ||
+        optedOutEmails.has(normEmail) ||
+        seenEmails.has(normEmail)
+      ) {
         skippedCount += 1;
         continue;
       }
@@ -2260,6 +2396,8 @@ export async function sendBulkCompletedMeetingInvites(
 
       seenEmails.add(normEmail);
 
+      const token = await ensureDraftToken(row.id, row.draftToken);
+      const optOutUrl = buildWriterOptOutUrl(row.id, token);
       const { subject, bodyText } = buildCompletedMeetingInviteCopy({
         fullName: row.fullName,
         meetingLink: options?.meetingLink,
@@ -2271,9 +2409,17 @@ export async function sendBulkCompletedMeetingInvites(
         bodyText,
         meetingLink: options?.meetingLink,
         meetingTime: options?.meetingTime,
+        optOutUrl,
       });
 
-      targets.push({ id: row.id, to: cleanEmail, subject, html, text: bodyText });
+      targets.push({
+        id: row.id,
+        to: cleanEmail,
+        subject,
+        html,
+        text: `${bodyText}\n\nNot pursuing Batch 3? Stop follow-up emails here: ${optOutUrl}`,
+        headers: buildOptOutHeaders(optOutUrl),
+      });
     }
 
     const { sentTargets, failedCount, errors } = await sendResendBatchChunked(
@@ -2354,20 +2500,25 @@ export async function sendBulkCompletedTodayCorrectionEmails(
       };
     }
 
-    const completedRows = await prisma.writerApplication.findMany({
-      where: {
-        isCompleted: true,
-        status: { not: 'rejected' },
-      },
-      orderBy: { submittedAt: 'desc' },
-      select: {
-        id: true,
-        fullName: true,
-        email: true,
-        status: true,
-        meetingInviteSentAt: true,
-      },
-    });
+    const [completedRows, optedOutEmails] = await Promise.all([
+      prisma.writerApplication.findMany({
+        where: {
+          isCompleted: true,
+          status: { not: 'rejected' },
+        },
+        orderBy: { submittedAt: 'desc' },
+        select: {
+          id: true,
+          fullName: true,
+          email: true,
+          status: true,
+          emailOptOutAt: true,
+          draftToken: true,
+          meetingInviteSentAt: true,
+        },
+      }),
+      getOptedOutEmailSet(),
+    ]);
 
     const seenEmails = new Set<string>();
     const fromEmail =
@@ -2382,21 +2533,34 @@ export async function sendBulkCompletedTodayCorrectionEmails(
     }>[] = [];
 
     for (const row of completedRows) {
+      if (row.status === 'withdrawn' || row.emailOptOutAt !== null) {
+        skippedCount += 1;
+        continue;
+      }
+
       const cleanEmail = (row.email || '').trim();
       const normEmail = cleanEmail.toLowerCase();
-      if (!cleanEmail || !isValidEmail(cleanEmail) || seenEmails.has(normEmail)) {
+      if (
+        !cleanEmail ||
+        !isValidEmail(cleanEmail) ||
+        optedOutEmails.has(normEmail) ||
+        seenEmails.has(normEmail)
+      ) {
         skippedCount += 1;
         continue;
       }
 
       seenEmails.add(normEmail);
 
+      const token = await ensureDraftToken(row.id, row.draftToken);
+      const optOutUrl = buildWriterOptOutUrl(row.id, token);
       const { subject, html, text } = buildCompletedTodayCorrectionEmail({
         fullName: row.fullName,
         meetingLink: options?.meetingLink,
         meetingTime: options?.meetingTime,
         targetIso,
         recipientKey: row.id,
+        optOutUrl,
       });
 
       targets.push({
@@ -2405,6 +2569,7 @@ export async function sendBulkCompletedTodayCorrectionEmails(
         subject,
         html,
         text,
+        headers: buildOptOutHeaders(optOutUrl),
         meta: {
           hasMeetingInviteSentAt: row.meetingInviteSentAt !== null,
           shouldAdvanceStatus:
@@ -2507,7 +2672,7 @@ export async function sendBulkIncompleteTodayCorrectionEmails(
       };
     }
 
-    const [incompleteDrafts, completedRows] = await Promise.all([
+    const [incompleteDrafts, completedRows, optedOutEmails] = await Promise.all([
       prisma.writerApplication.findMany({
         where: { isCompleted: false },
         orderBy: [{ currentPage: 'desc' }, { updatedAt: 'desc' }],
@@ -2520,6 +2685,8 @@ export async function sendBulkIncompleteTodayCorrectionEmails(
           aiFounderSearchText: true,
           videoUrl: true,
           schoolAgeProofUrl: true,
+          status: true,
+          emailOptOutAt: true,
           draftToken: true,
           reminderSentAt: true,
         },
@@ -2528,6 +2695,7 @@ export async function sendBulkIncompleteTodayCorrectionEmails(
         where: { isCompleted: true },
         select: { email: true },
       }),
+      getOptedOutEmailSet(),
     ]);
 
     const completedEmails = new Set(
@@ -2544,6 +2712,11 @@ export async function sendBulkIncompleteTodayCorrectionEmails(
     const targets: BulkEmailTarget[] = [];
 
     for (const row of incompleteDrafts) {
+      if (row.status === 'withdrawn' || row.emailOptOutAt !== null) {
+        skippedCount += 1;
+        continue;
+      }
+
       const cleanEmail = (row.email || '').trim();
       const normEmail = cleanEmail.toLowerCase();
       if (!cleanEmail || !isValidEmail(cleanEmail)) {
@@ -2551,7 +2724,11 @@ export async function sendBulkIncompleteTodayCorrectionEmails(
         continue;
       }
 
-      if (completedEmails.has(normEmail) || seenEmails.has(normEmail)) {
+      if (
+        optedOutEmails.has(normEmail) ||
+        completedEmails.has(normEmail) ||
+        seenEmails.has(normEmail)
+      ) {
         skippedCount += 1;
         continue;
       }
@@ -2565,13 +2742,22 @@ export async function sendBulkIncompleteTodayCorrectionEmails(
 
       const token = await ensureDraftToken(row.id, row.draftToken);
       const resumeUrl = `https://foodnerve.com/writers?resume=${encodeURIComponent(row.id)}&token=${encodeURIComponent(token)}`;
+      const optOutUrl = buildWriterOptOutUrl(row.id, token);
       const { subject, html, text } = buildIncompleteTodayCorrectionEmail(row, resumeUrl, {
         meetingTime: options?.meetingTime,
         targetIso,
         recipientKey: row.id,
+        optOutUrl,
       });
 
-      targets.push({ id: row.id, to: cleanEmail, subject, html, text });
+      targets.push({
+        id: row.id,
+        to: cleanEmail,
+        subject,
+        html,
+        text,
+        headers: buildOptOutHeaders(optOutUrl),
+      });
     }
 
     const { sentTargets, failedCount, errors } = await sendResendBatchChunked(
@@ -2663,6 +2849,7 @@ export async function sendBulkOfficeHourInvites(
         dateOfBirth: true,
         isCompleted: true,
         status: true,
+        emailOptOutAt: true,
         currentPage: true,
         boyStoryText: true,
         aiFounderSearchText: true,
@@ -2677,6 +2864,12 @@ export async function sendBulkOfficeHourInvites(
     const completedEmails = new Set(
       allRows
         .filter((r) => r.isCompleted)
+        .map((r) => (r.email || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+    const optedOutEmails = new Set(
+      allRows
+        .filter((r) => r.emailOptOutAt !== null || r.status === 'withdrawn')
         .map((r) => (r.email || '').trim().toLowerCase())
         .filter(Boolean)
     );
@@ -2695,10 +2888,15 @@ export async function sendBulkOfficeHourInvites(
     const targets: BulkEmailTarget<{ isCompleted: boolean }>[] = [];
 
     for (const row of allRows) {
+      if (row.emailOptOutAt !== null || row.status === 'withdrawn') {
+        skippedCount += 1;
+        continue;
+      }
+
       const cleanEmail = (row.email || '').trim();
       const normEmail = cleanEmail.toLowerCase();
 
-      if (!cleanEmail || !isValidEmail(cleanEmail)) {
+      if (!cleanEmail || !isValidEmail(cleanEmail) || optedOutEmails.has(normEmail)) {
         skippedCount += 1;
         continue;
       }
@@ -2726,12 +2924,11 @@ export async function sendBulkOfficeHourInvites(
 
       seenEmails.add(normEmail);
 
-      const token = !row.isCompleted
-        ? await ensureDraftToken(row.id, row.draftToken)
-        : row.draftToken;
+      const token = await ensureDraftToken(row.id, row.draftToken);
+      const optOutUrl = buildWriterOptOutUrl(row.id, token);
 
       const resumeUrl = !row.isCompleted
-        ? `https://foodnerve.com/writers?resume=${encodeURIComponent(row.id)}&token=${encodeURIComponent(token || '')}`
+        ? `https://foodnerve.com/writers?resume=${encodeURIComponent(row.id)}&token=${encodeURIComponent(token)}`
         : 'https://foodnerve.com/writers';
 
       const { subject, html, text } = buildOfficeHourEmail(row, resumeUrl, {
@@ -2740,6 +2937,7 @@ export async function sendBulkOfficeHourInvites(
         targetIso,
         endIso: targetIso === session.startIso ? session.endIso : undefined,
         recipientKey: row.id,
+        optOutUrl,
       });
 
       targets.push({
@@ -2748,6 +2946,7 @@ export async function sendBulkOfficeHourInvites(
         subject,
         html,
         text,
+        headers: buildOptOutHeaders(optOutUrl),
         meta: { isCompleted: row.isCompleted },
       });
     }
@@ -2874,6 +3073,315 @@ export async function updateWriterApplicationReview(
     return {
       success: false,
       error: 'Failed to update application review.',
+    };
+  }
+}
+
+export async function getWriterOptOutContext(
+  applicationId: string,
+  draftToken: string
+): Promise<{
+  found: boolean;
+  firstName?: string;
+  isCompleted?: boolean;
+  alreadyWithdrawn?: boolean;
+  withdrawReason?: string | null;
+  futureBatchOk?: boolean | null;
+  blockedActiveHire?: boolean;
+}> {
+  try {
+    const cleanId = (applicationId || '').trim();
+    const cleanToken = (draftToken || '').trim();
+    if (!cleanId || !cleanToken) return { found: false };
+
+    const row = await prisma.writerApplication.findUnique({
+      where: { id: cleanId },
+      select: {
+        id: true,
+        fullName: true,
+        draftToken: true,
+        isCompleted: true,
+        status: true,
+        emailOptOutAt: true,
+        withdrawReason: true,
+        futureBatchOk: true,
+      },
+    });
+
+    if (!row || !row.draftToken || row.draftToken !== cleanToken) {
+      return { found: false };
+    }
+
+    const firstName = (row.fullName || '').trim().split(/\s+/)[0] || undefined;
+    const blockedActiveHire = row.status === 'on_site' || row.status === 'retained';
+    const alreadyWithdrawn = row.status === 'withdrawn' || row.emailOptOutAt !== null;
+
+    return {
+      found: true,
+      firstName,
+      isCompleted: row.isCompleted,
+      alreadyWithdrawn,
+      withdrawReason: row.withdrawReason ?? null,
+      futureBatchOk: row.futureBatchOk ?? null,
+      blockedActiveHire,
+    };
+  } catch (error) {
+    console.error('Error loading writer opt-out context:', error);
+    return { found: false };
+  }
+}
+
+export async function withdrawWriterApplication(input: {
+  applicationId?: string;
+  draftToken?: string;
+  email?: string;
+  phoneLast4?: string;
+  reasonCode: string;
+  customNote?: string;
+  futureBatchOk?: boolean;
+}): Promise<{
+  success: boolean;
+  firstName?: string;
+  alreadyWithdrawn?: boolean;
+  error?: string;
+}> {
+  try {
+    const reasonCode = (input.reasonCode || '').trim();
+    if (!reasonCode || !VALID_USER_WITHDRAW_REASONS.has(reasonCode)) {
+      return { success: false, error: 'Please choose why you are stopping.' };
+    }
+
+    const cleanNote = (input.customNote || '').trim().slice(0, 140);
+    const storedReason = cleanNote ? `${reasonCode}: ${cleanNote}` : reasonCode;
+
+    const cleanId = (input.applicationId || '').trim();
+    const cleanToken = (input.draftToken || '').trim();
+
+    let matchedRow: {
+      id: string;
+      fullName: string;
+      email: string;
+      status: string;
+      emailOptOutAt: Date | null;
+    } | null = null;
+
+    if (cleanId && cleanToken) {
+      const row = await prisma.writerApplication.findUnique({
+        where: { id: cleanId },
+        select: {
+          id: true,
+          fullName: true,
+          email: true,
+          status: true,
+          emailOptOutAt: true,
+          draftToken: true,
+        },
+      });
+      if (!row || !row.draftToken || row.draftToken !== cleanToken) {
+        return {
+          success: false,
+          error: 'We could not verify that saved form link.',
+        };
+      }
+      matchedRow = row;
+    } else {
+      const normEmail = (input.email || '').trim().toLowerCase();
+      if (!normEmail || !isValidEmail(normEmail)) {
+        return {
+          success: false,
+          error: 'Please enter the email address you used on the form.',
+        };
+      }
+
+      const emailMatches = await prisma.writerApplication.findMany({
+        where: { email: normEmail },
+        orderBy: [{ isCompleted: 'desc' }, { updatedAt: 'desc' }],
+        select: {
+          id: true,
+          fullName: true,
+          email: true,
+          whatsappPhone: true,
+          status: true,
+          emailOptOutAt: true,
+        },
+      });
+
+      if (emailMatches.length === 0) {
+        return {
+          success: false,
+          error: 'We could not find an application with that email address.',
+        };
+      }
+
+      const inputLast4 = (input.phoneLast4 || '').replace(/\D/g, '').slice(-4);
+      const verifiedMatch = emailMatches.find((row) => {
+        const rowDigits = (row.whatsappPhone || '').replace(/\D/g, '');
+        if (rowDigits.length < 4) return true;
+        return inputLast4.length === 4 && rowDigits.endsWith(inputLast4);
+      });
+
+      if (!verifiedMatch) {
+        return {
+          success: false,
+          error: 'Enter the last 4 digits of the WhatsApp number you used.',
+        };
+      }
+      matchedRow = verifiedMatch;
+    }
+
+    if (matchedRow.status === 'on_site' || matchedRow.status === 'retained') {
+      return {
+        success: false,
+        error:
+          'Your account is marked active on the team. Please message Raphael on WhatsApp (+234 905 073 7183).',
+      };
+    }
+
+    const firstName =
+      (matchedRow.fullName || '').trim().split(/\s+/)[0] || undefined;
+    const wasAlreadyWithdrawn =
+      matchedRow.status === 'withdrawn' || matchedRow.emailOptOutAt !== null;
+    const now = new Date();
+    const futureBatchOk = Boolean(input.futureBatchOk);
+    const normMatchedEmail = (matchedRow.email || '').trim().toLowerCase();
+
+    await prisma.writerApplication.update({
+      where: { id: matchedRow.id },
+      data: {
+        status: 'withdrawn',
+        emailOptOutAt: now,
+        withdrawReason: storedReason,
+        futureBatchOk,
+      },
+    });
+
+    if (normMatchedEmail) {
+      await prisma.writerApplication.updateMany({
+        where: {
+          id: { not: matchedRow.id },
+          email: normMatchedEmail,
+          status: { notIn: ['on_site', 'retained'] },
+        },
+        data: {
+          status: 'withdrawn',
+          emailOptOutAt: now,
+          withdrawReason: storedReason,
+          futureBatchOk,
+        },
+      });
+    }
+
+    revalidatePath('/innovations/writers');
+    revalidatePath('/innovations/writers/review');
+
+    return {
+      success: true,
+      firstName,
+      alreadyWithdrawn: wasAlreadyWithdrawn,
+    };
+  } catch (error) {
+    console.error('Error withdrawing writer application:', error);
+    return {
+      success: false,
+      error: 'Unable to stop follow-up messages right now. Please try again.',
+    };
+  }
+}
+
+export async function reopenWriterApplicationDraft(
+  applicationId: string,
+  draftToken: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const cleanId = (applicationId || '').trim();
+    const cleanToken = (draftToken || '').trim();
+    if (!cleanId || !cleanToken) {
+      return { success: false, error: 'Saved draft link is missing.' };
+    }
+
+    const row = await prisma.writerApplication.findUnique({
+      where: { id: cleanId },
+      select: { id: true, draftToken: true, isCompleted: true },
+    });
+
+    if (!row || !row.draftToken || row.draftToken !== cleanToken) {
+      return { success: false, error: 'Saved draft not found.' };
+    }
+    if (row.isCompleted) {
+      return {
+        success: false,
+        error: 'This application has already been submitted.',
+      };
+    }
+
+    await prisma.writerApplication.update({
+      where: { id: row.id },
+      data: {
+        status: 'draft',
+        emailOptOutAt: null,
+        withdrawReason: null,
+        futureBatchOk: null,
+      },
+    });
+
+    revalidatePath('/innovations/writers/review');
+    return { success: true };
+  } catch (error) {
+    console.error('Error reopening writer application draft:', error);
+    return {
+      success: false,
+      error: 'Unable to reopen your draft right now.',
+    };
+  }
+}
+
+export async function markWriterNotMovingForwardAdmin(
+  passcode: string,
+  applicationId: string,
+  note?: string
+): Promise<{
+  success: boolean;
+  status?: WriterApplicationStatus;
+  emailOptOutAt?: string;
+  withdrawReason?: string;
+  error?: string;
+}> {
+  try {
+    if (!passcode || passcode.trim() !== getWritersAdminPasscode()) {
+      return { success: false, error: 'Invalid admin passcode.' };
+    }
+
+    const cleanId = (applicationId || '').trim();
+    if (!cleanId) {
+      return { success: false, error: 'Application ID is required.' };
+    }
+
+    const now = new Date();
+    const reason = note?.trim() || 'closed_by_reviewer';
+
+    await prisma.writerApplication.update({
+      where: { id: cleanId },
+      data: {
+        status: 'withdrawn',
+        emailOptOutAt: now,
+        withdrawReason: reason,
+        futureBatchOk: false,
+      },
+    });
+
+    revalidatePath('/innovations/writers/review');
+
+    return {
+      success: true,
+      status: 'withdrawn',
+      emailOptOutAt: now.toISOString(),
+      withdrawReason: reason,
+    };
+  } catch (error) {
+    console.error('Error marking writer application not moving forward:', error);
+    return {
+      success: false,
+      error: 'Failed to close application.',
     };
   }
 }
