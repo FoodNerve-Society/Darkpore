@@ -474,6 +474,28 @@ function getMeetingTimeServerSnapshot(): string {
   return DEFAULT_MEETING_TIME_LABEL;
 }
 
+const WA_OFFICE_HOUR_SENT_KEY = 'writers_wa_office_hour_sent_2026_12_08';
+const waSentListeners = new Set<() => void>();
+
+function subscribeWaSent(cb: () => void) {
+  waSentListeners.add(cb);
+  return () => {
+    waSentListeners.delete(cb);
+  };
+}
+
+function getWaSentRawSnapshot(): string {
+  try {
+    return window.localStorage.getItem(WA_OFFICE_HOUR_SENT_KEY) || '[]';
+  } catch {
+    return '[]';
+  }
+}
+
+function getWaSentRawServerSnapshot(): string {
+  return '[]';
+}
+
 function playNotificationChime() {
   try {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -613,7 +635,56 @@ export default function WritersReviewClient() {
   const [officeHourLagosOnly, setOfficeHourLagosOnly] = useState(true);
   const [officeHourAdultsOnly, setOfficeHourAdultsOnly] = useState(true);
   const [officeHourIncludeSilentCompleted, setOfficeHourIncludeSilentCompleted] = useState(false);
+  const [applyOfficeHourFilterToList, setApplyOfficeHourFilterToList] = useState(false);
+  const [hideWaSentInList, setHideWaSentInList] = useState(false);
   const [sendingOfficeHour, setSendingOfficeHour] = useState(false);
+
+  const waSentRaw = useSyncExternalStore(
+    subscribeWaSent,
+    getWaSentRawSnapshot,
+    getWaSentRawServerSnapshot
+  );
+  const waSentIds = useMemo<Set<string>>(() => {
+    try {
+      const parsed = JSON.parse(waSentRaw);
+      return new Set(Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []);
+    } catch {
+      return new Set();
+    }
+  }, [waSentRaw]);
+
+  const markWaSent = useCallback((id: string) => {
+    try {
+      const raw = window.localStorage.getItem(WA_OFFICE_HOUR_SENT_KEY) || '[]';
+      const parsed = JSON.parse(raw);
+      const list = Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+      if (!list.includes(id)) {
+        list.push(id);
+        window.localStorage.setItem(WA_OFFICE_HOUR_SENT_KEY, JSON.stringify(list));
+      }
+    } catch {}
+    waSentListeners.forEach((cb) => cb());
+  }, []);
+
+  const clearWaSent = useCallback(() => {
+    try {
+      window.localStorage.setItem(WA_OFFICE_HOUR_SENT_KEY, '[]');
+    } catch {}
+    waSentListeners.forEach((cb) => cb());
+  }, []);
+
+  const buildOfficeHourWaHref = useCallback(
+    (app: WriterApplicationRecord): string | null => {
+      const waDigits = formatWhatsappWaMe(app.whatsappPhone);
+      if (!waDigits) return null;
+      const msg = buildOfficeHourWhatsApp(app, app.resumeUrl || 'https://foodnerve.com/writers', {
+        meetingLink: officeHourLink,
+        meetingTime: officeHourTime,
+      });
+      return `https://wa.me/${waDigits}?text=${encodeURIComponent(msg)}`;
+    },
+    [officeHourLink, officeHourTime]
+  );
   const [officeHourFeedback, setOfficeHourFeedback] = useState<{
     type: 'success' | 'info' | 'error';
     text: string;
@@ -1010,35 +1081,67 @@ export default function WritersReviewClient() {
   }, [applications, activeTab, referenceDayMs]);
 
   const displayedApplications = useMemo(() => {
-    if (activeTab !== 'pipeline' || readinessBucket === 'all') {
-      return applications;
-    }
-    const sortByStartAsc = (list: WriterApplicationRecord[]) =>
-      [...list].sort((a, b) => (a.availableStartDate || '9999').localeCompare(b.availableStartDate || '9999'));
+    let base = applications;
+    if (activeTab === 'pipeline' && readinessBucket !== 'all') {
+      const sortByStartAsc = (list: WriterApplicationRecord[]) =>
+        [...list].sort((a, b) => (a.availableStartDate || '9999').localeCompare(b.availableStartDate || '9999'));
 
-    switch (readinessBucket) {
-      case 'ready_now':
-        return sortByStartAsc(
-          applications.filter(
-            (a) => a.status !== 'rejected' && isReadyNowStart(a.availableStartDate, referenceDayMs)
-          )
-        );
-      case 'ready_later':
-        return sortByStartAsc(
-          applications.filter(
-            (a) => a.status !== 'rejected' && !isReadyNowStart(a.availableStartDate, referenceDayMs)
-          )
-        );
-      case 'invited':
-        return applications.filter((a) => a.status === 'invited' || Boolean(a.meetingInviteSentAt));
-      case 'accepted':
-        return applications.filter((a) => a.status === 'on_site' || a.status === 'retained');
-      case 'rejected':
-        return applications.filter((a) => a.status === 'rejected');
-      default:
-        return applications;
+      switch (readinessBucket) {
+        case 'ready_now':
+          base = sortByStartAsc(
+            applications.filter(
+              (a) => a.status !== 'rejected' && isReadyNowStart(a.availableStartDate, referenceDayMs)
+            )
+          );
+          break;
+        case 'ready_later':
+          base = sortByStartAsc(
+            applications.filter(
+              (a) => a.status !== 'rejected' && !isReadyNowStart(a.availableStartDate, referenceDayMs)
+            )
+          );
+          break;
+        case 'invited':
+          base = applications.filter((a) => a.status === 'invited' || Boolean(a.meetingInviteSentAt));
+          break;
+        case 'accepted':
+          base = applications.filter((a) => a.status === 'on_site' || a.status === 'retained');
+          break;
+        case 'rejected':
+          base = applications.filter((a) => a.status === 'rejected');
+          break;
+      }
     }
-  }, [applications, activeTab, readinessBucket, referenceDayMs]);
+
+    if (applyOfficeHourFilterToList) {
+      const opts = {
+        includeDrafts: true,
+        includeSilentCompleted: activeTab === 'pipeline' ? true : officeHourIncludeSilentCompleted,
+        genderFilter: officeHourGender,
+        lagosOgunOnly: officeHourLagosOnly,
+        adults18to26Only: officeHourAdultsOnly,
+      };
+      base = base.filter((a) => matchesOfficeHourFilter(a, opts));
+    }
+
+    if (hideWaSentInList) {
+      base = base.filter((a) => !waSentIds.has(a.id));
+    }
+
+    return base;
+  }, [
+    applications,
+    activeTab,
+    readinessBucket,
+    referenceDayMs,
+    applyOfficeHourFilterToList,
+    hideWaSentInList,
+    waSentIds,
+    officeHourGender,
+    officeHourLagosOnly,
+    officeHourAdultsOnly,
+    officeHourIncludeSilentCompleted,
+  ]);
 
   const officeHourMatchingCount = useMemo(() => {
     const seen = new Set<string>();
@@ -1699,33 +1802,44 @@ export default function WritersReviewClient() {
                 >
                   WhatsApp Invite
                 </Button>
-                {waDigits && (
-                  <Button
-                    component="a"
-                    href={`https://wa.me/${waDigits}?text=${encodeURIComponent(
-                      buildOfficeHourWhatsApp(app, app.resumeUrl || 'https://foodnerve.com/writers', {
-                        meetingLink: officeHourLink,
-                        meetingTime: officeHourTime,
-                      })
-                    )}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    variant="outlined"
-                    startIcon={<Clock size={15} />}
-                    sx={{
-                      borderColor: PALETTE.emeraldBorder,
-                      borderWidth: '1.5px',
-                      color: PALETTE.forest,
-                      fontFamily: FONT_BODY,
-                      fontWeight: 700,
-                      fontSize: '0.82rem',
-                      textTransform: 'none',
-                      borderRadius: '12px',
-                    }}
-                  >
-                    WhatsApp Tue 7 PM
-                  </Button>
-                )}
+                {(() => {
+                  const detailWaHref = buildOfficeHourWaHref(app);
+                  const detailWaSent = waSentIds.has(app.id);
+                  if (!detailWaHref) return null;
+                  return (
+                    <Button
+                      component="a"
+                      href={detailWaHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      variant={detailWaSent ? 'contained' : 'outlined'}
+                      startIcon={detailWaSent ? <CheckCircle2 size={15} /> : <Clock size={15} />}
+                      onClick={() => markWaSent(app.id)}
+                      sx={{
+                        ...(detailWaSent
+                          ? {
+                              bgcolor: PALETTE.emeraldGlass,
+                              color: PALETTE.forest,
+                              border: `1.5px solid ${PALETTE.emeraldBorder}`,
+                              boxShadow: 'none',
+                              '&:hover': { bgcolor: 'rgba(16, 185, 129, 0.18)' },
+                            }
+                          : {
+                              borderColor: PALETTE.emeraldBorder,
+                              borderWidth: '1.5px',
+                              color: PALETTE.forest,
+                            }),
+                        fontFamily: FONT_BODY,
+                        fontWeight: 700,
+                        fontSize: '0.82rem',
+                        textTransform: 'none',
+                        borderRadius: '12px',
+                      }}
+                    >
+                      {detailWaSent ? 'WA Sent ✓' : 'WhatsApp 7 PM Call'}
+                    </Button>
+                  );
+                })()}
               </Stack>
             ) : (
               <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
@@ -1755,57 +1869,68 @@ export default function WritersReviewClient() {
                       ? `Resend Reminder (${app.reminderCount})`
                       : 'Send Reminder'}
                 </Button>
-                {waDigits && (
-                  <>
-                    <Button
-                      component="a"
-                      href={`https://wa.me/${waDigits}?text=${encodeURIComponent(
-                        buildOfficeHourWhatsApp(app, app.resumeUrl || 'https://foodnerve.com/writers', {
-                          meetingLink: officeHourLink,
-                          meetingTime: officeHourTime,
-                        })
-                      )}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      variant="contained"
-                      startIcon={<Clock size={15} />}
-                      sx={{
-                        bgcolor: PALETTE.forest,
-                        color: '#FFFFFF',
-                        fontFamily: FONT_BODY,
-                        fontWeight: 700,
-                        fontSize: '0.82rem',
-                        textTransform: 'none',
-                        borderRadius: '12px',
-                        '&:hover': { bgcolor: PALETTE.emerald },
-                      }}
-                    >
-                      WhatsApp Tue 7 PM
-                    </Button>
-                    <Button
-                      component="a"
-                      href={`https://wa.me/${waDigits}?text=${encodeURIComponent(
-                        buildStageWhatsAppMessage(app, app.resumeUrl || 'https://foodnerve.com/writers', { meetingTime })
-                      )}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      variant="outlined"
-                      startIcon={<MessageCircle size={15} />}
-                      sx={{
-                        borderColor: PALETTE.emeraldBorder,
-                        borderWidth: '1.5px',
-                        color: PALETTE.forest,
-                        fontFamily: FONT_BODY,
-                        fontWeight: 700,
-                        fontSize: '0.82rem',
-                        textTransform: 'none',
-                        borderRadius: '12px',
-                      }}
-                    >
-                      WhatsApp Follow-Up
-                    </Button>
-                  </>
-                )}
+                {(() => {
+                  const detailWaHref = buildOfficeHourWaHref(app);
+                  const detailWaSent = waSentIds.has(app.id);
+                  if (!detailWaHref) return null;
+                  return (
+                    <>
+                      <Button
+                        component="a"
+                        href={detailWaHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        variant={detailWaSent ? 'outlined' : 'contained'}
+                        startIcon={detailWaSent ? <CheckCircle2 size={15} /> : <Clock size={15} />}
+                        onClick={() => markWaSent(app.id)}
+                        sx={{
+                          ...(detailWaSent
+                            ? {
+                                bgcolor: PALETTE.emeraldGlass,
+                                borderColor: PALETTE.emeraldBorder,
+                                borderWidth: '1.5px',
+                                color: PALETTE.forest,
+                                '&:hover': { bgcolor: 'rgba(16, 185, 129, 0.18)' },
+                              }
+                            : {
+                                bgcolor: PALETTE.forest,
+                                color: '#FFFFFF',
+                                '&:hover': { bgcolor: PALETTE.emerald },
+                              }),
+                          fontFamily: FONT_BODY,
+                          fontWeight: 700,
+                          fontSize: '0.82rem',
+                          textTransform: 'none',
+                          borderRadius: '12px',
+                        }}
+                      >
+                        {detailWaSent ? 'WA Sent ✓' : 'WhatsApp Call + Continue Link'}
+                      </Button>
+                      <Button
+                        component="a"
+                        href={`https://wa.me/${waDigits}?text=${encodeURIComponent(
+                          buildStageWhatsAppMessage(app, app.resumeUrl || 'https://foodnerve.com/writers', { meetingTime })
+                        )}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        variant="outlined"
+                        startIcon={<MessageCircle size={15} />}
+                        sx={{
+                          borderColor: PALETTE.emeraldBorder,
+                          borderWidth: '1.5px',
+                          color: PALETTE.forest,
+                          fontFamily: FONT_BODY,
+                          fontWeight: 700,
+                          fontSize: '0.82rem',
+                          textTransform: 'none',
+                          borderRadius: '12px',
+                        }}
+                      >
+                        WhatsApp Follow-Up
+                      </Button>
+                    </>
+                  );
+                })()}
               </Stack>
             )}
           </Stack>
@@ -3266,6 +3391,52 @@ export default function WritersReviewClient() {
                             border: `1.5px solid ${officeHourIncludeSilentCompleted ? 'rgba(37, 99, 235, 0.35)' : PALETTE.glassBorder}`,
                           }}
                         />
+                        <Chip
+                          label={`Filter List Below: ${applyOfficeHourFilterToList ? 'ON' : 'OFF'}`}
+                          size="small"
+                          onClick={() => setApplyOfficeHourFilterToList((v) => !v)}
+                          sx={{
+                            fontFamily: FONT_BODY,
+                            fontWeight: 700,
+                            fontSize: '0.75rem',
+                            cursor: 'pointer',
+                            bgcolor: applyOfficeHourFilterToList ? PALETTE.forest : '#FFFFFF',
+                            color: applyOfficeHourFilterToList ? '#FFFFFF' : PALETTE.inkMuted,
+                            border: `1.5px solid ${applyOfficeHourFilterToList ? PALETTE.forest : PALETTE.glassBorder}`,
+                          }}
+                        />
+                        {waSentIds.size > 0 && (
+                          <>
+                            <Chip
+                              label={`Hide WA Sent (${waSentIds.size}): ${hideWaSentInList ? 'ON' : 'OFF'}`}
+                              size="small"
+                              onClick={() => setHideWaSentInList((v) => !v)}
+                              sx={{
+                                fontFamily: FONT_BODY,
+                                fontWeight: 700,
+                                fontSize: '0.75rem',
+                                cursor: 'pointer',
+                                bgcolor: hideWaSentInList ? PALETTE.amber : '#FFFFFF',
+                                color: hideWaSentInList ? '#FFFFFF' : PALETTE.inkMuted,
+                                border: `1.5px solid ${hideWaSentInList ? PALETTE.amber : PALETTE.glassBorder}`,
+                              }}
+                            />
+                            <Chip
+                              label="Reset WA Sent"
+                              size="small"
+                              onClick={clearWaSent}
+                              sx={{
+                                fontFamily: FONT_BODY,
+                                fontWeight: 700,
+                                fontSize: '0.75rem',
+                                cursor: 'pointer',
+                                bgcolor: '#FFFFFF',
+                                color: PALETTE.inkSubtle,
+                                border: `1.5px solid ${PALETTE.glassBorder}`,
+                              }}
+                            />
+                          </>
+                        )}
                       </Stack>
 
                       <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
@@ -3908,6 +4079,8 @@ export default function WritersReviewClient() {
                             const appAge = computeAgeNumber(app.dateOfBirth);
                             const readyNow = isReadyNowStart(app.availableStartDate, referenceDayMs);
                             const anyPasted = app.personalAntiAiPasted || app.boyStoryPasted;
+                            const waOfficeHref = buildOfficeHourWaHref(app);
+                            const waSent = waSentIds.has(app.id);
                             return (
                               <Box
                                 key={app.id}
@@ -4102,6 +4275,57 @@ export default function WritersReviewClient() {
                                     />
                                   )}
                                 </Stack>
+                                {waOfficeHref && (
+                                  <Box sx={{ mt: 1.25, pt: 1, borderTop: `1px solid ${PALETTE.glassBorder}` }}>
+                                    <Button
+                                      component="a"
+                                      href={waOfficeHref}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      size="small"
+                                      fullWidth
+                                      variant={waSent ? 'outlined' : 'contained'}
+                                      startIcon={waSent ? <CheckCircle2 size={14} /> : <MessageCircle size={14} />}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        markWaSent(app.id);
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' || e.key === ' ') {
+                                          e.stopPropagation();
+                                        }
+                                      }}
+                                      sx={{
+                                        ...(waSent
+                                          ? {
+                                              bgcolor: PALETTE.emeraldGlass,
+                                              borderColor: PALETTE.emeraldBorder,
+                                              borderWidth: '1.5px',
+                                              color: PALETTE.forest,
+                                              '&:hover': { bgcolor: 'rgba(16, 185, 129, 0.18)' },
+                                            }
+                                          : {
+                                              bgcolor: PALETTE.emerald,
+                                              color: '#FFFFFF',
+                                              boxShadow: '0 4px 12px rgba(5, 150, 105, 0.18)',
+                                              '&:hover': { bgcolor: PALETTE.forest },
+                                            }),
+                                        fontFamily: FONT_BODY,
+                                        fontWeight: 700,
+                                        fontSize: '0.78rem',
+                                        textTransform: 'none',
+                                        borderRadius: '10px',
+                                        py: 0.7,
+                                      }}
+                                    >
+                                      {waSent
+                                        ? 'WA Sent ✓ (Tap to resend)'
+                                        : app.isCompleted
+                                          ? 'WhatsApp 7 PM Call'
+                                          : 'WhatsApp Call + Continue Link'}
+                                    </Button>
+                                  </Box>
+                                )}
                               </Box>
                             );
                           })}

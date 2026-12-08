@@ -10,7 +10,7 @@ export const DEFAULT_MEETING_TIME_LABEL = 'Today, Sunday, December 6 at 6:00 PM 
 export const DEFAULT_MEETING_ISO = '2026-12-06T18:00:00+01:00';
 
 export const OFFICE_HOUR_MEET_LINK = 'https://meet.google.com/deb-vvwz-pxi';
-export const OFFICE_HOUR_TIME_LABEL = 'Tomorrow, Tuesday, December 8 · 7:00 – 8:00 PM (WAT)';
+export const OFFICE_HOUR_TIME_LABEL = 'Today, Tuesday, December 8 · 7:00 – 8:00 PM (WAT)';
 export const OFFICE_HOUR_ISO = '2026-12-08T19:00:00+01:00';
 export const OFFICE_HOUR_END_ISO = '2026-12-08T20:00:00+01:00';
 export const OFFICE_HOUR_COUNTDOWN_LABEL = 'FOODNERVE OFFICE HOUR · TUE, DEC 8 · 7:00 PM WAT';
@@ -805,7 +805,7 @@ export interface OfficeHourFilterOptions {
 }
 
 const LAGOS_OGUN_UNI_REGEX =
-  /unilag|lagos|lasu|lasustech|yaba|yabatech|oou|onabanjo|covenant|babcock|pan-atlantic|caleb|redeemer|funaab|abeokuta/i;
+  /unilag|lagos|lasu|lasustech|yaba|yabatech|oou|onabanjo|covenant|babcock|pan-atlantic|caleb|redeemer|funaab|abeokuta|tasued|tai solarin|trinity/i;
 
 export function isLagosOgunUniversity(university?: string | null): boolean {
   return LAGOS_OGUN_UNI_REGEX.test((university || '').trim());
@@ -935,22 +935,22 @@ export function buildOfficeHourEmail(
   const safeResumeUrl = escapeHtml(resumeUrl);
 
   const subject = isCompleted
-    ? 'FoodNerve Writers Office Hour tomorrow at 7:00 PM — join live Q&A'
-    : 'Got a question before finishing? Join our FoodNerve Office Hour tomorrow at 7:00 PM';
+    ? 'FoodNerve Writers Office Hour tonight at 7:00 PM — join live Q&A'
+    : 'Got a question before finishing? Join our FoodNerve Office Hour tonight at 7:00 PM';
 
   let stageLeadHtml = '';
   let stageLeadText = '';
 
   if (isCompleted) {
     stageLeadHtml =
-      'You already finished your FoodNerve Batch 3 application. If you missed Sunday&rsquo;s call or still have questions before picking a start date, come join us live tomorrow.';
+      'You already finished your FoodNerve Batch 3 application. If you missed Sunday&rsquo;s call or still have questions before picking a start date, come join us live tonight.';
     stageLeadText =
-      "You already finished your FoodNerve Batch 3 application. If you missed Sunday's call or still have questions before picking a start date, come join us live tomorrow.";
+      "You already finished your FoodNerve Batch 3 application. If you missed Sunday's call or still have questions before picking a start date, come join us live tonight.";
   } else if (stageInfo.stage === 'video_stuck' || stageInfo.stage === 'proof_stuck') {
     stageLeadHtml =
-      'You already wrote your story on our form. Come ask any question tomorrow at 7:00 PM &mdash; you can even do the short 60-second voice check live on the call.';
+      'You already wrote your story on our form. Come ask any question tonight at 7:00 PM &mdash; you can even do the short 60-second voice check live on the call.';
     stageLeadText =
-      'You already wrote your story on our form. Come ask any question tomorrow at 7:00 PM — you can even do the short 60-second voice check live on the call.';
+      'You already wrote your story on our form. Come ask any question tonight at 7:00 PM — you can even do the short 60-second voice check live on the call.';
   } else if (stageInfo.stage === 'page3_writing') {
     stageLeadHtml =
       'We saw you reached Step 3 and paused. Come ask how the short story prompt works &mdash; once it clicks, it takes five minutes.';
@@ -958,9 +958,9 @@ export function buildOfficeHourEmail(
       'We saw you reached Step 3 and paused. Come ask how the short story prompt works — once it clicks, it takes five minutes.';
   } else {
     stageLeadHtml =
-      'We saw you started applying and paused around the schedule or flat step. Come ask us anything live tomorrow before you decide.';
+      'We saw you started applying and paused around the schedule or flat step. Come ask us anything live tonight before you decide.';
     stageLeadText =
-      'We saw you started applying and paused around the schedule or flat step. Come ask us anything live tomorrow before you decide.';
+      'We saw you started applying and paused around the schedule or flat step. Come ask us anything live tonight before you decide.';
   }
 
   const countdownBanner = renderCountdownImgHtml(
@@ -979,7 +979,7 @@ export function buildOfficeHourEmail(
           FoodNerve Office Hour &bull; Open Q&amp;A Call
         </div>
         <h1 style="margin: 0; font-size: 20px; line-height: 1.3; font-weight: 700; color: #FFFFFF;">
-          Bring your questions tomorrow at 7:00 PM (WAT)
+          Bring your questions tonight at 7:00 PM (WAT)
         </h1>
       </div>
       <div style="padding: 24px 26px;">
@@ -992,7 +992,7 @@ export function buildOfficeHourEmail(
         </p>
         <div style="margin: 16px 0; padding: 14px 16px; border-radius: 10px; background: #F0FDF4; border: 1px solid #BBF7D0; font-size: 14px; line-height: 1.6; color: #14532D;">
           <p style="margin: 0 0 8px;"><strong>1. Weekends count toward the 5 days:</strong> You work 5 days a week and get 2 days off. Your 5 days can include Saturday and Sunday around lectures.</p>
-          <p style="margin: 0 0 8px;"><strong>2. Real Day-1 updates from Ikorodu:</strong> Our Batch 3 Writers&rsquo; Flat opens tomorrow morning (₦25,000/week, ₦0 rent, solar power, Starlink, laptops &amp; paid AI). We&rsquo;ll answer safety and parent questions live &mdash; parents are welcome to listen in.</p>
+          <p style="margin: 0 0 8px;"><strong>2. Real Day-1 updates from Ikorodu:</strong> Our Batch 3 Writers&rsquo; Flat opened this morning (₦25,000/week, ₦0 rent, solar power, Starlink, laptops &amp; paid AI). We&rsquo;ll answer safety and parent questions live &mdash; parents are welcome to listen in.</p>
           <p style="margin: 0;"><strong>3. Upcoming start dates:</strong> Seats are open for late this week, Tuesday Dec 15, and Dec 20. (To lock a seat, you still finish your saved form after the Q&amp;A.)</p>
         </div>
         <div style="margin: 16px 0; padding: 12px 16px; border-radius: 10px; background: #F8FAFC; border: 1px solid #E2E8F0; font-size: 14px; line-height: 1.6; color: #0F172A;">
@@ -1031,7 +1031,7 @@ export function buildOfficeHourEmail(
     '',
     'Three quick things to know before you join:',
     '1. Weekends count toward the 5 days (e.g., Sat & Sun + 3 weekdays around lectures, plus 2 days off).',
-    "2. Our Liadi, Ikorodu Writers' Flat opens tomorrow morning (₦25,000/week, ₦0 rent, 24/7 solar, Starlink, laptops & paid AI). Parents are welcome to listen in.",
+    "2. Our Liadi, Ikorodu Writers' Flat opened this morning (₦25,000/week, ₦0 rent, 24/7 solar, Starlink, laptops & paid AI). Parents are welcome to listen in.",
     '3. Seats are open for late this week, Tuesday Dec 15, and Dec 20. Anyone who wants a seat still completes the saved form after the Q&A.',
     '',
     `When: ${meetingTime}`,
@@ -1062,19 +1062,33 @@ export function buildOfficeHourWhatsApp(
   const meetingTime = (options?.meetingTime || OFFICE_HOUR_TIME_LABEL).trim();
   const isCompleted = Boolean(input.isCompleted);
 
+  if (isCompleted) {
+    return [
+      `Hi ${firstName}, it's Raphael from FoodNerve.`,
+      '',
+      `Thanks for finishing your Batch 3 Writer form! We are live ${meetingTime} for our FoodNerve Office Hour Q&A. Come join us to ask questions and lock in your start date.`,
+      '',
+      'Join the call here:',
+      meetingLink,
+      '',
+      'Reply "In" if you will join us tonight!',
+    ].join('\n');
+  }
+
   return [
-    `Hi ${firstName}, it's Raphael from FoodNerve!`,
+    `Hi ${firstName}, it's Raphael from FoodNerve.`,
     '',
-    isCompleted
-      ? `We're holding a quick FoodNerve Office Hour ${meetingTime} for anyone who couldn't make Sunday's call or still has questions before locking in a start date.`
-      : `We saw you paused partway through your Batch 3 Writer form and we're hosting an open FoodNerve Office Hour ${meetingTime} so you can ask whatever stopped you.`,
+    `We are live ${meetingTime} for our FoodNerve Office Hour Q&A. Come ask any question about the flat, schedule, or form. Parents can listen in too.`,
     '',
-    'Good to know upfront: weekends (Sat & Sun) count toward the 5 days, laptops + paid AI are provided in our Ikorodu flat (₦25k/week), and parents are welcome to listen in.',
+    'Join the call here:',
+    meetingLink,
     '',
-    `Google Meet link: ${meetingLink}`,
-    ...(!isCompleted ? ['', `Your saved form link (still needed to lock a seat): ${resumeUrl}`] : []),
+    'Your saved form link to continue right where you stopped:',
+    resumeUrl,
     '',
-    'Reply "In" if you might hop on tomorrow!',
+    'Quick note: weekends count toward your 5 work days. We provide laptops, Starlink, and 24/7 solar at our Ikorodu flat (₦25,000/week, ₦0 rent).',
+    '',
+    'Reply "In" if you will join us tonight!',
   ].join('\n');
 }
 
