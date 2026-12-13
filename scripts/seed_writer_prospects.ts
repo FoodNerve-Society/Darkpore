@@ -28,6 +28,7 @@ interface ParsedProspectRow {
   flatmateReady: string;
   computerReady: string;
   submittedCsvAt: string;
+  detailsJson: string;
   richnessScore: number;
   timestampMs: number;
 }
@@ -250,6 +251,89 @@ function parseProspectCsv(config: CsvSourceConfig): ParsedProspectRow[] {
     const submittedCsvAt = pickField(record, ['Timestamp']);
     const timestampMs = parseGoogleFormsTimestamp(submittedCsvAt);
 
+    const cgpa = pickField(record, ['Last GPA or CGPA']);
+    const dob = pickField(record, ['Date of Birth']);
+    const rawAge = pickField(record, ['Age']);
+    const ageBracket = pickField(record, ['Are you between 20 and 25?', 'Are you between 18 and 25?']);
+    const ageOrDob = dob || rawAge || (ageBracket ? `Age bracket: ${ageBracket}` : '');
+    const academicLevel = pickField(record, [
+      'Education Level',
+      'Current Year of Study',
+      'Highest Level of Education Completed',
+    ]);
+    const fieldOfStudy = pickField(record, ['Field of Study', 'Course of Study or Major (if applicable)']);
+    const collaboration = pickField(record, ['How well do you work with people?']);
+    const availableStart = pickField(record, [
+      'When are you available to start? (We employ on a rolling basis)',
+      'When are you available to start?',
+      'How soon can you start?',
+    ]);
+    const researchExperience = pickField(record, [
+      'Any Previous Research Experience',
+      'Have you worked on any similar projects before?',
+    ]);
+    const dataAnalysis = pickField(record, ['Have you ever analyzed data?']);
+    const skillsOrTools = pickField(record, [
+      'What skills do you have?',
+      'What creative or research tools are you familiar with?',
+      'Any additional certifications or training',
+    ]);
+
+    let writingPrompt = '';
+    let writingSample = '';
+    const writingCandidates: Array<[string, string]> = [
+      ['Should AI be officially used in schools?', 'Should AI be officially used in schools?'],
+      ['Should students earn from what they learn in school?', 'Should students earn from what they learn in school?'],
+      ['What do you think are the biggest advantages and risks of using AI tools', 'Biggest advantages and risks of using AI tools'],
+      ['Why are you interested in this role?', 'Why are you interested in this role?'],
+    ];
+    for (const [keyPrefix, label] of writingCandidates) {
+      const val = pickField(record, [keyPrefix]);
+      if (val) {
+        writingPrompt = label;
+        writingSample = val;
+        break;
+      }
+    }
+
+    const videoUrl = pickField(record, [
+      'What would you do if food suddenly became very cheap?',
+      'What would you do if you never had to eat anymore?',
+    ]);
+    const proofUrl = pickField(record, ['Prove your age']);
+    const portfolioUrl = pickField(record, ['For Editors (Video and Audio) or Upload Managers only:']);
+    const heardFrom = pickField(record, [
+      'Where did you find this job posting?',
+      'Where did you hear about this opportunity?',
+    ]);
+    const referralsText = pickField(record, [
+      'Who else do you know would be interested in this research opportunity?',
+    ]);
+
+    const allResponses = headers
+      .map((label) => ({ label, value: (record[label] ?? '').trim() }))
+      .filter((item) => item.value.length > 0);
+
+    const detailsJson = JSON.stringify({
+      cgpa,
+      ageOrDob,
+      academicLevel,
+      fieldOfStudy,
+      collaboration,
+      availableStart,
+      researchExperience,
+      dataAnalysis,
+      skillsOrTools,
+      writingPrompt,
+      writingSample,
+      videoUrl,
+      proofUrl,
+      portfolioUrl,
+      heardFrom,
+      referralsText,
+      allResponses,
+    });
+
     const richnessScore = [
       fullName,
       whatsappPhone,
@@ -260,6 +344,9 @@ function parseProspectCsv(config: CsvSourceConfig): ParsedProspectRow[] {
       flatmateReady,
       computerReady,
       submittedCsvAt,
+      cgpa,
+      writingSample,
+      videoUrl,
     ].filter((v) => v.trim().length > 0).length;
 
     parsed.push({
@@ -274,6 +361,7 @@ function parseProspectCsv(config: CsvSourceConfig): ParsedProspectRow[] {
       flatmateReady,
       computerReady,
       submittedCsvAt,
+      detailsJson,
       richnessScore,
       timestampMs,
     });
@@ -411,6 +499,7 @@ async function main() {
             flatmateReady: row.flatmateReady,
             computerReady: row.computerReady,
             submittedCsvAt: row.submittedCsvAt,
+            detailsJson: row.detailsJson,
             status: matchedAppId ? 'applied' : 'pending',
             linkedApplicationId: matchedAppId,
             optOutToken: crypto.randomBytes(24).toString('hex'),
@@ -440,6 +529,7 @@ async function main() {
             flatmateReady: row.flatmateReady,
             computerReady: row.computerReady,
             submittedCsvAt: row.submittedCsvAt,
+            detailsJson: row.detailsJson,
             status: nextStatus,
             linkedApplicationId: existing.linkedApplicationId ?? matchedAppId,
           },

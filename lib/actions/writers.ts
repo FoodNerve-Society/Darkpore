@@ -60,6 +60,26 @@ export type WriterProspectStatus =
   | 'archived'
   | 'opted_out';
 
+export interface WriterProspectDetails {
+  cgpa: string;
+  ageOrDob: string;
+  academicLevel: string;
+  fieldOfStudy: string;
+  collaboration: string;
+  availableStart: string;
+  researchExperience: string;
+  dataAnalysis: string;
+  skillsOrTools: string;
+  writingPrompt: string;
+  writingSample: string;
+  videoUrl: string;
+  proofUrl: string;
+  portfolioUrl: string;
+  heardFrom: string;
+  referralsText: string;
+  allResponses: Array<{ label: string; value: string }>;
+}
+
 export interface WriterProspectRecord {
   id: string;
   sourceCsv: string;
@@ -80,6 +100,7 @@ export interface WriterProspectRecord {
   linkedApplicationId: string | null;
   emailOptOutAt: string | null;
   notes: string | null;
+  details: WriterProspectDetails | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -4096,6 +4117,38 @@ export async function sendUnifiedNextCallEmails(
   }
 }
 
+function safeParseProspectDetails(raw?: string | null): WriterProspectDetails | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<WriterProspectDetails>;
+    return {
+      cgpa: String(parsed.cgpa || '').trim(),
+      ageOrDob: String(parsed.ageOrDob || '').trim(),
+      academicLevel: String(parsed.academicLevel || '').trim(),
+      fieldOfStudy: String(parsed.fieldOfStudy || '').trim(),
+      collaboration: String(parsed.collaboration || '').trim(),
+      availableStart: String(parsed.availableStart || '').trim(),
+      researchExperience: String(parsed.researchExperience || '').trim(),
+      dataAnalysis: String(parsed.dataAnalysis || '').trim(),
+      skillsOrTools: String(parsed.skillsOrTools || '').trim(),
+      writingPrompt: String(parsed.writingPrompt || '').trim(),
+      writingSample: String(parsed.writingSample || '').trim(),
+      videoUrl: String(parsed.videoUrl || '').trim(),
+      proofUrl: String(parsed.proofUrl || '').trim(),
+      portfolioUrl: String(parsed.portfolioUrl || '').trim(),
+      heardFrom: String(parsed.heardFrom || '').trim(),
+      referralsText: String(parsed.referralsText || '').trim(),
+      allResponses: Array.isArray(parsed.allResponses)
+        ? parsed.allResponses
+            .filter((item) => item && typeof item.label === 'string' && typeof item.value === 'string')
+            .map((item) => ({ label: item.label, value: item.value }))
+        : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
 function serializeProspect(row: {
   id: string;
   sourceCsv: string;
@@ -4116,6 +4169,7 @@ function serializeProspect(row: {
   linkedApplicationId: string | null;
   emailOptOutAt: Date | null;
   notes: string | null;
+  detailsJson?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }): WriterProspectRecord {
@@ -4141,6 +4195,7 @@ function serializeProspect(row: {
     linkedApplicationId: row.linkedApplicationId ?? null,
     emailOptOutAt: row.emailOptOutAt ? row.emailOptOutAt.toISOString() : null,
     notes: row.notes ?? null,
+    details: safeParseProspectDetails(row.detailsJson),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

@@ -1117,6 +1117,7 @@ model WriterProspect {
   optOutToken         String
   emailOptOutAt       DateTime?
   notes               String?
+  detailsJson         String?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 

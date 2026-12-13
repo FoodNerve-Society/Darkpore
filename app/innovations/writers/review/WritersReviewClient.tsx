@@ -660,6 +660,7 @@ export default function WritersReviewClient() {
   const [stampingInvite, setStampingInvite] = useState(false);
   const [inviteFeedback, setInviteFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [samplePreviewOpen, setSamplePreviewOpen] = useState(false);
+  const [inspectProspectId, setInspectProspectId] = useState<string | null>(null);
   const [samplePreviewTab, setSamplePreviewTab] = useState<
     'office_hour' | 'prospect_apply' | 'completed_standard' | 'completed_ai'
   >('office_hour');
@@ -746,6 +747,11 @@ export default function WritersReviewClient() {
     setProspectStats(res.stats);
     return true;
   }, []);
+
+  const inspectProspect = useMemo(
+    () => prospects.find((p) => p.id === inspectProspectId) ?? null,
+    [prospects, inspectProspectId]
+  );
 
   const fetchAdminData = useCallback(
     async (
@@ -5390,11 +5396,13 @@ export default function WritersReviewClient() {
                                 key={prospect.id}
                                 hover
                                 selected={isChecked}
+                                onClick={() => setInspectProspectId(prospect.id)}
                                 sx={{
+                                  cursor: 'pointer',
                                   opacity: prospect.status === 'archived' || prospect.status === 'opted_out' ? 0.72 : 1,
                                 }}
                               >
-                                <TableCell padding="checkbox">
+                                <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()}>
                                   <Checkbox
                                     size="small"
                                     disabled={!selectable}
@@ -5415,6 +5423,37 @@ export default function WritersReviewClient() {
                                     {prospect.gender ? ` · ${prospect.gender}` : ''}
                                     {prospect.roleOrTrack ? ` · ${prospect.roleOrTrack}` : ''}
                                   </Typography>
+                                  {(prospect.details?.cgpa || prospect.details?.ageOrDob) && (
+                                    <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap', mt: 0.5 }}>
+                                      {prospect.details.cgpa && (
+                                        <Chip
+                                          label={`CGPA: ${prospect.details.cgpa}`}
+                                          size="small"
+                                          sx={{
+                                            height: 19,
+                                            fontSize: '0.66rem',
+                                            fontWeight: 700,
+                                            bgcolor: PALETTE.emeraldGlass,
+                                            color: PALETTE.forest,
+                                            border: `1px solid ${PALETTE.emeraldBorder}`,
+                                          }}
+                                        />
+                                      )}
+                                      {prospect.details.ageOrDob && (
+                                        <Chip
+                                          label={prospect.details.ageOrDob}
+                                          size="small"
+                                          sx={{
+                                            height: 19,
+                                            fontSize: '0.66rem',
+                                            fontWeight: 600,
+                                            bgcolor: 'rgba(15, 23, 42, 0.06)',
+                                            color: PALETTE.inkMuted,
+                                          }}
+                                        />
+                                      )}
+                                    </Stack>
+                                  )}
                                 </TableCell>
                                 <TableCell>
                                   <Chip
@@ -5523,7 +5562,7 @@ export default function WritersReviewClient() {
                                     )}
                                   </Stack>
                                 </TableCell>
-                                <TableCell>
+                                <TableCell onClick={(e) => e.stopPropagation()}>
                                   <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'nowrap' }}>
                                     {waApplyHref && prospect.status !== 'archived' && prospect.status !== 'opted_out' && (
                                       <Button
@@ -5823,6 +5862,322 @@ export default function WritersReviewClient() {
             Close Preview
           </Button>
         </DialogActions>
+      </Dialog>
+
+      {/* Past Lead Full Details Dialog (Tap any row in Past Leads) */}
+      <Dialog
+        open={Boolean(inspectProspect)}
+        onClose={() => setInspectProspectId(null)}
+        maxWidth="md"
+        fullWidth
+        slotProps={{
+          paper: {
+            sx: {
+              borderRadius: '20px',
+              bgcolor: '#FAFDFB',
+              border: `1.5px solid ${PALETTE.emeraldBorder}`,
+            },
+          },
+        }}
+      >
+        {inspectProspect && (() => {
+          const pMeta = PROSPECT_STATUS_META[inspectProspect.status] || PROSPECT_STATUS_META.pending;
+          const d = inspectProspect.details;
+          const canSelect = isProspectSelectable(inspectProspect);
+          const isPicked = selectedProspectIds.has(inspectProspect.id);
+          const waDigits = formatWhatsappWaMe(inspectProspect.whatsappPhone);
+          const waHref = waDigits
+            ? `https://wa.me/${waDigits}?text=${encodeURIComponent(
+                buildProspectApplyWhatsApp({
+                  fullName: inspectProspect.fullName,
+                  sourceCsv: inspectProspect.sourceCsv,
+                  meetingLink: officeHourLink,
+                  meetingTime: officeHourTime,
+                })
+              )}`
+            : null;
+          const linkButtons = [
+            d?.videoUrl && /^https?:\/\//i.test(d.videoUrl) ? { label: 'Open 10s Video', url: d.videoUrl } : null,
+            d?.proofUrl && /^https?:\/\//i.test(d.proofUrl) ? { label: 'Open Age Proof', url: d.proofUrl } : null,
+            d?.portfolioUrl && /^https?:\/\//i.test(d.portfolioUrl)
+              ? { label: 'Open Sample / Portfolio', url: d.portfolioUrl }
+              : null,
+          ].filter((x): x is { label: string; url: string } => Boolean(x));
+
+          return (
+            <>
+              <DialogTitle sx={{ pb: 1.25 }}>
+                <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                  <Box>
+                    <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: '1.15rem', color: PALETTE.ink }}>
+                      {inspectProspect.fullName}
+                    </Typography>
+                    <Typography sx={{ fontSize: '0.82rem', color: PALETTE.inkMuted }}>
+                      {inspectProspect.email}
+                      {inspectProspect.whatsappPhone ? ` · ${inspectProspect.whatsappPhone}` : ''}
+                      {inspectProspect.gender ? ` · ${inspectProspect.gender}` : ''}
+                    </Typography>
+                  </Box>
+                  <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap' }}>
+                    <Chip
+                      label={PROSPECT_SOURCE_LABELS[inspectProspect.sourceCsv] || inspectProspect.sourceCsv}
+                      size="small"
+                      sx={{ fontWeight: 700, fontSize: '0.73rem', bgcolor: 'rgba(15, 23, 42, 0.06)' }}
+                    />
+                    <Chip
+                      label={pMeta.label}
+                      size="small"
+                      sx={{
+                        fontWeight: 700,
+                        fontSize: '0.73rem',
+                        bgcolor: pMeta.bg,
+                        color: pMeta.color,
+                        border: `1.5px solid ${pMeta.border}`,
+                      }}
+                    />
+                  </Stack>
+                </Stack>
+              </DialogTitle>
+
+              <DialogContent dividers sx={{ bgcolor: '#F8FAF8' }}>
+                <Stack spacing={2}>
+                  {/* Key Screening Highlights */}
+                  <Grid container spacing={1.25}>
+                    {[
+                      { label: 'Last GPA / CGPA', val: d?.cgpa || 'Not given' },
+                      { label: 'Age / DOB', val: d?.ageOrDob || 'Not given' },
+                      { label: 'School / City', val: inspectProspect.universityOrCity || 'Not given' },
+                      { label: 'Level / Status', val: d?.academicLevel || 'Not given' },
+                      { label: 'Course / Role', val: d?.fieldOfStudy || inspectProspect.roleOrTrack || 'Not given' },
+                      { label: 'Collaboration', val: d?.collaboration || 'Not given' },
+                      { label: 'Relocate · Flatmate · PC', val: `${inspectProspect.relocateReady || '—'} · ${inspectProspect.flatmateReady || '—'} · ${inspectProspect.computerReady || '—'}` },
+                      { label: 'Start / Applied Date', val: [d?.availableStart, inspectProspect.submittedCsvAt].filter(Boolean).join(' · ') || '—' },
+                    ].map((item) => (
+                      <Grid key={item.label} size={{ xs: 12, sm: 6 }}>
+                        <Box
+                          sx={{
+                            p: 1.35,
+                            borderRadius: '12px',
+                            bgcolor: '#FFFFFF',
+                            border: `1.5px solid ${PALETTE.glassBorder}`,
+                            height: '100%',
+                          }}
+                        >
+                          <Typography sx={{ fontSize: '0.7rem', fontWeight: 800, color: PALETTE.inkSubtle, textTransform: 'uppercase' }}>
+                            {item.label}
+                          </Typography>
+                          <Typography sx={{ fontSize: '0.88rem', fontWeight: 700, color: PALETTE.ink, mt: 0.25, wordBreak: 'break-word' }}>
+                            {item.val}
+                          </Typography>
+                        </Box>
+                      </Grid>
+                    ))}
+                  </Grid>
+
+                  {/* Writing Sample */}
+                  {d?.writingSample && (
+                    <Box
+                      sx={{
+                        p: 2,
+                        borderRadius: '14px',
+                        bgcolor: '#FFFFFF',
+                        border: `1.5px solid ${PALETTE.emeraldBorder}`,
+                      }}
+                    >
+                      <Typography sx={{ fontSize: '0.72rem', fontWeight: 800, color: PALETTE.forest, textTransform: 'uppercase', mb: 0.5 }}>
+                        Previous Writing Sample{d.writingPrompt ? ` — ${d.writingPrompt}` : ''}
+                      </Typography>
+                      <Typography sx={{ fontSize: '0.9rem', color: PALETTE.ink, lineHeight: 1.65, whiteSpace: 'pre-wrap' }}>
+                        {d.writingSample}
+                      </Typography>
+                    </Box>
+                  )}
+
+                  {/* Uploaded Video / Proof / Portfolio Links */}
+                  {linkButtons.length > 0 && (
+                    <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+                      {linkButtons.map((btn) => (
+                        <Button
+                          key={btn.label}
+                          component="a"
+                          href={btn.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          size="small"
+                          variant="outlined"
+                          startIcon={<ExternalLink size={14} />}
+                          sx={{
+                            borderRadius: '10px',
+                            borderColor: PALETTE.emeraldBorder,
+                            borderWidth: '1.5px',
+                            color: PALETTE.forest,
+                            bgcolor: '#FFFFFF',
+                            fontWeight: 700,
+                            fontSize: '0.8rem',
+                            textTransform: 'none',
+                          }}
+                        >
+                          {btn.label}
+                        </Button>
+                      ))}
+                    </Stack>
+                  )}
+
+                  {/* Every Captured CSV Response */}
+                  {d?.allResponses && d.allResponses.length > 0 && (
+                    <Box
+                      sx={{
+                        p: 2,
+                        borderRadius: '14px',
+                        bgcolor: '#FFFFFF',
+                        border: `1.5px solid ${PALETTE.glassBorder}`,
+                      }}
+                    >
+                      <Typography sx={{ fontSize: '0.74rem', fontWeight: 800, color: PALETTE.inkMuted, textTransform: 'uppercase', mb: 1.25 }}>
+                        All Captured Form Responses ({d.allResponses.length} fields)
+                      </Typography>
+                      <Stack spacing={1.15}>
+                        {d.allResponses.map((entry, idx) => {
+                          const isUrl = /^https?:\/\//i.test(entry.value);
+                          return (
+                            <Box
+                              key={`${entry.label}-${idx}`}
+                              sx={{
+                                pb: 1,
+                                borderBottom: idx < d.allResponses.length - 1 ? `1px solid ${PALETTE.glassBorder}` : 'none',
+                              }}
+                            >
+                              <Typography sx={{ fontSize: '0.74rem', fontWeight: 700, color: PALETTE.inkMuted }}>
+                                {entry.label}
+                              </Typography>
+                              {isUrl ? (
+                                <Typography
+                                  component="a"
+                                  href={entry.value}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  sx={{
+                                    display: 'inline-block',
+                                    mt: 0.25,
+                                    fontSize: '0.82rem',
+                                    fontWeight: 600,
+                                    color: PALETTE.forest,
+                                    wordBreak: 'break-all',
+                                  }}
+                                >
+                                  {entry.value}
+                                </Typography>
+                              ) : (
+                                <Typography sx={{ fontSize: '0.85rem', color: PALETTE.ink, mt: 0.2, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                                  {entry.value}
+                                </Typography>
+                              )}
+                            </Box>
+                          );
+                        })}
+                      </Stack>
+                    </Box>
+                  )}
+                </Stack>
+              </DialogContent>
+
+              <DialogActions sx={{ px: 2.5, py: 1.5, justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+                <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+                  {canSelect && (
+                    <Button
+                      type="button"
+                      variant={isPicked ? 'contained' : 'outlined'}
+                      startIcon={isPicked ? <CheckCircle2 size={15} /> : <Check size={15} />}
+                      onClick={() => handleToggleProspectSelect(inspectProspect.id)}
+                      sx={{
+                        borderRadius: '10px',
+                        fontWeight: 700,
+                        fontSize: '0.82rem',
+                        textTransform: 'none',
+                        ...(isPicked
+                          ? { bgcolor: PALETTE.forest, color: '#FFFFFF', '&:hover': { bgcolor: PALETTE.emerald } }
+                          : { borderColor: PALETTE.emeraldBorder, borderWidth: '1.5px', color: PALETTE.forest }),
+                      }}
+                    >
+                      {isPicked ? 'Selected for Email Batch ✓' : 'Select for Email Batch'}
+                    </Button>
+                  )}
+                  {waHref && inspectProspect.status !== 'archived' && inspectProspect.status !== 'opted_out' && (
+                    <Button
+                      component="a"
+                      href={waHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      variant="contained"
+                      startIcon={<MessageCircle size={15} />}
+                      onClick={() => handleProspectWhatsAppClick(inspectProspect)}
+                      sx={{
+                        bgcolor: PALETTE.emerald,
+                        color: '#FFFFFF',
+                        borderRadius: '10px',
+                        fontWeight: 700,
+                        fontSize: '0.82rem',
+                        textTransform: 'none',
+                        '&:hover': { bgcolor: PALETTE.forest },
+                      }}
+                    >
+                      {inspectProspect.waSentAt ? 'WA Sent ✓ (Resend)' : 'WhatsApp'}
+                    </Button>
+                  )}
+                  {inspectProspect.status === 'archived' ? (
+                    <Button
+                      type="button"
+                      variant="outlined"
+                      disabled={prospectActionId === inspectProspect.id}
+                      startIcon={<ArchiveRestore size={15} />}
+                      onClick={() => handleUnarchiveProspect(inspectProspect)}
+                      sx={{
+                        borderRadius: '10px',
+                        borderColor: PALETTE.emeraldBorder,
+                        borderWidth: '1.5px',
+                        color: PALETTE.forest,
+                        fontWeight: 700,
+                        fontSize: '0.82rem',
+                        textTransform: 'none',
+                      }}
+                    >
+                      Unarchive
+                    </Button>
+                  ) : (
+                    inspectProspect.status !== 'opted_out' && (
+                      <Button
+                        type="button"
+                        variant="outlined"
+                        disabled={prospectActionId === inspectProspect.id}
+                        startIcon={<Archive size={15} />}
+                        onClick={() => handleArchiveProspect(inspectProspect)}
+                        sx={{
+                          borderRadius: '10px',
+                          borderColor: PALETTE.glassBorderStrong,
+                          borderWidth: '1.5px',
+                          color: PALETTE.inkMuted,
+                          fontWeight: 700,
+                          fontSize: '0.82rem',
+                          textTransform: 'none',
+                        }}
+                      >
+                        Archive
+                      </Button>
+                    )
+                  )}
+                </Stack>
+                <Button
+                  type="button"
+                  variant="text"
+                  onClick={() => setInspectProspectId(null)}
+                  sx={{ fontWeight: 700, color: PALETTE.inkMuted, textTransform: 'none' }}
+                >
+                  Close
+                </Button>
+              </DialogActions>
+            </>
+          );
+        })()}
       </Dialog>
     </Box>
   );
