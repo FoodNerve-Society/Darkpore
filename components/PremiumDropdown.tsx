@@ -151,6 +151,7 @@ export function PremiumDropdown<T = any>({
     <>
       {/* ═══ INTERACTIVE PILL TRIGGER BUTTON ═══ */}
       <Button
+        disableRipple
         onClick={handleOpen}
         disabled={disabled}
         endIcon={
@@ -229,13 +230,21 @@ export function PremiumDropdown<T = any>({
         </Box>
       </Button>
 
-      {/* ═══ FLOATING GLASSY POPOVER MENU ═══ */}
+      {/* ═══ FLOATING OPAQUE POPOVER MENU ═══ */}
       <Popover
         open={isOpen}
         anchorEl={anchorEl}
         onClose={handleClose}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
         transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+        sx={{
+          zIndex: 1450,
+          '& .MuiBackdrop-root, & .MuiModal-backdrop': {
+            backgroundColor: 'transparent !important',
+            backdropFilter: 'none !important',
+            WebkitBackdropFilter: 'none !important',
+          },
+        }}
         slotProps={{
           backdrop: {
             sx: {
@@ -251,10 +260,12 @@ export function PremiumDropdown<T = any>({
               borderRadius: '22px',
               width: { xs: 'calc(100vw - 32px)', sm: popoverWidth },
               maxWidth: { xs: 'calc(100vw - 32px)', sm: 460 },
-              background: 'rgba(255, 255, 255, 0.96)',
-              backdropFilter: 'blur(28px)',
-              border: '1.5px solid rgba(0, 0, 0, 0.08)',
-              boxShadow: '0 20px 48px -8px rgba(0, 0, 0, 0.18), 0 8px 24px -4px rgba(0, 0, 0, 0.08)',
+              bgcolor: '#FFFFFF !important',
+              background: '#FFFFFF !important',
+              backgroundImage: 'none !important',
+              backdropFilter: 'none !important',
+              border: '1.5px solid rgba(15, 23, 42, 0.14)',
+              boxShadow: '0 20px 48px -8px rgba(0, 0, 0, 0.22), 0 8px 24px -4px rgba(0, 0, 0, 0.10)',
             },
           },
         }}

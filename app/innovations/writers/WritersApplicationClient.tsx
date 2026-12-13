@@ -12,8 +12,6 @@ import {
     Dialog,
     DialogContent,
     Alert,
-    Tooltip,
-    IconButton,
     alpha,
     keyframes,
 } from '@mui/material';
@@ -54,6 +52,9 @@ import {
 } from '@/lib/actions/writers';
 import {
     getNextVirtualMeetingLabel,
+    WRITER_MIN_AGE,
+    WRITER_MAX_AGE,
+    computeExactAgeFromDob,
     WRITER_WITHDRAW_REASON_OPTIONS,
     parseWithdrawReason,
     type WriterWithdrawReasonCode,
@@ -999,6 +1000,9 @@ export default function WritersApplicationClient({
     const personalWordCount = countWords(personalAntiAiText);
     const boyWordCount = countWords(boyStoryText);
     const allPerksChecked = Object.values(confirmedPerks).every(Boolean);
+    const selectedAge = useMemo(() => computeExactAgeFromDob(dateOfBirth), [dateOfBirth]);
+    const isAgeOutOfRange =
+        selectedAge !== null && (selectedAge < WRITER_MIN_AGE || selectedAge > WRITER_MAX_AGE);
 
     const scrollToTop = () => {
         if (formTopRef.current) {
@@ -1016,6 +1020,10 @@ export default function WritersApplicationClient({
                 return 'Please enter a valid WhatsApp phone number.';
             }
             if (!dateOfBirth) return 'Please select your date of birth.';
+            if (selectedAge === null) return 'Please select a valid date of birth.';
+            if (selectedAge < WRITER_MIN_AGE || selectedAge > WRITER_MAX_AGE) {
+                return `Your date of birth shows age ${selectedAge}. This cohort is open strictly to writers aged ${WRITER_MIN_AGE} to ${WRITER_MAX_AGE}.`;
+            }
             if (!gender) return 'Please select your gender.';
             if (!universityOption) return 'Please select the university you attend or graduated from.';
             if (universityOption === 'Other' && !customUniversity.trim()) {
@@ -1023,6 +1031,7 @@ export default function WritersApplicationClient({
             }
             if (!academicLevel) return 'Please select your academic level or graduate status.';
             if (fieldOfStudy.trim().length < 2) return 'Please enter your course or field of study.';
+            if (!lastCgpa.trim()) return 'Please enter your last GPA or CGPA (e.g. 4.15 / 5.0).';
         }
         if (targetPage === 2) {
             if (collaborationScore === null) {
@@ -1343,6 +1352,14 @@ export default function WritersApplicationClient({
             setSubmitError('Please check all 5 residency terms before submitting.');
             return;
         }
+        if (selectedAge === null || isAgeOutOfRange) {
+            setSubmitError(
+                selectedAge !== null
+                    ? `Your date of birth shows age ${selectedAge}. This cohort is open strictly to writers aged ${WRITER_MIN_AGE} to ${WRITER_MAX_AGE}.`
+                    : 'Please select a valid date of birth on Page 1 before submitting.'
+            );
+            return;
+        }
         if (
             !roleTrack ||
             collaborationScore === null ||
@@ -1480,7 +1497,7 @@ export default function WritersApplicationClient({
             sx={{
                 minHeight: '100vh',
                 bgcolor: '#F3F6F3',
-                pt: { xs: 14, md: 16.5 },
+                pt: { xs: 19, sm: 17, md: 17.5 },
                 pb: { xs: 10, md: 14 },
                 fontFamily: plusJakartaSans.style.fontFamily,
             }}
@@ -1903,7 +1920,7 @@ export default function WritersApplicationClient({
 
                                         <QuestionCard
                                             title="Date of Birth"
-                                            filled={Boolean(dateOfBirth)}
+                                            filled={selectedAge !== null && !isAgeOutOfRange}
                                         >
                                             <PremiumDatePicker
                                                 fullWidth
@@ -1918,8 +1935,25 @@ export default function WritersApplicationClient({
                                                 defaultViewYear={2004}
                                             />
                                             <Typography sx={{ fontSize: '0.8rem', color: MUTED, mt: 1, lineHeight: 1.45 }}>
-                                                We ask for your date of birth because we need writers in this cohort to be under a certain age.
+                                                This cohort is open strictly to writers aged {WRITER_MIN_AGE} to {WRITER_MAX_AGE}.
                                             </Typography>
+                                            {isAgeOutOfRange && (
+                                                <Alert
+                                                    severity="warning"
+                                                    sx={{
+                                                        mt: 1.5,
+                                                        borderRadius: '12px',
+                                                        border: '1.5px solid rgba(180, 83, 9, 0.28)',
+                                                        bgcolor: 'rgba(180, 83, 9, 0.06)',
+                                                        color: '#78350F',
+                                                        fontSize: '0.86rem',
+                                                        lineHeight: 1.5,
+                                                        '& .MuiAlert-icon': { color: AMBER },
+                                                    }}
+                                                >
+                                                    Your date of birth shows you are {selectedAge} years old. This cohort is only for writers aged {WRITER_MIN_AGE} to {WRITER_MAX_AGE}. Please do not spend time filling out the rest of this form.
+                                                </Alert>
+                                            )}
                                         </QuestionCard>
 
                                         <QuestionCard
@@ -2014,15 +2048,17 @@ export default function WritersApplicationClient({
 
                                         <QuestionCard
                                             title="Last GPA or CGPA"
-                                            required={false}
                                             filled={lastCgpa.trim().length > 0}
                                         >
                                             <PremiumTextField
                                                 fullWidth
                                                 colorTheme={BRAND}
-                                                label="Optional (e.g. 4.15)"
+                                                label="e.g. 4.15 / 5.0"
                                                 value={lastCgpa}
-                                                onChange={(e) => setLastCgpa(e.target.value)}
+                                                onChange={(e) => {
+                                                    setLastCgpa(e.target.value);
+                                                    setPageError(null);
+                                                }}
                                             />
                                         </QuestionCard>
 
@@ -2694,29 +2730,41 @@ export default function WritersApplicationClient({
                                 gap: 1.5,
                             }}
                         >
-                            <Tooltip title="Clear form" arrow>
-                                <IconButton
-                                    type="button"
-                                    aria-label="Clear form"
-                                    onClick={handleClearForm}
-                                    disabled={submitting}
-                                    sx={{
-                                        width: 44,
-                                        height: 44,
-                                        borderRadius: '12px',
-                                        color: DANGER,
-                                        bgcolor: 'rgba(220, 38, 38, 0.08)',
-                                        border: '1.5px solid rgba(220, 38, 38, 0.25)',
-                                        transition: 'all 0.16s ease',
-                                        '&:hover': {
-                                            bgcolor: 'rgba(220, 38, 38, 0.14)',
-                                            borderColor: DANGER,
-                                        },
-                                    }}
-                                >
-                                    <RotateCcw size={18} />
-                                </IconButton>
-                            </Tooltip>
+                            <Box
+                                component="button"
+                                type="button"
+                                aria-label="Clear form"
+                                onClick={() => {
+                                    if (window.confirm('Clear all fields in this form?')) {
+                                        handleClearForm();
+                                    }
+                                }}
+                                disabled={submitting}
+                                sx={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 0.75,
+                                    height: 44,
+                                    px: 1.6,
+                                    borderRadius: '12px',
+                                    color: DANGER,
+                                    bgcolor: 'rgba(220, 38, 38, 0.06)',
+                                    border: '1.5px solid rgba(220, 38, 38, 0.25)',
+                                    fontFamily: 'inherit',
+                                    fontWeight: 700,
+                                    fontSize: '0.84rem',
+                                    cursor: submitting ? 'not-allowed' : 'pointer',
+                                    opacity: submitting ? 0.5 : 1,
+                                    transition: 'all 0.16s ease',
+                                    '&:hover': {
+                                        bgcolor: 'rgba(220, 38, 38, 0.12)',
+                                        borderColor: DANGER,
+                                    },
+                                }}
+                            >
+                                <RotateCcw size={16} />
+                                <span>Clear form</span>
+                            </Box>
 
                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
                                 {page > 1 && (
@@ -2773,8 +2821,8 @@ export default function WritersApplicationClient({
                         transform: 'translateX(-50%)',
                         width: 'calc(100% - 24px)',
                         maxWidth: 600,
-                        zIndex: 1200,
-                        bgcolor: 'rgba(255, 255, 255, 0.94)',
+                        zIndex: 1050,
+                        bgcolor: 'rgba(255, 255, 255, 0.96)',
                         backdropFilter: 'blur(12px)',
                         border: `1px solid ${BORDER}`,
                         borderRadius: '16px',

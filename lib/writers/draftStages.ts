@@ -5,16 +5,27 @@ export type DraftDropOffStage =
   | 'page2_prompt'
   | 'page1_profile';
 
-export const DEFAULT_MEETING_LINK = 'https://meet.google.com/deb-vvwz-pxi';
-export const DEFAULT_MEETING_TIME_LABEL = 'Today, Sunday, December 6 at 6:00 PM (WAT)';
-export const DEFAULT_MEETING_ISO = '2026-12-06T18:00:00+01:00';
+export const DEFAULT_MEETING_LINK = 'https://meet.google.com/owa-yxrj-vqz';
+export const DEFAULT_MEETING_TIME_LABEL = 'Sunday, December 13 · 8:00 – 9:00 PM (WAT)';
+export const DEFAULT_MEETING_ISO = '2026-12-13T20:00:00+01:00';
 
-export const OFFICE_HOUR_MEET_LINK = 'https://meet.google.com/deb-vvwz-pxi';
-export const OFFICE_HOUR_TIME_LABEL = 'Tuesday, December 8 · 7:00 – 8:00 PM (WAT)';
-export const OFFICE_HOUR_ISO = '2026-12-08T19:00:00+01:00';
-export const OFFICE_HOUR_END_ISO = '2026-12-08T20:00:00+01:00';
-export const OFFICE_HOUR_COUNTDOWN_LABEL = 'FOODNERVE OFFICE HOUR · TUE, DEC 8 · 7:00 PM WAT';
-export const OFFICE_HOUR_COUNTDOWN_FOOTER = 'Live countdown at open • Tuesday, Dec 8 • 7:00 PM (Lagos / WAT)';
+export const OFFICE_HOUR_MEET_LINK = 'https://meet.google.com/owa-yxrj-vqz';
+export const OFFICE_HOUR_TIME_LABEL = 'Sunday, December 13 · 8:00 – 9:00 PM (WAT)';
+export const OFFICE_HOUR_ISO = '2026-12-13T20:00:00+01:00';
+export const OFFICE_HOUR_END_ISO = '2026-12-13T21:00:00+01:00';
+export const OFFICE_HOUR_COUNTDOWN_LABEL = 'FOODNERVE LIVE CALL · SUN, DEC 13 · 8:00 PM WAT';
+export const OFFICE_HOUR_COUNTDOWN_FOOTER = 'Live countdown at open • Sunday, Dec 13 • 8:00 PM (Lagos / WAT)';
+
+export const WRITER_MIN_AGE = 18;
+export const WRITER_MAX_AGE = 28;
+export const PAST_LEAD_APPLY_URL = 'https://foodnerve.com/writers';
+
+export const WRITER_ARCHIVE_REASON_OPTIONS = [
+  'Messaged on WA - Not Finishing',
+  'Not Relocating / Flatmate',
+  'Schedule / Exams',
+  'Other',
+] as const;
 
 /**
  * Returns the live countdown banner image URL for emails (shared across recipients for Edge caching).
@@ -148,6 +159,15 @@ export function buildWriterOptOutUrl(id?: string | null, token?: string | null):
   const cleanToken = (token || '').trim();
   if (cleanId && cleanToken) {
     return `https://foodnerve.com/writers/opt-out?id=${encodeURIComponent(cleanId)}&token=${encodeURIComponent(cleanToken)}`;
+  }
+  return 'https://foodnerve.com/writers/opt-out';
+}
+
+export function buildProspectOptOutUrl(prospectId?: string | null, token?: string | null): string {
+  const cleanId = (prospectId || '').trim();
+  const cleanToken = (token || '').trim();
+  if (cleanId && cleanToken) {
+    return `https://foodnerve.com/writers/opt-out?prospectId=${encodeURIComponent(cleanId)}&token=${encodeURIComponent(cleanToken)}`;
   }
   return 'https://foodnerve.com/writers/opt-out';
 }
@@ -336,22 +356,24 @@ function wrapEmailHtml(params: {
 export function buildCompletedMeetingInviteCopy(
   input: CompletedInviteCopyInput,
 ): { subject: string; bodyText: string } {
+  const session = getNextOfficeHourSession();
   const firstName = getFirstName(input.fullName);
-  const meetingTime = (input.meetingTime || DEFAULT_MEETING_TIME_LABEL).trim();
-  const meetingLink = (input.meetingLink || DEFAULT_MEETING_LINK).trim();
+  const meetingTime = (input.meetingTime || session.timeLabel).trim();
+  const meetingLink = (input.meetingLink || OFFICE_HOUR_MEET_LINK).trim();
+  const shortSlot = `${session.shortDateLabel}, ${session.shortTimeLabel}`;
 
   if (input.mode === 'ai_personal') {
     const note =
       input.customNote?.trim() ||
       "I noticed a few parts sounded slightly AI-assisted, and because I care about knowing the real thinker behind the words, I'd really love to hear your natural voice live.";
     return {
-      subject: 'I read your FoodNerve application — join us today at 6:00 PM',
+      subject: `I read your FoodNerve application — join us on ${shortSlot}`,
       bodyText: [
-        `Hi ${firstName}, happy Sunday!`,
+        `Hi ${firstName},`,
         '',
         `Thank you so much for putting time into your FoodNerve Batch 3 application. I personally read through what you shared — ${note}`,
         '',
-        `I'd love to invite you to our live meeting ${meetingTime} so we can chat directly and see how you fit into the cohort.`,
+        `I'd love to invite you to our live meeting on ${meetingTime} so we can chat directly and see how you fit into the cohort.`,
         '',
         `Google Meet link: ${meetingLink}`,
         '',
@@ -364,11 +386,11 @@ export function buildCompletedMeetingInviteCopy(
   }
 
   return {
-    subject: "You're invited: FoodNerve Batch 3 Writers meeting — today at 6:00 PM",
+    subject: `You're invited: FoodNerve Batch 3 Writers meeting (${shortSlot})`,
     bodyText: [
-      `Hi ${firstName}, happy Sunday!`,
+      `Hi ${firstName},`,
       '',
-      `Thank you genuinely for completing your FoodNerve Batch 3 Writer application. I've reviewed your submission and I'd love for you to join our live selection and onboarding meeting ${meetingTime}.`,
+      `Thank you genuinely for completing your FoodNerve Batch 3 Writer application. I've reviewed your submission and I'd love for you to join our live selection and onboarding meeting on ${meetingTime}.`,
       '',
       `Google Meet link: ${meetingLink}`,
       '',
@@ -935,7 +957,9 @@ export interface OfficeHourFilterOptions {
   includeSilentCompleted: boolean;
   genderFilter: OfficeHourGenderFilter;
   lagosOgunOnly: boolean;
-  adults18to26Only: boolean;
+  adults18to30Only?: boolean;
+  /** @deprecated Legacy alias kept for compatibility; uses WRITER_MIN_AGE..WRITER_MAX_AGE (18-28) range. */
+  adults18to26Only?: boolean;
 }
 
 const LAGOS_OGUN_UNI_REGEX =
@@ -945,20 +969,75 @@ export function isLagosOgunUniversity(university?: string | null): boolean {
   return LAGOS_OGUN_UNI_REGEX.test((university || '').trim());
 }
 
-export function computeAgeFromDob(dateOfBirth?: string | null, refDate: Date = new Date()): number | null {
-  const raw = (dateOfBirth || '').trim();
+/**
+ * Computes exact integer age from a YYYY-MM-DD (or parseable) date of birth string.
+ */
+export function computeExactAgeFromDob(
+  dob?: string | null,
+  refDate: Date = new Date(),
+): number | null {
+  const raw = (dob || '').trim();
   if (!raw) return null;
-  const birth = new Date(raw);
-  if (Number.isNaN(birth.getTime())) return null;
-  let age = refDate.getFullYear() - birth.getFullYear();
-  const monthDiff = refDate.getMonth() - birth.getMonth();
-  if (monthDiff < 0 || (monthDiff === 0 && refDate.getDate() < birth.getDate())) {
+
+  let birthYear: number;
+  let birthMonth: number; // 0-indexed
+  let birthDay: number;
+
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw);
+  if (isoMatch) {
+    birthYear = Number(isoMatch[1]);
+    birthMonth = Number(isoMatch[2]) - 1;
+    birthDay = Number(isoMatch[3]);
+    const check = new Date(birthYear, birthMonth, birthDay);
+    if (
+      check.getFullYear() !== birthYear ||
+      check.getMonth() !== birthMonth ||
+      check.getDate() !== birthDay
+    ) {
+      return null;
+    }
+  } else {
+    const parsed = new Date(raw);
+    if (Number.isNaN(parsed.getTime())) return null;
+    birthYear = parsed.getFullYear();
+    birthMonth = parsed.getMonth();
+    birthDay = parsed.getDate();
+  }
+
+  let age = refDate.getFullYear() - birthYear;
+  const monthDiff = refDate.getMonth() - birthMonth;
+  if (monthDiff < 0 || (monthDiff === 0 && refDate.getDate() < birthDay)) {
     age -= 1;
   }
-  return age > 10 && age < 90 ? age : null;
+  return age >= 0 && age < 120 ? age : null;
 }
 
-const EXCLUDED_SILENT_STATUSES = new Set(['on_site', 'retained', 'rejected', 'shortlisted', 'withdrawn']);
+export function computeAgeFromDob(
+  dateOfBirth?: string | null,
+  refDate: Date = new Date(),
+): number | null {
+  const age = computeExactAgeFromDob(dateOfBirth, refDate);
+  return age !== null && age > 10 && age < 90 ? age : null;
+}
+
+const SUPPRESSED_OUTREACH_STATUSES = new Set([
+  'archived',
+  'joined_call',
+  'withdrawn',
+  'rejected',
+  'on_site',
+  'retained',
+]);
+
+const EXCLUDED_SILENT_STATUSES = new Set([
+  'archived',
+  'joined_call',
+  'withdrawn',
+  'rejected',
+  'on_site',
+  'retained',
+  'shortlisted',
+]);
 
 export function matchesOfficeHourFilter(
   row: {
@@ -972,7 +1051,8 @@ export function matchesOfficeHourFilter(
   },
   opts: OfficeHourFilterOptions,
 ): boolean {
-  if ((row.status || '').trim().toLowerCase() === 'withdrawn' || Boolean(row.emailOptOutAt)) {
+  const st = (row.status || '').trim().toLowerCase();
+  if (SUPPRESSED_OUTREACH_STATUSES.has(st) || Boolean(row.emailOptOutAt)) {
     return false;
   }
 
@@ -981,7 +1061,6 @@ export function matchesOfficeHourFilter(
 
   if (row.isCompleted) {
     if (!opts.includeSilentCompleted) return false;
-    const st = (row.status || '').trim().toLowerCase();
     if (EXCLUDED_SILENT_STATUSES.has(st)) return false;
   } else if (!opts.includeDrafts) {
     return false;
@@ -997,9 +1076,10 @@ export function matchesOfficeHourFilter(
     return false;
   }
 
-  if (opts.adults18to26Only) {
-    const age = computeAgeFromDob(row.dateOfBirth);
-    if (age === null || age < 18 || age > 26) return false;
+  const enforceAdultRange = Boolean(opts.adults18to30Only ?? opts.adults18to26Only);
+  if (enforceAdultRange) {
+    const age = computeExactAgeFromDob(row.dateOfBirth);
+    if (age === null || age < WRITER_MIN_AGE || age > WRITER_MAX_AGE) return false;
   }
 
   return true;
@@ -1033,6 +1113,7 @@ export interface NextOfficeHourSession {
   startIso: string;
   endIso: string;
   shortDateLabel: string;
+  shortTimeLabel: string;
   timeLabel: string;
   shortBannerLabel: string;
   countdownHeader: string;
@@ -1040,67 +1121,62 @@ export interface NextOfficeHourSession {
   calendarTitle: string;
 }
 
-const TUE_OFFICE_HOUR_END_MS = Date.parse('2026-12-08T20:00:00+01:00');
-
 /**
- * Returns the upcoming FoodNerve live Q&A / Weekend Onboarding session in Africa/Lagos (WAT):
- * Tuesday Dec 8 7–8 PM until 8 PM WAT on Dec 8, then rolling Saturdays 7–8 PM WAT afterward.
+ * Returns the upcoming FoodNerve Live Q&A & Onboarding session in Africa/Lagos (WAT):
+ * rolling Sundays and Tuesdays 8:00 – 9:00 PM WAT (20:00:00+01:00 to 21:00:00+01:00),
+ * advancing to the next Sun/Tue slot once >= 21:00 WAT on a call day.
  */
 export function getNextOfficeHourSession(now: Date = new Date()): NextOfficeHourSession {
-  if (now.getTime() < TUE_OFFICE_HOUR_END_MS) {
-    return {
-      sessionKey: '2026-12-08',
-      title: 'FoodNerve Office Hour',
-      startIso: '2026-12-08T19:00:00+01:00',
-      endIso: '2026-12-08T20:00:00+01:00',
-      shortDateLabel: 'Tue, Dec 8',
-      timeLabel: 'Tuesday, December 8 · 7:00 – 8:00 PM (WAT)',
-      shortBannerLabel: 'Tue, 8 Dec · 7:00 PM WAT (Office Hour)',
-      countdownHeader: 'FOODNERVE OFFICE HOUR · TUE, DEC 8 · 7:00 PM WAT',
-      countdownFooter: 'Live countdown at open • Tuesday, Dec 8 • 7:00 PM (Lagos / WAT)',
-      calendarTitle: 'FoodNerve Office Hour (Writers Cohort Q&A)',
-    };
-  }
-
-  // Shift to Africa/Lagos (UTC+1) so Saturday rollover is consistent everywhere
+  // Shift to Africa/Lagos (UTC+1) so Sunday/Tuesday rollover is consistent everywhere
   const watNow = new Date(now.getTime() + 60 * 60 * 1000);
-  const day = watNow.getUTCDay(); // 6 = Saturday
-  let daysUntilSaturday = (6 - day + 7) % 7;
-  if (daysUntilSaturday === 0 && watNow.getUTCHours() >= 20) {
-    daysUntilSaturday = 7;
+  const day = watNow.getUTCDay(); // 0 = Sunday, 2 = Tuesday
+  let daysAhead: number;
+  if (day === 0) {
+    daysAhead = watNow.getUTCHours() >= 21 ? 2 : 0;
+  } else if (day === 1) {
+    daysAhead = 1;
+  } else if (day === 2) {
+    daysAhead = watNow.getUTCHours() >= 21 ? 5 : 0;
+  } else {
+    daysAhead = 7 - day;
   }
 
-  const nextSat = new Date(
+  const nextCall = new Date(
     Date.UTC(
       watNow.getUTCFullYear(),
       watNow.getUTCMonth(),
-      watNow.getUTCDate() + daysUntilSaturday,
+      watNow.getUTCDate() + daysAhead,
       12,
       0,
       0,
     ),
   );
 
-  const yyyy = nextSat.getUTCFullYear();
-  const monthIdx = nextSat.getUTCMonth();
+  const yyyy = nextCall.getUTCFullYear();
+  const monthIdx = nextCall.getUTCMonth();
   const mm = String(monthIdx + 1).padStart(2, '0');
-  const dayNum = nextSat.getUTCDate();
+  const dayNum = nextCall.getUTCDate();
   const dd = String(dayNum).padStart(2, '0');
   const shortMonth = SHORT_MONTHS[monthIdx];
   const longMonth = LONG_MONTHS[monthIdx];
   const sessionKey = `${yyyy}-${mm}-${dd}`;
+  const isSunday = nextCall.getUTCDay() === 0;
+  const shortDay = isSunday ? 'Sun' : 'Tue';
+  const shortDayUpper = isSunday ? 'SUN' : 'TUE';
+  const longDay = isSunday ? 'Sunday' : 'Tuesday';
 
   return {
     sessionKey,
-    title: 'FoodNerve Weekend Onboarding & Q&A',
-    startIso: `${sessionKey}T19:00:00+01:00`,
-    endIso: `${sessionKey}T20:00:00+01:00`,
-    shortDateLabel: `Sat, ${shortMonth} ${dayNum}`,
-    timeLabel: `Saturday, ${longMonth} ${dayNum} · 7:00 – 8:00 PM (WAT)`,
-    shortBannerLabel: `Sat, ${dayNum} ${shortMonth} · 7:00 PM WAT (Weekend Onboarding)`,
-    countdownHeader: `FOODNERVE WEEKEND CALL · SAT, ${shortMonth.toUpperCase()} ${dayNum} · 7:00 PM WAT`,
-    countdownFooter: `Live countdown at open • Saturday, ${shortMonth} ${dayNum} • 7:00 PM (Lagos / WAT)`,
-    calendarTitle: 'FoodNerve Weekend Onboarding & Q&A (Writers Cohort)',
+    title: 'FoodNerve Live Q&A & Onboarding',
+    startIso: `${sessionKey}T20:00:00+01:00`,
+    endIso: `${sessionKey}T21:00:00+01:00`,
+    shortDateLabel: `${shortDay}, ${shortMonth} ${dayNum}`,
+    shortTimeLabel: '8:00 PM WAT',
+    timeLabel: `${longDay}, ${longMonth} ${dayNum} · 8:00 – 9:00 PM (WAT)`,
+    shortBannerLabel: `${shortDay}, ${dayNum} ${shortMonth} · 8:00 PM WAT (Live Q&A)`,
+    countdownHeader: `FOODNERVE LIVE CALL · ${shortDayUpper}, ${shortMonth.toUpperCase()} ${dayNum} · 8:00 PM WAT`,
+    countdownFooter: `Live countdown at open • ${longDay}, ${shortMonth} ${dayNum} • 8:00 PM (Lagos / WAT)`,
+    calendarTitle: 'FoodNerve Live Q&A & Onboarding (Writers Cohort)',
   };
 }
 
@@ -1176,8 +1252,8 @@ export function buildOfficeHourEmail(
   const safeResumeUrl = escapeHtml(resumeUrl);
 
   const subject = isCompleted
-    ? `${sessionTitle} (${session.shortDateLabel}, 7:00 PM WAT) — join live Q&A`
-    : `Got a question before finishing? Join our ${sessionTitle} (${session.shortDateLabel}, 7:00 PM WAT)`;
+    ? `${sessionTitle} (${session.shortDateLabel}, ${session.shortTimeLabel}) — join live Q&A`
+    : `Got a question before finishing? Join our ${sessionTitle} (${session.shortDateLabel}, ${session.shortTimeLabel})`;
 
   let stageLeadHtml = '';
   let stageLeadText = '';
@@ -1336,8 +1412,170 @@ export function buildOfficeHourWhatsApp(
 
 /**
  * Returns the next live call banner for /innovations/writers:
- * Tue, 8 Dec Office Hour while active, then rolling Saturdays (WAT) afterward.
+ * rolling Sundays and Tuesdays 8:00 PM (WAT).
  */
 export function getNextVirtualMeetingLabel(now: Date = new Date()): string {
   return getNextOfficeHourSession(now).shortBannerLabel;
+}
+
+function formatProspectSourceLabel(sourceCsv?: string | null): string {
+  const key = (sourceCsv || '').trim().toLowerCase();
+  if (key === 'creative_team') return 'FoodNerve Creative Team';
+  if (key === 'research_team_1' || key === 'research_team') return 'FoodNerve Research Team';
+  return 'FoodNerve team';
+}
+
+/**
+ * Generates an invite email for past CSV leads: primary CTA to apply at
+ * https://foodnerve.com/writers, plus a dynamic note for the next Sun/Tue 8–9 PM WAT
+ * live Q&A call in case they have questions or run into any issue on the form.
+ */
+export function buildProspectApplyInviteEmail(params: {
+  fullName?: string | null;
+  sourceCsv?: string | null;
+  optOutUrl?: string | null;
+  applyUrl?: string;
+  meetingLink?: string;
+  meetingTime?: string;
+  now?: Date;
+}): { subject: string; html: string; text: string } {
+  const session = getNextOfficeHourSession(params.now);
+  const firstName = getFirstName(params.fullName);
+  const safeName = escapeHtml(firstName);
+  const sourceLabel = formatProspectSourceLabel(params.sourceCsv);
+  const safeSourceLabel = escapeHtml(sourceLabel);
+  const applyUrl = (params.applyUrl || PAST_LEAD_APPLY_URL).trim();
+  const safeApplyUrl = escapeHtml(applyUrl);
+  const meetingLink = (params.meetingLink || OFFICE_HOUR_MEET_LINK).trim();
+  const safeMeetingLink = escapeHtml(meetingLink);
+  const meetingTime = (params.meetingTime || session.timeLabel).trim();
+  const safeMeetingTime = escapeHtml(meetingTime);
+  const calendarUrl = buildGoogleCalendarUrl({
+    title: session.calendarTitle,
+    startIso: session.startIso,
+    endIso: session.endIso,
+    meetingLink,
+  });
+  const safeCalendarUrl = escapeHtml(calendarUrl);
+  const optOutUrl = (params.optOutUrl || '').trim();
+
+  const subject = 'You applied to FoodNerve before — Batch 3 Paid Writers seats are open';
+
+  const html = `<!DOCTYPE html>
+<html>
+  <body style="margin: 0; padding: 24px 12px; background-color: #F6F4EF; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #111827;">
+    <div style="max-width: 580px; margin: 0 auto; background: #FFFFFF; border: 1px solid #E2DDD2; border-radius: 14px; overflow: hidden;">
+      <div style="padding: 22px 26px; background: #0B221D; color: #FFFFFF;">
+        <div style="font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #F5C451; font-weight: 700; margin-bottom: 6px;">
+          FoodNerve Batch 3 Writers Residency &bull; Invitation to Apply
+        </div>
+        <h1 style="margin: 0; font-size: 20px; line-height: 1.3; font-weight: 700; color: #FFFFFF;">
+          Paid Writers Residency Seats Are Now Open
+        </h1>
+      </div>
+      <div style="padding: 24px 26px;">
+        <p style="margin: 0 0 14px; font-size: 15px; line-height: 1.65; color: #374151;">
+          Hi ${safeName},
+        </p>
+        <p style="margin: 0 0 14px; font-size: 15px; line-height: 1.65; color: #374151;">
+          You applied to the ${safeSourceLabel} earlier. We are now opening seats for our <strong>FoodNerve Batch 3 Paid Writers Residency</strong> and wanted to invite you to apply first.
+        </p>
+        <div style="margin: 16px 0; padding: 14px 16px; border-radius: 10px; background: #F0FDF4; border: 1px solid #BBF7D0; font-size: 14px; line-height: 1.65; color: #14532D;">
+          <p style="margin: 0 0 8px;"><strong>Pay:</strong> &#8358;25,000 per week, paid weekly.</p>
+          <p style="margin: 0 0 8px;"><strong>Housing &amp; setup:</strong> &#8358;0 rent at our Writers&rsquo; Flat in Liadi, Ikorodu (24/7 solar power, Starlink internet, laptops, and paid AI tools).</p>
+          <p style="margin: 0 0 8px;"><strong>Flexible schedule:</strong> Work 5 days a week with 2 days off. Weekends can count toward your 5 days around school or lectures.</p>
+          <p style="margin: 0;"><strong>Who can apply:</strong> Writers aged ${WRITER_MIN_AGE} to ${WRITER_MAX_AGE} who can stay on-site in Ikorodu.</p>
+        </div>
+        <p style="margin: 0 0 16px; font-size: 15px; line-height: 1.65; color: #374151;">
+          The form takes about 10 minutes. Apply below to put your name in for Batch 3.
+        </p>
+        <div style="margin: 20px 0 16px;">
+          <a href="${safeApplyUrl}" style="display: inline-block; background: #0B221D; color: #FFFFFF; text-decoration: none; font-weight: 700; font-size: 14px; padding: 12px 22px; border-radius: 8px;">
+            Apply for Batch 3 Writers
+          </a>
+        </div>
+        <p style="margin: 0 0 16px; font-size: 13px; line-height: 1.55; color: #6B7280;">
+          Direct application link:<br/>
+          <a href="${safeApplyUrl}" style="color: #0B221D; word-break: break-all;">${safeApplyUrl}</a>
+        </p>
+        <div style="margin: 18px 0 16px; padding: 14px 16px; border-radius: 10px; background: #F8FAFC; border: 1px solid #E2E8F0; font-size: 13.5px; line-height: 1.6; color: #0F172A;">
+          <p style="margin: 0 0 6px;"><strong>Questions or any issue while filling the form?</strong></p>
+          <p style="margin: 0 0 8px;">Join our next live Q&amp;A call on <strong>${safeMeetingTime}</strong> &mdash; we will answer questions live about the flat, schedule, or form (parents are welcome to listen in).</p>
+          <p style="margin: 0;">
+            <strong>Google Meet:</strong> <a href="${safeMeetingLink}" style="color: #0B221D; font-weight: 700; word-break: break-all;">${safeMeetingLink}</a>
+            &nbsp;&bull;&nbsp;
+            <a href="${safeCalendarUrl}" style="color: #064E3B; font-weight: 700;">Add to Calendar</a>
+          </p>
+        </div>
+        <hr style="border: 0; border-top: 1px solid #E5E7EB; margin: 18px 0;" />
+        <p style="margin: 0; font-size: 13px; line-height: 1.55; color: #6B7280;">
+          Want to ask early? Reply to this email or WhatsApp Raphael at <strong>+234 905 073 7183</strong>.<br/>
+          &mdash; Raphael, FoodNerve &bull; Darkpore Media Africa
+        </p>
+        ${renderOptOutHtmlFooter(optOutUrl)}
+      </div>
+    </div>
+  </body>
+</html>`;
+
+  const text = [
+    `Hi ${firstName},`,
+    '',
+    `You applied to the ${sourceLabel} earlier. We are now opening seats for our FoodNerve Batch 3 Paid Writers Residency and wanted to invite you to apply.`,
+    '',
+    'Here is what Batch 3 includes:',
+    '- Pay: ₦25,000 per week, paid weekly',
+    "- Housing & setup: ₦0 rent at our Writers' Flat in Liadi, Ikorodu (24/7 solar power, Starlink internet, laptops, and paid AI tools)",
+    '- Flexible schedule: 5 work days a week with 2 days off (weekends can count around lectures)',
+    `- Eligibility: Writers aged ${WRITER_MIN_AGE} to ${WRITER_MAX_AGE} who can stay on-site in Ikorodu`,
+    '',
+    'Apply here (takes about 10 minutes):',
+    applyUrl,
+    '',
+    `Questions or any issue while filling the form? Join our next live Q&A call on ${meetingTime}:`,
+    `Google Meet: ${meetingLink}`,
+    `Add to Google Calendar: ${calendarUrl}`,
+    '',
+    'Or reply here / WhatsApp Raphael at +234 905 073 7183.',
+    '— Raphael, FoodNerve',
+    ...(optOutUrl ? [renderOptOutTextFooter(optOutUrl)] : []),
+  ].join('\n');
+
+  return { subject, html, text };
+}
+
+/**
+ * Generates a short WhatsApp invite for past CSV leads: primary CTA to apply at
+ * https://foodnerve.com/writers, plus dynamic next Sun/Tue 8–9 PM WAT office hour link.
+ */
+export function buildProspectApplyWhatsApp(params: {
+  fullName?: string | null;
+  sourceCsv?: string | null;
+  applyUrl?: string;
+  meetingLink?: string;
+  meetingTime?: string;
+  now?: Date;
+}): string {
+  const session = getNextOfficeHourSession(params.now);
+  const firstName = getFirstName(params.fullName);
+  const sourceLabel = formatProspectSourceLabel(params.sourceCsv);
+  const applyUrl = (params.applyUrl || PAST_LEAD_APPLY_URL).trim();
+  const meetingLink = (params.meetingLink || OFFICE_HOUR_MEET_LINK).trim();
+  const meetingTime = (params.meetingTime || session.timeLabel).trim();
+
+  return [
+    `Hi ${firstName}, it's Raphael from FoodNerve.`,
+    '',
+    `You applied to the ${sourceLabel} earlier. We just opened seats for our Batch 3 Paid Writers Residency and wanted to invite you to apply.`,
+    '',
+    `Quick details: ₦25,000/week, ₦0 rent at our Liadi (Ikorodu) flat, 24/7 solar power, Starlink, laptops, and a 5-day flexible schedule (ages ${WRITER_MIN_AGE}–${WRITER_MAX_AGE}).`,
+    '',
+    'Apply here:',
+    applyUrl,
+    '',
+    `Have questions or run into any issue on the form? Join our next live Q&A call on ${meetingTime}:`,
+    meetingLink,
+    '',
+    'Let me know here if you have any questions!',
+  ].join('\n');
 }

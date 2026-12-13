@@ -1044,7 +1044,7 @@ model WriterApplication {
   videoUrl             String           @default("")
   schoolAgeProofUrl    String           @default("")
   confirmedPerksJson   String           @default("{}")
-  status               String           @default("draft") // 'draft' | 'new' | 'reviewing' | 'shortlisted' | 'invited' | 'on_site' | 'retained' | 'rejected'
+  status               String           @default("draft") // 'draft' | 'new' | 'reviewing' | 'shortlisted' | 'joined_call' | 'invited' | 'on_site' | 'retained' | 'rejected' | 'withdrawn' | 'archived'
   isCompleted          Boolean          @default(false)
   submittedAt          DateTime?
   currentPage          Int              @default(1)
@@ -1063,6 +1063,8 @@ model WriterApplication {
   emailOptOutAt        DateTime?
   withdrawReason       String?
   futureBatchOk        Boolean?
+  archivedAt           DateTime?
+  archiveReason        String?
 
   @@index([status, roleTrack])
   @@index([isCompleted, status])
@@ -1092,6 +1094,34 @@ model WriterReviewActivity {
   reviewerFirstName String
   viewedAt          DateTime @default(now())
   updatedAt         DateTime @updatedAt
+}
+
+model WriterProspect {
+  id                  String    @id @default(cuid())
+  sourceCsv           String    // 'creative_team' | 'research_team_1' | 'research_team'
+  fullName            String
+  email               String    @unique
+  whatsappPhone       String    @default("")
+  gender              String    @default("")
+  roleOrTrack         String    @default("")
+  universityOrCity    String    @default("")
+  relocateReady       String    @default("")
+  flatmateReady       String    @default("")
+  computerReady       String    @default("")
+  submittedCsvAt      String    @default("")
+  status              String    @default("pending") // 'pending' | 'invited' | 'applied' | 'archived' | 'opted_out'
+  inviteSentAt        DateTime?
+  inviteCount         Int       @default(0)
+  waSentAt            DateTime?
+  linkedApplicationId String?
+  optOutToken         String
+  emailOptOutAt       DateTime?
+  notes               String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@index([status, sourceCsv])
+  @@index([email])
 }
 
 

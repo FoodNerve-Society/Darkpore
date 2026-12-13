@@ -10,16 +10,21 @@ export default function middleware(request: NextRequest) {
   const tenant_id = hostname.split('.')[0] || 'foodnerve';
   
   // Clone the URL to modify the pathname for rewriting
-  const rewriteUrl = new URL(request.url);
+  const rewriteUrl = request.nextUrl.clone();
 
-  // Redirect singular /writer (and /innovations/writer) routes to /writers (preserving query params)
-  if (url.pathname === '/writer' || url.pathname.startsWith('/writer/')) {
-    const redirectUrl = new URL(request.url);
+  const isFoodNerveComHost =
+    hostname === 'foodnerve.com' ||
+    hostname === 'www.foodnerve.com' ||
+    hostname === 'foodnerve.com.localhost';
+
+  // Redirect singular /writer (and /innovations/writer) routes to /writers on FoodNerve .com hosts only
+  if (isFoodNerveComHost && (url.pathname === '/writer' || url.pathname.startsWith('/writer/'))) {
+    const redirectUrl = request.nextUrl.clone();
     redirectUrl.pathname = url.pathname.replace(/^\/writer(\/|$)/, '/writers$1');
     return NextResponse.redirect(redirectUrl, 308);
   }
   if (url.pathname === '/innovations/writer' || url.pathname.startsWith('/innovations/writer/')) {
-    const redirectUrl = new URL(request.url);
+    const redirectUrl = request.nextUrl.clone();
     redirectUrl.pathname = url.pathname.replace(/^\/innovations\/writer(\/|$)/, '/innovations/writers$1');
     return NextResponse.redirect(redirectUrl, 308);
   }
@@ -36,16 +41,6 @@ export default function middleware(request: NextRequest) {
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set('x-tenant-id', tenant_id); // keep original tenant_id just in case
   requestHeaders.set('x-theme-id', theme_id);
-
-  // Rewrite /writers and /writers/* directly to /innovations/writers* on any host
-  if (url.pathname === '/writers' || url.pathname.startsWith('/writers/')) {
-    rewriteUrl.pathname = `/innovations${url.pathname}`;
-    return NextResponse.rewrite(rewriteUrl.toString(), {
-      request: {
-        headers: requestHeaders,
-      },
-    });
-  }
 
   // Bypass routing for auth pages so they map to the root /app/join and /app/finishSignUp
   if (url.pathname.startsWith('/join') || url.pathname.startsWith('/finishSignUp')) {
@@ -155,7 +150,7 @@ export default function middleware(request: NextRequest) {
     rewriteUrl.pathname = `/innovations${url.pathname}`;
   }
 
-  return NextResponse.rewrite(rewriteUrl.toString(), {
+  return NextResponse.rewrite(rewriteUrl, {
     request: {
       headers: requestHeaders,
     },

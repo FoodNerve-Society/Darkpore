@@ -274,6 +274,7 @@ export default function PremiumDatePicker({
         anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
         transformOrigin={{ vertical: 'top', horizontal: 'left' }}
         sx={{
+          zIndex: 1450,
           '& .MuiBackdrop-root, & .MuiModal-backdrop': {
             backgroundColor: 'transparent !important',
             backdropFilter: 'none !important',
@@ -286,9 +287,12 @@ export default function PremiumDatePicker({
               mt: 1,
               width: { xs: 312, sm: 336 },
               borderRadius: '20px',
-              border: `1.5px solid ${alpha(colorTheme, 0.18)}`,
-              backgroundColor: '#FFFFFF',
-              boxShadow: `0 20px 60px ${alpha('#000', 0.14)}, 0 0 0 1px ${alpha(colorTheme, 0.08)}`,
+              border: `1.5px solid ${alpha(colorTheme, 0.22)}`,
+              bgcolor: '#FFFFFF !important',
+              background: '#FFFFFF !important',
+              backgroundImage: 'none !important',
+              backdropFilter: 'none !important',
+              boxShadow: `0 20px 60px ${alpha('#000', 0.18)}, 0 0 0 1px ${alpha(colorTheme, 0.1)}`,
               p: 2,
               overflow: 'hidden',
             },

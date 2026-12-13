@@ -24,10 +24,11 @@ export const metadata: Metadata = {
         type: 'website',
         images: [
             {
-                url: '/images/writers-residency-flyer.png',
-                width: 1080,
-                height: 1350,
-                alt: 'FoodNerve Batch 3 — Get Paid to Write (₦25k/week)',
+                url: '/images/writers-og-1200x630.jpg',
+                width: 1200,
+                height: 630,
+                type: 'image/jpeg',
+                alt: 'FoodNerve Batch 3 — Get Paid to Write (₦25k/week, Ages 18–28)',
             },
         ],
     },
@@ -36,7 +37,7 @@ export const metadata: Metadata = {
         title: 'Get Paid to Write (Batch 3) | FoodNerve',
         description:
             '₦25k/week paid weekly · 5 flexible days/week (weekends included) · Rent-free Ikorodu flat · Starlink & 24/7 solar.',
-        images: ['/images/writers-residency-flyer.png'],
+        images: ['/images/writers-og-1200x630.jpg'],
     },
 };
 
