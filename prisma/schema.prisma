@@ -1125,5 +1125,22 @@ model WriterProspect {
   @@index([email])
 }
 
+model WriterCallAttendance {
+  id                  String   @id @default(cuid())
+  sessionKey          String
+  sessionLabel        String   @default("")
+  fullName            String
+  email               String
+  whatsappPhone       String   @default("")
+  note                String?
+  linkedApplicationId String?
+  linkedProspectId    String?
+  checkedInAt         DateTime @default(now())
+
+  @@unique([sessionKey, email])
+  @@index([sessionKey, checkedInAt])
+  @@index([email])
+}
+
 
 

@@ -17,6 +17,7 @@ import {
   classifyDraftDropOff,
   computeExactAgeFromDob,
   DEFAULT_MEETING_ISO,
+  getCurrentCheckInSession,
   getNextOfficeHourSession,
   isLagosOgunUniversity,
   matchesOfficeHourFilter,
@@ -98,6 +99,10 @@ export interface WriterProspectRecord {
   inviteCount: number;
   waSentAt: string | null;
   linkedApplicationId: string | null;
+  linkedAppState: 'none' | 'draft' | 'completed';
+  linkedAppStatus: WriterApplicationStatus | null;
+  linkedAppStageLabel: string | null;
+  linkedAppUpdatedAt: string | null;
   emailOptOutAt: string | null;
   notes: string | null;
   details: WriterProspectDetails | null;
@@ -110,10 +115,27 @@ export interface WriterProspectStats {
   pending: number;
   invited: number;
   applied: number;
+  startedDraft: number;
+  completedApp: number;
   archived: number;
   optedOut: number;
   waSent: number;
   bySourceCsv: Record<string, number>;
+}
+
+export interface WriterCallAttendanceRecord {
+  id: string;
+  sessionKey: string;
+  sessionLabel: string;
+  fullName: string;
+  email: string;
+  whatsappPhone: string;
+  note: string | null;
+  linkedApplicationId: string | null;
+  linkedProspectId: string | null;
+  checkedInAt: string;
+  pipelineStage: 'completed' | 'draft' | 'past_lead' | 'guest';
+  pipelineLabel: string;
 }
 
 export type UnifiedNextCallScope =
@@ -4172,6 +4194,11 @@ function serializeProspect(row: {
   detailsJson?: string | null;
   createdAt: Date;
   updatedAt: Date;
+}, linkedMeta?: {
+  state: 'none' | 'draft' | 'completed';
+  status: WriterApplicationStatus | null;
+  stageLabel: string | null;
+  updatedAt: string | null;
 }): WriterProspectRecord {
   return {
     id: row.id,
@@ -4193,6 +4220,10 @@ function serializeProspect(row: {
     inviteCount: row.inviteCount ?? 0,
     waSentAt: row.waSentAt ? row.waSentAt.toISOString() : null,
     linkedApplicationId: row.linkedApplicationId ?? null,
+    linkedAppState: linkedMeta?.state ?? 'none',
+    linkedAppStatus: linkedMeta?.status ?? null,
+    linkedAppStageLabel: linkedMeta?.stageLabel ?? null,
+    linkedAppUpdatedAt: linkedMeta?.updatedAt ?? null,
     emailOptOutAt: row.emailOptOutAt ? row.emailOptOutAt.toISOString() : null,
     notes: row.notes ?? null,
     details: safeParseProspectDetails(row.detailsJson),
@@ -4224,11 +4255,19 @@ export async function getWriterProspectsAdmin(
         orderBy: [{ isCompleted: 'desc' }, { updatedAt: 'desc' }],
         select: {
           id: true,
+          fullName: true,
           email: true,
           whatsappPhone: true,
           isCompleted: true,
           status: true,
+          currentPage: true,
+          boyStoryText: true,
+          aiFounderSearchText: true,
+          videoUrl: true,
+          schoolAgeProofUrl: true,
           emailOptOutAt: true,
+          submittedAt: true,
+          updatedAt: true,
         },
       }),
     ]);
@@ -4293,12 +4332,35 @@ export async function getWriterProspectsAdmin(
         );
       }
 
-      return serializeProspect({
-        ...row,
-        status: nextStatus,
-        linkedApplicationId: nextLinkedId,
-        emailOptOutAt: nextOptOutAt,
-      });
+      const linkedMeta = matchedApp
+        ? {
+            state: (matchedApp.isCompleted ? 'completed' : 'draft') as 'draft' | 'completed',
+            status: (VALID_STATUSES.has(matchedApp.status as WriterApplicationStatus)
+              ? matchedApp.status
+              : matchedApp.isCompleted
+                ? 'new'
+                : 'draft') as WriterApplicationStatus,
+            stageLabel: matchedApp.isCompleted
+              ? 'Completed Application'
+              : classifyDraftDropOff(matchedApp).label,
+            updatedAt: (matchedApp.submittedAt || matchedApp.updatedAt).toISOString(),
+          }
+        : {
+            state: 'none' as const,
+            status: null,
+            stageLabel: null,
+            updatedAt: null,
+          };
+
+      return serializeProspect(
+        {
+          ...row,
+          status: nextStatus,
+          linkedApplicationId: nextLinkedId,
+          emailOptOutAt: nextOptOutAt,
+        },
+        linkedMeta
+      );
     });
 
     if (reconcileUpdates.length > 0) {
@@ -4309,6 +4371,8 @@ export async function getWriterProspectsAdmin(
     let pending = 0;
     let invited = 0;
     let applied = 0;
+    let startedDraft = 0;
+    let completedApp = 0;
     let archived = 0;
     let optedOut = 0;
     let waSent = 0;
@@ -4316,6 +4380,8 @@ export async function getWriterProspectsAdmin(
     for (const p of reconciledProspects) {
       bySourceCsv[p.sourceCsv] = (bySourceCsv[p.sourceCsv] || 0) + 1;
       if (p.waSentAt) waSent += 1;
+      if (p.linkedAppState === 'completed') completedApp += 1;
+      else if (p.linkedAppState === 'draft') startedDraft += 1;
       switch (p.status) {
         case 'pending':
           pending += 1;
@@ -4343,6 +4409,8 @@ export async function getWriterProspectsAdmin(
         pending,
         invited,
         applied,
+        startedDraft,
+        completedApp,
         archived,
         optedOut,
         waSent,
@@ -4834,6 +4902,276 @@ export async function optOutWriterProspect(input: {
     return {
       success: false,
       error: 'Unable to unsubscribe right now. Please try again.',
+    };
+  }
+}
+
+const CALL_CHECKIN_UPGRADEABLE_STATUSES = new Set([
+  'draft',
+  'new',
+  'reviewing',
+  'invited',
+]);
+
+export async function checkInWriterCallAttendance(input: {
+  fullName: string;
+  email: string;
+  whatsappPhone?: string;
+  note?: string;
+  sessionKey?: string;
+  sessionLabel?: string;
+}): Promise<{
+  success: boolean;
+  alreadyCheckedIn?: boolean;
+  firstName?: string;
+  sessionKey?: string;
+  sessionLabel?: string;
+  applicationState?: 'completed' | 'draft' | 'none';
+  error?: string;
+}> {
+  try {
+    const fullName = (input.fullName || '').trim().slice(0, 120);
+    const normEmail = (input.email || '').trim().toLowerCase();
+    const whatsappPhone = (input.whatsappPhone || '').trim().slice(0, 40);
+    const note = (input.note || '').trim().slice(0, 280) || null;
+
+    if (fullName.length < 2) {
+      return { success: false, error: 'Please enter your full name.' };
+    }
+    if (!normEmail || !isValidEmail(normEmail)) {
+      return { success: false, error: 'Please enter a valid email address.' };
+    }
+
+    const currentSession = getCurrentCheckInSession();
+    const sessionKey = (input.sessionKey || '').trim().slice(0, 32) || currentSession.sessionKey;
+    const sessionLabel =
+      (input.sessionLabel || '').trim().slice(0, 120) || currentSession.sessionLabel;
+
+    const normPhone = normalizePhoneForMatch(whatsappPhone);
+
+    const [existingAttendance, candidateApps, candidateProspect] = await Promise.all([
+      prisma.writerCallAttendance.findUnique({
+        where: { sessionKey_email: { sessionKey, email: normEmail } },
+        select: { id: true },
+      }),
+      prisma.writerApplication.findMany({
+        where: { email: normEmail },
+        orderBy: [{ isCompleted: 'desc' }, { updatedAt: 'desc' }],
+        take: 1,
+        select: { id: true, isCompleted: true, status: true },
+      }),
+      prisma.writerProspect.findUnique({
+        where: { email: normEmail },
+        select: { id: true },
+      }),
+    ]);
+
+    let matchedApp = candidateApps[0] ?? null;
+    let matchedProspectId = candidateProspect?.id ?? null;
+
+    // Fallback match by normalized WhatsApp phone when email wasn't found
+    if ((!matchedApp || !matchedProspectId) && normPhone) {
+      if (!matchedApp) {
+        const recentApps = await prisma.writerApplication.findMany({
+          orderBy: [{ isCompleted: 'desc' }, { updatedAt: 'desc' }],
+          select: { id: true, whatsappPhone: true, isCompleted: true, status: true },
+        });
+        matchedApp =
+          recentApps.find((a) => normalizePhoneForMatch(a.whatsappPhone) === normPhone) ?? null;
+      }
+      if (!matchedProspectId) {
+        const allProspects = await prisma.writerProspect.findMany({
+          select: { id: true, whatsappPhone: true },
+        });
+        matchedProspectId =
+          allProspects.find((p) => normalizePhoneForMatch(p.whatsappPhone) === normPhone)?.id ??
+          null;
+      }
+    }
+
+    const now = new Date();
+    await prisma.writerCallAttendance.upsert({
+      where: { sessionKey_email: { sessionKey, email: normEmail } },
+      create: {
+        sessionKey,
+        sessionLabel,
+        fullName,
+        email: normEmail,
+        whatsappPhone,
+        note,
+        linkedApplicationId: matchedApp?.id ?? null,
+        linkedProspectId: matchedProspectId,
+        checkedInAt: now,
+      },
+      update: {
+        fullName,
+        ...(whatsappPhone ? { whatsappPhone } : {}),
+        ...(note ? { note } : {}),
+        linkedApplicationId: matchedApp?.id ?? undefined,
+        linkedProspectId: matchedProspectId ?? undefined,
+      },
+    });
+
+    if (matchedApp && CALL_CHECKIN_UPGRADEABLE_STATUSES.has(matchedApp.status)) {
+      await prisma.writerApplication.update({
+        where: { id: matchedApp.id },
+        data: { status: 'joined_call' },
+      });
+    }
+
+    revalidatePath('/innovations/writers/review');
+
+    return {
+      success: true,
+      alreadyCheckedIn: Boolean(existingAttendance),
+      firstName: fullName.split(/\s+/)[0] || fullName,
+      sessionKey,
+      sessionLabel,
+      applicationState: matchedApp
+        ? matchedApp.isCompleted
+          ? 'completed'
+          : 'draft'
+        : 'none',
+    };
+  } catch (error) {
+    console.error('Error recording writer call attendance:', error);
+    return {
+      success: false,
+      error: 'Could not save your attendance right now. Please try again.',
+    };
+  }
+}
+
+export async function getWriterCallAttendancesAdmin(
+  passcode: string
+): Promise<
+  | {
+      authorized: true;
+      attendances: WriterCallAttendanceRecord[];
+      sessions: Array<{ sessionKey: string; sessionLabel: string; count: number }>;
+    }
+  | { authorized: false; error: string }
+> {
+  try {
+    if (!passcode || passcode.trim() !== getWritersAdminPasscode()) {
+      return { authorized: false, error: 'Invalid admin passcode.' };
+    }
+
+    const [rows, applications, prospects] = await Promise.all([
+      prisma.writerCallAttendance.findMany({
+        orderBy: [{ checkedInAt: 'desc' }],
+      }),
+      prisma.writerApplication.findMany({
+        orderBy: [{ isCompleted: 'desc' }, { updatedAt: 'desc' }],
+        select: {
+          id: true,
+          email: true,
+          whatsappPhone: true,
+          isCompleted: true,
+          status: true,
+          currentPage: true,
+          boyStoryText: true,
+          aiFounderSearchText: true,
+          videoUrl: true,
+          schoolAgeProofUrl: true,
+        },
+      }),
+      prisma.writerProspect.findMany({
+        select: { id: true, email: true, whatsappPhone: true },
+      }),
+    ]);
+
+    const appById = new Map(applications.map((a) => [a.id, a]));
+    const appByEmail = new Map<string, (typeof applications)[number]>();
+    const appByPhone = new Map<string, (typeof applications)[number]>();
+    for (const app of applications) {
+      const e = (app.email || '').trim().toLowerCase();
+      const p = normalizePhoneForMatch(app.whatsappPhone);
+      if (e && !appByEmail.has(e)) appByEmail.set(e, app);
+      if (p && !appByPhone.has(p)) appByPhone.set(p, app);
+    }
+
+    const prospectByEmail = new Map<string, string>();
+    const prospectByPhone = new Map<string, string>();
+    for (const pr of prospects) {
+      const e = (pr.email || '').trim().toLowerCase();
+      const p = normalizePhoneForMatch(pr.whatsappPhone);
+      if (e && !prospectByEmail.has(e)) prospectByEmail.set(e, pr.id);
+      if (p && !prospectByPhone.has(p)) prospectByPhone.set(p, pr.id);
+    }
+
+    const sessionMap = new Map<string, { sessionKey: string; sessionLabel: string; count: number }>();
+
+    const attendances: WriterCallAttendanceRecord[] = rows.map((row) => {
+      const normEmail = (row.email || '').trim().toLowerCase();
+      const normPhone = normalizePhoneForMatch(row.whatsappPhone);
+      const matchedApp =
+        (row.linkedApplicationId ? appById.get(row.linkedApplicationId) : undefined) ||
+        (normEmail ? appByEmail.get(normEmail) : undefined) ||
+        (normPhone ? appByPhone.get(normPhone) : undefined);
+
+      const matchedProspectId =
+        row.linkedProspectId ||
+        (normEmail ? prospectByEmail.get(normEmail) : undefined) ||
+        (normPhone ? prospectByPhone.get(normPhone) : undefined) ||
+        null;
+
+      let pipelineStage: WriterCallAttendanceRecord['pipelineStage'] = 'guest';
+      let pipelineLabel = 'New Guest (Not Applied Yet)';
+      if (matchedApp) {
+        if (matchedApp.isCompleted) {
+          pipelineStage = 'completed';
+          pipelineLabel = 'Completed Application';
+        } else {
+          pipelineStage = 'draft';
+          pipelineLabel = `Draft · ${classifyDraftDropOff(matchedApp).label}`;
+        }
+      } else if (matchedProspectId) {
+        pipelineStage = 'past_lead';
+        pipelineLabel = 'Past Lead (Not Applied Yet)';
+      }
+
+      const existingSession = sessionMap.get(row.sessionKey);
+      if (existingSession) {
+        existingSession.count += 1;
+      } else {
+        sessionMap.set(row.sessionKey, {
+          sessionKey: row.sessionKey,
+          sessionLabel: row.sessionLabel || row.sessionKey,
+          count: 1,
+        });
+      }
+
+      return {
+        id: row.id,
+        sessionKey: row.sessionKey,
+        sessionLabel: row.sessionLabel || row.sessionKey,
+        fullName: row.fullName,
+        email: row.email,
+        whatsappPhone: row.whatsappPhone,
+        note: row.note ?? null,
+        linkedApplicationId: matchedApp?.id ?? row.linkedApplicationId ?? null,
+        linkedProspectId: matchedProspectId,
+        checkedInAt: row.checkedInAt.toISOString(),
+        pipelineStage,
+        pipelineLabel,
+      };
+    });
+
+    const sessions = Array.from(sessionMap.values()).sort((a, b) =>
+      b.sessionKey.localeCompare(a.sessionKey)
+    );
+
+    return {
+      authorized: true,
+      attendances,
+      sessions,
+    };
+  } catch (error) {
+    console.error('Error loading writer call attendances:', error);
+    return {
+      authorized: false,
+      error: 'Failed to load call attendance.',
     };
   }
 }

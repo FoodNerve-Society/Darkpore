@@ -19,6 +19,7 @@ export const OFFICE_HOUR_COUNTDOWN_FOOTER = 'Live countdown at open • Sunday, 
 export const WRITER_MIN_AGE = 18;
 export const WRITER_MAX_AGE = 28;
 export const PAST_LEAD_APPLY_URL = 'https://foodnerve.com/writers';
+export const WRITER_CALL_CHECKIN_URL = 'https://foodnerve.com/writers/check-in';
 
 export const WRITER_ARCHIVE_REASON_OPTIONS = [
   'Messaged on WA - Not Finishing',
@@ -1020,6 +1021,90 @@ export function computeAgeFromDob(
   return age !== null && age > 10 && age < 90 ? age : null;
 }
 
+const MS_PER_YEAR = 365.2425 * 24 * 60 * 60 * 1000;
+
+export interface ProspectAgeDisplay {
+  label: string;
+  numericAge: number | null;
+  outOfRange: boolean;
+  isEstimated: boolean;
+}
+
+/**
+ * Formats a Past Lead's DOB or recorded age as their live decimal age right now
+ * (e.g. "24.6 yrs"), flagging DOB typos and ages outside WRITER_MIN_AGE..WRITER_MAX_AGE.
+ */
+export function formatProspectDecimalAge(
+  ageOrDob?: string | null,
+  submittedCsvAt?: string | null,
+  now: Date = new Date(),
+): ProspectAgeDisplay | null {
+  const raw = (ageOrDob || '').trim();
+  if (!raw) return null;
+
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw);
+  if (isoMatch) {
+    const y = Number(isoMatch[1]);
+    const m = Number(isoMatch[2]) - 1;
+    const d = Number(isoMatch[3]);
+    const dob = new Date(Date.UTC(y, m, d));
+    if (
+      dob.getUTCFullYear() === y &&
+      dob.getUTCMonth() === m &&
+      dob.getUTCDate() === d
+    ) {
+      const exactYears = (now.getTime() - dob.getTime()) / MS_PER_YEAR;
+      if (exactYears < 5 || exactYears > 100) {
+        return {
+          label: `Check DOB (${raw})`,
+          numericAge: null,
+          outOfRange: true,
+          isEstimated: false,
+        };
+      }
+      const rounded = Math.round(exactYears * 10) / 10;
+      return {
+        label: `${rounded.toFixed(1)} yrs`,
+        numericAge: rounded,
+        outOfRange: rounded < WRITER_MIN_AGE || rounded > WRITER_MAX_AGE,
+        isEstimated: false,
+      };
+    }
+  }
+
+  // Integer age recorded in an older CSV (e.g. "21" submitted on 2025/10/06)
+  if (/^\d{1,2}(\.\d+)?$/.test(raw)) {
+    const baseAge = Number(raw);
+    if (Number.isFinite(baseAge) && baseAge >= 10 && baseAge <= 90) {
+      let elapsedYears = 0;
+      const csvDateMatch = /^(\d{4})[/-](\d{2})[/-](\d{2})/.exec((submittedCsvAt || '').trim());
+      if (csvDateMatch) {
+        const subDate = new Date(
+          Date.UTC(Number(csvDateMatch[1]), Number(csvDateMatch[2]) - 1, Number(csvDateMatch[3])),
+        );
+        if (!Number.isNaN(subDate.getTime()) && now.getTime() > subDate.getTime()) {
+          elapsedYears = (now.getTime() - subDate.getTime()) / MS_PER_YEAR;
+        }
+      }
+      const rounded = Math.round((baseAge + elapsedYears) * 10) / 10;
+      return {
+        label: elapsedYears > 0 ? `~${rounded.toFixed(1)} yrs` : `${rounded.toFixed(1)} yrs`,
+        numericAge: rounded,
+        outOfRange: rounded < WRITER_MIN_AGE || rounded > WRITER_MAX_AGE,
+        isEstimated: elapsedYears > 0,
+      };
+    }
+  }
+
+  // Fallback for "Age bracket: Yes" / "Age bracket: No"
+  return {
+    label: raw,
+    numericAge: null,
+    outOfRange: /\bno\b/i.test(raw),
+    isEstimated: false,
+  };
+}
+
 const SUPPRESSED_OUTREACH_STATUSES = new Set([
   'archived',
   'joined_call',
@@ -1177,6 +1262,37 @@ export function getNextOfficeHourSession(now: Date = new Date()): NextOfficeHour
     countdownHeader: `FOODNERVE LIVE CALL · ${shortDayUpper}, ${shortMonth.toUpperCase()} ${dayNum} · 8:00 PM WAT`,
     countdownFooter: `Live countdown at open • ${longDay}, ${shortMonth} ${dayNum} • 8:00 PM (Lagos / WAT)`,
     calendarTitle: 'FoodNerve Live Q&A & Onboarding (Writers Cohort)',
+  };
+}
+
+/**
+ * Returns the call session for live guest attendance check-in:
+ * stays pinned to today's date all evening (until 23:59 WAT) on Sunday/Tuesday
+ * so late check-ins right after 9:00 PM still record under today's call.
+ */
+export function getCurrentCheckInSession(now: Date = new Date()): {
+  sessionKey: string;
+  sessionLabel: string;
+} {
+  const watNow = new Date(now.getTime() + 60 * 60 * 1000);
+  const day = watNow.getUTCDay();
+  if (day === 0 || day === 2) {
+    const yyyy = watNow.getUTCFullYear();
+    const monthIdx = watNow.getUTCMonth();
+    const mm = String(monthIdx + 1).padStart(2, '0');
+    const dayNum = watNow.getUTCDate();
+    const dd = String(dayNum).padStart(2, '0');
+    const longDay = day === 0 ? 'Sunday' : 'Tuesday';
+    const longMonth = LONG_MONTHS[monthIdx];
+    return {
+      sessionKey: `${yyyy}-${mm}-${dd}`,
+      sessionLabel: `${longDay}, ${longMonth} ${dayNum} · 8:00 – 9:00 PM (WAT)`,
+    };
+  }
+  const next = getNextOfficeHourSession(now);
+  return {
+    sessionKey: next.sessionKey,
+    sessionLabel: next.timeLabel,
   };
 }
 

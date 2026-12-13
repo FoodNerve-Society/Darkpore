@@ -46,9 +46,11 @@ import {
   Bell,
   BellOff,
   BellRing,
+  CalendarCheck,
   Check,
   CheckCircle2,
   Clock,
+  Copy,
   Download,
   ExternalLink,
   Eye,
@@ -77,6 +79,7 @@ import {
   archiveWriterDraftAdmin,
   clearWriterWhatsAppOfficeHourSession,
   getWriterApplicationsAdmin,
+  getWriterCallAttendancesAdmin,
   getWriterProspectsAdmin,
   markProspectWhatsAppSentAdmin,
   markWriterJoinedCallAdmin,
@@ -94,6 +97,7 @@ import {
   type WriterAdminStats,
   type WriterApplicationRecord,
   type WriterApplicationStatus,
+  type WriterCallAttendanceRecord,
   type WriterConfirmedPerks,
   type WriterProspectRecord,
   type WriterProspectStats,
@@ -109,6 +113,7 @@ import {
   buildProspectApplyWhatsApp,
   classifyDraftDropOff,
   computeExactAgeFromDob,
+  formatProspectDecimalAge,
   getNextOfficeHourSession,
   isLagosOgunUniversity,
   matchesOfficeHourFilter,
@@ -117,6 +122,7 @@ import {
   PAST_LEAD_APPLY_URL,
   renderMeetingInviteHtml,
   WRITER_ARCHIVE_REASON_OPTIONS,
+  WRITER_CALL_CHECKIN_URL,
   WRITER_MAX_AGE,
   WRITER_MIN_AGE,
   type CompletedInviteMode,
@@ -307,6 +313,17 @@ function isProspectSelectable(prospect: WriterProspectRecord): boolean {
   );
 }
 
+function isProspectMessaged(prospect: WriterProspectRecord): boolean {
+  return Boolean(
+    prospect.inviteSentAt ||
+      prospect.inviteCount > 0 ||
+      prospect.waSentAt ||
+      prospect.status === 'invited' ||
+      prospect.status === 'applied' ||
+      prospect.linkedAppState !== 'none'
+  );
+}
+
 const DURATION_LABELS: Record<string, string> = {
   '1_week': '1 Week',
   '2_weeks': '2 Weeks',
@@ -378,7 +395,7 @@ function computeAgeLabel(dob: string): string | null {
   return age !== null ? `${age} yrs` : null;
 }
 
-type ReviewTabValue = 'pipeline' | 'incomplete' | 'referrals' | 'prospects';
+type ReviewTabValue = 'pipeline' | 'incomplete' | 'referrals' | 'prospects' | 'attendance';
 
 type ReadinessBucket =
   | 'all'
@@ -617,6 +634,15 @@ export default function WritersReviewClient() {
     text: string;
   } | null>(null);
 
+  const [attendances, setAttendances] = useState<WriterCallAttendanceRecord[]>([]);
+  const [attendanceSessions, setAttendanceSessions] = useState<
+    Array<{ sessionKey: string; sessionLabel: string; count: number }>
+  >([]);
+  const [attendancesLoading, setAttendancesLoading] = useState(false);
+  const [attendanceSessionFilter, setAttendanceSessionFilter] = useState<string>('all');
+  const [attendanceSearch, setAttendanceSearch] = useState('');
+  const [copiedCheckInLink, setCopiedCheckInLink] = useState(false);
+
   const [activeTab, setActiveTab] = useState<ReviewTabValue>('pipeline');
   const [referenceDayMs] = useState(() => Date.now());
   const [readinessBucket, setReadinessBucket] = useState<ReadinessBucket>('all');
@@ -637,6 +663,10 @@ export default function WritersReviewClient() {
   useEffect(() => {
     filtersRef.current = filters;
   }, [filters]);
+
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
 
   // Per-applicant review draft state
   const [draftStatus, setDraftStatus] = useState<WriterApplicationStatus>('new');
@@ -748,9 +778,64 @@ export default function WritersReviewClient() {
     return true;
   }, []);
 
+  const fetchAttendancesData = useCallback(async (code: string) => {
+    setAttendancesLoading(true);
+    const res = await getWriterCallAttendancesAdmin(code);
+    setAttendancesLoading(false);
+    if (!res.authorized) return false;
+    setAttendances(res.attendances);
+    setAttendanceSessions(res.sessions);
+    return true;
+  }, []);
+
   const inspectProspect = useMemo(
     () => prospects.find((p) => p.id === inspectProspectId) ?? null,
     [prospects, inspectProspectId]
+  );
+
+  const prospectMatchSets = useMemo(() => {
+    const appIds = new Set<string>();
+    const emails = new Set<string>();
+    for (const p of prospects) {
+      if (p.linkedApplicationId) appIds.add(p.linkedApplicationId);
+      const e = (p.email || '').trim().toLowerCase();
+      if (e) emails.add(e);
+    }
+    return { appIds, emails };
+  }, [prospects]);
+
+  const attendanceMatchSets = useMemo(() => {
+    const appIds = new Set<string>();
+    const prospectIds = new Set<string>();
+    const emails = new Set<string>();
+    for (const a of attendances) {
+      if (a.linkedApplicationId) appIds.add(a.linkedApplicationId);
+      if (a.linkedProspectId) prospectIds.add(a.linkedProspectId);
+      const e = (a.email || '').trim().toLowerCase();
+      if (e) emails.add(e);
+    }
+    return { appIds, prospectIds, emails };
+  }, [attendances]);
+
+  const handleCopyCheckInLink = useCallback(() => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      void navigator.clipboard.writeText(WRITER_CALL_CHECKIN_URL).then(() => {
+        setCopiedCheckInLink(true);
+        window.setTimeout(() => setCopiedCheckInLink(false), 2400);
+      });
+    }
+  }, []);
+
+  const handleJumpToApplication = useCallback(
+    (appId: string, isCompleted: boolean) => {
+      setSelectedId(appId);
+      setInspectProspectId(null);
+      setActiveTab(isCompleted ? 'pipeline' : 'incomplete');
+      if (!isDesktop) {
+        setMobileDrawerOpen(true);
+      }
+    },
+    [isDesktop]
   );
 
   const fetchAdminData = useCallback(
@@ -797,6 +882,9 @@ export default function WritersReviewClient() {
       if (isInitialUnlock || tab === 'prospects') {
         void fetchProspectsData(code);
       }
+      if (isInitialUnlock || tab === 'attendance') {
+        void fetchAttendancesData(code);
+      }
 
       const currentId = selectedIdRef.current;
       const nextApp =
@@ -807,7 +895,7 @@ export default function WritersReviewClient() {
       syncDraftControls(nextApp);
       return true;
     },
-    [reviewerName, activeTab, syncDraftControls, fetchProspectsData]
+    [reviewerName, activeTab, syncDraftControls, fetchProspectsData, fetchAttendancesData]
   );
 
   const markWaSent = useCallback(
@@ -880,12 +968,14 @@ export default function WritersReviewClient() {
     const timer = window.setTimeout(() => {
       if (activeTab === 'prospects') {
         void fetchProspectsData(unlockedPasscode);
+      } else if (activeTab === 'attendance') {
+        void fetchAttendancesData(unlockedPasscode);
       } else {
         void fetchAdminData(unlockedPasscode, filters, false, activeTab);
       }
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [unlockedPasscode, filters, activeTab, fetchAdminData, fetchProspectsData]);
+  }, [unlockedPasscode, filters, activeTab, fetchAdminData, fetchProspectsData, fetchAttendancesData]);
 
   // Live background browser notification check every 2m while Review Desk is open with Alerts On
   useEffect(() => {
@@ -1709,6 +1799,8 @@ export default function WritersReviewClient() {
           p.email,
           p.whatsappPhone,
           p.universityOrCity,
+          p.details?.fieldOfStudy || '',
+          p.details?.cgpa || '',
           p.roleOrTrack,
           p.sourceCsv,
         ]
@@ -1727,9 +1819,41 @@ export default function WritersReviewClient() {
     prospectShowArchived,
   ]);
 
-  const selectableFilteredProspects = useMemo(
-    () => filteredProspects.filter((p) => isProspectSelectable(p)),
+  const unmessagedProspects = useMemo(
+    () =>
+      filteredProspects.filter(
+        (p) => !isProspectMessaged(p) && p.status !== 'archived' && p.status !== 'opted_out' && !p.emailOptOutAt
+      ),
     [filteredProspects]
+  );
+
+  const messagedProspects = useMemo(
+    () =>
+      filteredProspects.filter(
+        (p) => isProspectMessaged(p) || p.status === 'archived' || p.status === 'opted_out' || Boolean(p.emailOptOutAt)
+      ),
+    [filteredProspects]
+  );
+
+  const filteredAttendances = useMemo(() => {
+    const q = attendanceSearch.trim().toLowerCase();
+    return attendances.filter((row) => {
+      if (attendanceSessionFilter !== 'all' && row.sessionKey !== attendanceSessionFilter) {
+        return false;
+      }
+      if (q) {
+        const hay = [row.fullName, row.email, row.whatsappPhone, row.note || '', row.pipelineLabel]
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [attendances, attendanceSessionFilter, attendanceSearch]);
+
+  const selectableFilteredProspects = useMemo(
+    () => unmessagedProspects.filter((p) => isProspectSelectable(p)),
+    [unmessagedProspects]
   );
 
   const handleToggleProspectSelect = (id: string) => {
@@ -3566,14 +3690,18 @@ export default function WritersReviewClient() {
                 </Button>
                 <Button
                   variant="outlined"
-                  startIcon={loading || prospectsLoading ? <CircularProgress size={14} /> : <RefreshCw size={15} />}
-                  disabled={loading || prospectsLoading}
+                  startIcon={loading || prospectsLoading || attendancesLoading ? <CircularProgress size={14} /> : <RefreshCw size={15} />}
+                  disabled={loading || prospectsLoading || attendancesLoading}
                   onClick={() => {
                     if (activeTab === 'prospects') {
                       void fetchProspectsData(unlockedPasscode);
+                      void fetchAttendancesData(unlockedPasscode);
+                    } else if (activeTab === 'attendance') {
+                      void fetchAttendancesData(unlockedPasscode);
                     } else {
                       void fetchAdminData(unlockedPasscode, filters, false, activeTab);
                       void fetchProspectsData(unlockedPasscode);
+                      void fetchAttendancesData(unlockedPasscode);
                     }
                   }}
                   sx={{
@@ -3614,6 +3742,8 @@ export default function WritersReviewClient() {
                     setReferrals([]);
                     setProspects([]);
                     setProspectStats(null);
+                    setAttendances([]);
+                    setAttendanceSessions([]);
                     setSelectedProspectIds(new Set());
                     setStats(null);
                   }}
@@ -3825,6 +3955,12 @@ export default function WritersReviewClient() {
                   iconPosition="start"
                   label={`Past Leads (${prospectStats?.total ?? prospects.length})`}
                 />
+                <Tab
+                  value="attendance"
+                  icon={<CalendarCheck size={16} />}
+                  iconPosition="start"
+                  label={`Call Attendance (${attendances.length})`}
+                />
               </Tabs>
 
               {/* TAB 1 & TAB 2: COMPLETED PIPELINE & INCOMPLETE DRAFTS */}
@@ -3856,6 +3992,29 @@ export default function WritersReviewClient() {
                               : 'Invite active incomplete drafts to the live Q&A call with their saved resume link. Automatically excludes Archived, Joined Call, and Opted-Out drafts.'}
                           </Typography>
                         </Box>
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="outlined"
+                          startIcon={copiedCheckInLink ? <CheckCircle2 size={14} /> : <Copy size={14} />}
+                          onClick={handleCopyCheckInLink}
+                          sx={{
+                            borderRadius: '11px',
+                            borderColor: copiedCheckInLink ? PALETTE.emerald : PALETTE.emeraldBorder,
+                            borderWidth: '1.5px',
+                            bgcolor: copiedCheckInLink ? PALETTE.emeraldGlass : '#FFFFFF',
+                            color: PALETTE.forest,
+                            fontFamily: FONT_BODY,
+                            fontWeight: 700,
+                            fontSize: '0.78rem',
+                            textTransform: 'none',
+                            whiteSpace: 'nowrap',
+                            px: 1.5,
+                            py: 0.65,
+                          }}
+                        >
+                          {copiedCheckInLink ? 'Check-In Link Copied ✓' : 'Copy Call Check-In Link'}
+                        </Button>
                       </Stack>
 
                       <Grid container spacing={1.5}>
@@ -4413,6 +4572,13 @@ export default function WritersReviewClient() {
                             const waSent = waSentIds.has(app.id);
                             const waSentEver = Boolean(app.waOfficeHourSentAt);
                             const emailed = appHasEmailSent(app);
+                            const normAppEmail = (app.email || '').trim().toLowerCase();
+                            const isFromPastLead =
+                              prospectMatchSets.appIds.has(app.id) ||
+                              (Boolean(normAppEmail) && prospectMatchSets.emails.has(normAppEmail));
+                            const hasCheckedInCall =
+                              attendanceMatchSets.appIds.has(app.id) ||
+                              (Boolean(normAppEmail) && attendanceMatchSets.emails.has(normAppEmail));
                             const shortCallTime = nextOfficeHourSession.shortTimeLabel.replace(/\s*WAT$/i, '');
                             return (
                               <Box
@@ -4478,6 +4644,35 @@ export default function WritersReviewClient() {
                                 </Stack>
 
                                 <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center', mt: 1 }}>
+                                  {isFromPastLead && (
+                                    <Chip
+                                      label="From Past Lead"
+                                      size="small"
+                                      sx={{
+                                        height: 21,
+                                        fontSize: '0.67rem',
+                                        fontWeight: 700,
+                                        bgcolor: 'rgba(99, 102, 241, 0.11)',
+                                        color: '#4338CA',
+                                        border: '1px solid rgba(99, 102, 241, 0.30)',
+                                      }}
+                                    />
+                                  )}
+                                  {hasCheckedInCall && (
+                                    <Chip
+                                      icon={<CalendarCheck size={11} />}
+                                      label="Attended Call ✓"
+                                      size="small"
+                                      sx={{
+                                        height: 21,
+                                        fontSize: '0.67rem',
+                                        fontWeight: 700,
+                                        bgcolor: 'rgba(13, 148, 136, 0.14)',
+                                        color: '#0F766E',
+                                        border: '1px solid rgba(13, 148, 136, 0.35)',
+                                      }}
+                                    />
+                                  )}
                                   {draftStage && (
                                     <Chip
                                       label={draftStage.label}
@@ -5047,23 +5242,13 @@ export default function WritersReviewClient() {
                           }}
                         />
                         <Chip
-                          label={`Invited: ${prospectStats?.invited ?? 0}`}
+                          label={`Email Sent: ${prospectStats?.invited ?? 0}`}
                           size="small"
                           sx={{
                             fontWeight: 700,
                             bgcolor: PROSPECT_STATUS_META.invited.bg,
                             color: PROSPECT_STATUS_META.invited.color,
                             border: `1.5px solid ${PROSPECT_STATUS_META.invited.border}`,
-                          }}
-                        />
-                        <Chip
-                          label={`Already Applied: ${prospectStats?.applied ?? 0}`}
-                          size="small"
-                          sx={{
-                            fontWeight: 700,
-                            bgcolor: PROSPECT_STATUS_META.applied.bg,
-                            color: PROSPECT_STATUS_META.applied.color,
-                            border: `1.5px solid ${PROSPECT_STATUS_META.applied.border}`,
                           }}
                         />
                         <Chip
@@ -5076,6 +5261,26 @@ export default function WritersReviewClient() {
                             border: `1.5px solid ${PALETTE.emeraldBorder}`,
                           }}
                         />
+                        <Chip
+                          label={`Started Form (Draft): ${prospectStats?.startedDraft ?? 0}`}
+                          size="small"
+                          sx={{
+                            fontWeight: 700,
+                            bgcolor: 'rgba(217, 119, 6, 0.12)',
+                            color: '#92400E',
+                            border: '1.5px solid rgba(217, 119, 6, 0.34)',
+                          }}
+                        />
+                        <Chip
+                          label={`Completed App ✓: ${prospectStats?.completedApp ?? 0}`}
+                          size="small"
+                          sx={{
+                            fontWeight: 700,
+                            bgcolor: PROSPECT_STATUS_META.applied.bg,
+                            color: PROSPECT_STATUS_META.applied.color,
+                            border: `1.5px solid ${PROSPECT_STATUS_META.applied.border}`,
+                          }}
+                        />
                       </Stack>
 
                       <Grid container spacing={1.5} sx={{ alignItems: 'center' }}>
@@ -5083,7 +5288,7 @@ export default function WritersReviewClient() {
                           <TextField
                             fullWidth
                             size="small"
-                            placeholder="Search name, email, phone, school, or role..."
+                            placeholder="Search name, email, phone, school, department, or CGPA..."
                             value={prospectSearch}
                             onChange={(e) => setProspectSearch(e.target.value)}
                             slotProps={{
@@ -5319,41 +5524,668 @@ export default function WritersReviewClient() {
                         No past leads match these filters.
                       </Typography>
                     </Box>
+                  ) : (() => {
+                    const renderProspectRow = (prospect: WriterProspectRecord) => {
+                      const pMeta = PROSPECT_STATUS_META[prospect.status] || PROSPECT_STATUS_META.pending;
+                      const selectable = isProspectSelectable(prospect);
+                      const isChecked = selectedProspectIds.has(prospect.id);
+                      const ageDisplay = formatProspectDecimalAge(
+                        prospect.details?.ageOrDob,
+                        prospect.submittedCsvAt
+                      );
+                      const dept =
+                        prospect.details?.fieldOfStudy && prospect.details.fieldOfStudy !== '-'
+                          ? prospect.details.fieldOfStudy
+                          : '';
+                      const normEmail = (prospect.email || '').trim().toLowerCase();
+                      const attendedCall =
+                        attendanceMatchSets.prospectIds.has(prospect.id) ||
+                        (prospect.linkedApplicationId
+                          ? attendanceMatchSets.appIds.has(prospect.linkedApplicationId)
+                          : false) ||
+                        (Boolean(normEmail) && attendanceMatchSets.emails.has(normEmail));
+                      const waDigits = formatWhatsappWaMe(prospect.whatsappPhone);
+                      const waApplyHref = waDigits
+                        ? `https://wa.me/${waDigits}?text=${encodeURIComponent(
+                            buildProspectApplyWhatsApp({
+                              fullName: prospect.fullName,
+                              sourceCsv: prospect.sourceCsv,
+                              meetingLink: officeHourLink,
+                              meetingTime: officeHourTime,
+                            })
+                          )}`
+                        : null;
+                      const readinessItems = [
+                        { label: 'Relocate', val: prospect.relocateReady },
+                        { label: 'Flatmate', val: prospect.flatmateReady },
+                        { label: 'PC', val: prospect.computerReady },
+                      ];
+
+                      return (
+                        <TableRow
+                          key={prospect.id}
+                          hover
+                          selected={isChecked}
+                          onClick={() => setInspectProspectId(prospect.id)}
+                          sx={{
+                            cursor: 'pointer',
+                            opacity: prospect.status === 'archived' || prospect.status === 'opted_out' ? 0.72 : 1,
+                          }}
+                        >
+                          <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()}>
+                            <Checkbox
+                              size="small"
+                              disabled={!selectable}
+                              checked={isChecked}
+                              onChange={() => handleToggleProspectSelect(prospect.id)}
+                              slotProps={{ input: { 'aria-label': `Select ${prospect.fullName}` } }}
+                            />
+                          </TableCell>
+                          <TableCell sx={{ maxWidth: 225, wordBreak: 'break-word' }}>
+                            <Typography sx={{ fontWeight: 700, fontSize: '0.84rem', color: PALETTE.ink }}>
+                              {prospect.fullName}
+                            </Typography>
+                            <Typography sx={{ fontSize: '0.74rem', color: PALETTE.inkMuted }}>
+                              {prospect.email}
+                            </Typography>
+                            <Typography sx={{ fontSize: '0.72rem', color: PALETTE.inkSubtle }}>
+                              {prospect.whatsappPhone || 'No phone'}
+                              {prospect.gender ? ` · ${prospect.gender}` : ''}
+                              {prospect.roleOrTrack ? ` · ${prospect.roleOrTrack}` : ''}
+                            </Typography>
+                            {(prospect.details?.cgpa || ageDisplay) && (
+                              <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap', mt: 0.5 }}>
+                                {prospect.details?.cgpa && (
+                                  <Chip
+                                    label={`CGPA: ${prospect.details.cgpa}`}
+                                    size="small"
+                                    sx={{
+                                      height: 19,
+                                      fontSize: '0.66rem',
+                                      fontWeight: 700,
+                                      bgcolor: PALETTE.emeraldGlass,
+                                      color: PALETTE.forest,
+                                      border: `1px solid ${PALETTE.emeraldBorder}`,
+                                    }}
+                                  />
+                                )}
+                                {ageDisplay && (
+                                  <Chip
+                                    label={ageDisplay.label}
+                                    size="small"
+                                    sx={{
+                                      height: 19,
+                                      fontSize: '0.66rem',
+                                      fontWeight: 700,
+                                      bgcolor: ageDisplay.outOfRange
+                                        ? 'rgba(220, 38, 38, 0.09)'
+                                        : 'rgba(15, 23, 42, 0.06)',
+                                      color: ageDisplay.outOfRange ? '#B91C1C' : PALETTE.inkMuted,
+                                      border: ageDisplay.outOfRange
+                                        ? '1px solid rgba(220, 38, 38, 0.30)'
+                                        : 'none',
+                                    }}
+                                  />
+                                )}
+                              </Stack>
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            <Chip
+                              label={PROSPECT_SOURCE_LABELS[prospect.sourceCsv] || prospect.sourceCsv}
+                              size="small"
+                              sx={{
+                                height: 22,
+                                fontSize: '0.7rem',
+                                fontWeight: 700,
+                                bgcolor:
+                                  prospect.sourceCsv === 'creative_team'
+                                    ? PALETTE.amberGlass
+                                    : 'rgba(15, 23, 42, 0.06)',
+                                color: prospect.sourceCsv === 'creative_team' ? '#92400E' : PALETTE.ink,
+                                border: `1.5px solid ${
+                                  prospect.sourceCsv === 'creative_team'
+                                    ? PALETTE.amberBorder
+                                    : PALETTE.glassBorder
+                                }`,
+                              }}
+                            />
+                            {prospect.submittedCsvAt && (
+                              <Typography sx={{ fontSize: '0.7rem', color: PALETTE.inkSubtle, mt: 0.4 }}>
+                                {prospect.submittedCsvAt}
+                              </Typography>
+                            )}
+                          </TableCell>
+                          <TableCell sx={{ maxWidth: 185, wordBreak: 'break-word' }}>
+                            <Typography sx={{ fontSize: '0.78rem', fontWeight: 600, color: PALETTE.ink }}>
+                              {prospect.universityOrCity || '—'}
+                            </Typography>
+                            {dept && (
+                              <Typography sx={{ fontSize: '0.72rem', color: PALETTE.inkMuted, mt: 0.25 }}>
+                                {dept}
+                              </Typography>
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap' }}>
+                              {readinessItems.map((item) => {
+                                const isYes = isProspectReadyYes(item.val);
+                                const isMaybe = /maybe/i.test(item.val || '');
+                                return (
+                                  <Tooltip key={item.label} title={`${item.label}: ${item.val || 'Not specified'}`}>
+                                    <Chip
+                                      label={`${item.label}: ${item.val ? (isYes ? 'Yes' : isMaybe ? 'Maybe' : 'No') : '—'}`}
+                                      size="small"
+                                      sx={{
+                                        height: 21,
+                                        fontSize: '0.68rem',
+                                        fontWeight: 700,
+                                        bgcolor: isYes
+                                          ? PALETTE.emeraldGlass
+                                          : isMaybe
+                                            ? PALETTE.amberGlass
+                                            : 'rgba(100, 116, 139, 0.09)',
+                                        color: isYes
+                                          ? PALETTE.forest
+                                          : isMaybe
+                                            ? '#92400E'
+                                            : PALETTE.inkSubtle,
+                                        border: `1px solid ${
+                                          isYes
+                                            ? PALETTE.emeraldBorder
+                                            : isMaybe
+                                              ? PALETTE.amberBorder
+                                              : PALETTE.glassBorder
+                                        }`,
+                                      }}
+                                    />
+                                  </Tooltip>
+                                );
+                              })}
+                            </Stack>
+                          </TableCell>
+                          <TableCell>
+                            <Stack spacing={0.45} sx={{ alignItems: 'flex-start' }}>
+                              {prospect.linkedAppState === 'completed' ? (
+                                <Chip
+                                  icon={<CheckCircle2 size={11} />}
+                                  label="Completed App ✓"
+                                  size="small"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (prospect.linkedApplicationId) {
+                                      handleJumpToApplication(prospect.linkedApplicationId, true);
+                                    }
+                                  }}
+                                  sx={{
+                                    height: 22,
+                                    fontSize: '0.7rem',
+                                    fontWeight: 700,
+                                    bgcolor: PALETTE.emeraldGlass,
+                                    color: PALETTE.forest,
+                                    border: `1.5px solid ${PALETTE.emerald}`,
+                                    cursor: prospect.linkedApplicationId ? 'pointer' : 'default',
+                                  }}
+                                />
+                              ) : prospect.linkedAppState === 'draft' ? (
+                                <>
+                                  <Chip
+                                    icon={<Clock size={11} />}
+                                    label="Started Form (Draft)"
+                                    size="small"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (prospect.linkedApplicationId) {
+                                        handleJumpToApplication(prospect.linkedApplicationId, false);
+                                      }
+                                    }}
+                                    sx={{
+                                      height: 22,
+                                      fontSize: '0.7rem',
+                                      fontWeight: 700,
+                                      bgcolor: 'rgba(217, 119, 6, 0.14)',
+                                      color: '#92400E',
+                                      border: '1.5px solid rgba(217, 119, 6, 0.40)',
+                                      cursor: prospect.linkedApplicationId ? 'pointer' : 'default',
+                                    }}
+                                  />
+                                  {prospect.linkedAppStageLabel && (
+                                    <Typography sx={{ fontSize: '0.68rem', color: PALETTE.inkMuted }}>
+                                      {prospect.linkedAppStageLabel}
+                                    </Typography>
+                                  )}
+                                </>
+                              ) : (
+                                <Chip
+                                  label={
+                                    prospect.status === 'invited' && prospect.inviteCount > 1
+                                      ? `${pMeta.label} (${prospect.inviteCount}×)`
+                                      : pMeta.label
+                                  }
+                                  size="small"
+                                  sx={{
+                                    height: 22,
+                                    fontSize: '0.7rem',
+                                    fontWeight: 700,
+                                    bgcolor: pMeta.bg,
+                                    color: pMeta.color,
+                                    border: `1.5px solid ${pMeta.border}`,
+                                  }}
+                                />
+                              )}
+                              {prospect.waSentAt && (
+                                <Chip
+                                  icon={<MessageCircle size={10} />}
+                                  label="WA Sent ✓"
+                                  size="small"
+                                  sx={{
+                                    height: 20,
+                                    fontSize: '0.66rem',
+                                    fontWeight: 700,
+                                    bgcolor: PALETTE.emeraldGlass,
+                                    color: PALETTE.forest,
+                                    border: `1px solid ${PALETTE.emeraldBorder}`,
+                                  }}
+                                />
+                              )}
+                              {attendedCall && (
+                                <Chip
+                                  icon={<CalendarCheck size={10} />}
+                                  label="Attended Call ✓"
+                                  size="small"
+                                  sx={{
+                                    height: 20,
+                                    fontSize: '0.66rem',
+                                    fontWeight: 700,
+                                    bgcolor: 'rgba(13, 148, 136, 0.14)',
+                                    color: '#0F766E',
+                                    border: '1px solid rgba(13, 148, 136, 0.35)',
+                                  }}
+                                />
+                              )}
+                              {prospect.inviteSentAt && (
+                                <Typography sx={{ fontSize: '0.69rem', color: PALETTE.inkSubtle, whiteSpace: 'nowrap' }}>
+                                  {formatDateTime(prospect.inviteSentAt)}
+                                </Typography>
+                              )}
+                            </Stack>
+                          </TableCell>
+                          <TableCell onClick={(e) => e.stopPropagation()}>
+                            <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'nowrap' }}>
+                              {waApplyHref && prospect.status !== 'archived' && prospect.status !== 'opted_out' && (
+                                <Button
+                                  component="a"
+                                  href={waApplyHref}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  size="small"
+                                  variant={prospect.waSentAt ? 'outlined' : 'contained'}
+                                  startIcon={prospect.waSentAt ? <CheckCircle2 size={13} /> : <MessageCircle size={13} />}
+                                  onClick={() => handleProspectWhatsAppClick(prospect)}
+                                  sx={{
+                                    ...(prospect.waSentAt
+                                      ? {
+                                          bgcolor: PALETTE.emeraldGlass,
+                                          borderColor: PALETTE.emeraldBorder,
+                                          borderWidth: '1.5px',
+                                          color: PALETTE.forest,
+                                        }
+                                      : {
+                                          bgcolor: PALETTE.emerald,
+                                          color: '#FFFFFF',
+                                          '&:hover': { bgcolor: PALETTE.forest },
+                                        }),
+                                    borderRadius: '9px',
+                                    fontWeight: 700,
+                                    fontSize: '0.73rem',
+                                    textTransform: 'none',
+                                    whiteSpace: 'nowrap',
+                                    px: 1.1,
+                                  }}
+                                >
+                                  {prospect.waSentAt ? 'WA Sent ✓' : 'WhatsApp'}
+                                </Button>
+                              )}
+                              {prospect.status === 'archived' ? (
+                                <Button
+                                  type="button"
+                                  size="small"
+                                  variant="outlined"
+                                  disabled={prospectActionId === prospect.id}
+                                  startIcon={
+                                    prospectActionId === prospect.id ? (
+                                      <CircularProgress size={12} color="inherit" />
+                                    ) : (
+                                      <ArchiveRestore size={13} />
+                                    )
+                                  }
+                                  onClick={() => handleUnarchiveProspect(prospect)}
+                                  sx={{
+                                    borderRadius: '9px',
+                                    borderColor: PALETTE.emeraldBorder,
+                                    borderWidth: '1.5px',
+                                    color: PALETTE.forest,
+                                    fontWeight: 700,
+                                    fontSize: '0.73rem',
+                                    textTransform: 'none',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  Unarchive
+                                </Button>
+                              ) : (
+                                prospect.status !== 'opted_out' && (
+                                  <Button
+                                    type="button"
+                                    size="small"
+                                    variant="outlined"
+                                    disabled={prospectActionId === prospect.id}
+                                    startIcon={
+                                      prospectActionId === prospect.id ? (
+                                        <CircularProgress size={12} color="inherit" />
+                                      ) : (
+                                        <Archive size={13} />
+                                      )
+                                    }
+                                    onClick={() => handleArchiveProspect(prospect)}
+                                    sx={{
+                                      borderRadius: '9px',
+                                      borderColor: PALETTE.glassBorderStrong,
+                                      borderWidth: '1.5px',
+                                      color: PALETTE.inkMuted,
+                                      fontWeight: 700,
+                                      fontSize: '0.73rem',
+                                      textTransform: 'none',
+                                      whiteSpace: 'nowrap',
+                                      '&:hover': { bgcolor: 'rgba(100, 116, 139, 0.08)', borderColor: '#475569' },
+                                    }}
+                                  >
+                                    Archive
+                                  </Button>
+                                )
+                              )}
+                            </Stack>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    };
+
+                    const prospectTableHeaders = [
+                      'Name & Contact',
+                      'Source CSV',
+                      'School / Department',
+                      'Readiness (Relocate · Flat · PC)',
+                      'Funnel Status',
+                      'Actions',
+                    ];
+
+                    return (
+                      <Stack spacing={3}>
+                        {/* TOP TABLE: READY TO CONTACT (NOT MESSAGED YET) */}
+                        <Box>
+                          <Stack
+                            direction="row"
+                            spacing={1}
+                            sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 1, flexWrap: 'wrap' }}
+                          >
+                            <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: '0.96rem', color: PALETTE.ink }}>
+                              Ready to Contact &mdash; Not Yet Messaged ({unmessagedProspects.length})
+                            </Typography>
+                            <Typography sx={{ fontSize: '0.76rem', color: PALETTE.inkMuted }}>
+                              Tap any row to inspect full previous answers, CGPA &amp; writing sample
+                            </Typography>
+                          </Stack>
+                          {unmessagedProspects.length === 0 ? (
+                            <Box
+                              sx={{
+                                py: 3.5,
+                                textAlign: 'center',
+                                borderRadius: '14px',
+                                bgcolor: 'rgba(248, 250, 252, 0.8)',
+                                border: `1.5px solid ${PALETTE.glassBorder}`,
+                              }}
+                            >
+                              <Typography sx={{ fontSize: '0.86rem', color: PALETTE.inkMuted, fontWeight: 600 }}>
+                                Everyone matching these filters has already been messaged (see below).
+                              </Typography>
+                            </Box>
+                          ) : (
+                            <TableContainer
+                              sx={{
+                                borderRadius: '16px',
+                                border: `1.5px solid ${PALETTE.glassBorder}`,
+                                bgcolor: '#FFFFFF',
+                                '& .MuiTableCell-root': { px: 1.15, py: 1.05 },
+                              }}
+                            >
+                              <Table size="small">
+                                <TableHead>
+                                  <TableRow sx={{ bgcolor: 'rgba(6, 78, 59, 0.04)' }}>
+                                    <TableCell padding="checkbox" sx={{ py: 1.3 }}>
+                                      <Checkbox
+                                        size="small"
+                                        indeterminate={
+                                          selectableFilteredProspects.some((p) => selectedProspectIds.has(p.id)) &&
+                                          !selectableFilteredProspects.every((p) => selectedProspectIds.has(p.id))
+                                        }
+                                        checked={
+                                          selectableFilteredProspects.length > 0 &&
+                                          selectableFilteredProspects.every((p) => selectedProspectIds.has(p.id))
+                                        }
+                                        onChange={handleToggleSelectAllVisibleProspects}
+                                        slotProps={{ input: { 'aria-label': 'Select all visible unmessaged leads' } }}
+                                      />
+                                    </TableCell>
+                                    {prospectTableHeaders.map((col) => (
+                                      <TableCell
+                                        key={col}
+                                        sx={{
+                                          fontFamily: FONT_BODY,
+                                          fontWeight: 800,
+                                          fontSize: '0.76rem',
+                                          color: PALETTE.inkMuted,
+                                          py: 1.5,
+                                        }}
+                                      >
+                                        {col}
+                                      </TableCell>
+                                    ))}
+                                  </TableRow>
+                                </TableHead>
+                                <TableBody>{unmessagedProspects.map(renderProspectRow)}</TableBody>
+                              </Table>
+                            </TableContainer>
+                          )}
+                        </Box>
+
+                        {/* BOTTOM TABLE: ALREADY MESSAGED & CONVERTED */}
+                        {messagedProspects.length > 0 && (
+                          <Box>
+                            <Stack
+                              direction="row"
+                              spacing={1}
+                              sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 1, flexWrap: 'wrap' }}
+                            >
+                              <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: '0.96rem', color: PALETTE.inkMuted }}>
+                                Already Messaged &amp; Converted ({messagedProspects.length})
+                              </Typography>
+                              <Typography sx={{ fontSize: '0.76rem', color: PALETTE.inkSubtle }}>
+                                Emailed, WhatsApped, Started Form, Completed App, or Archived
+                              </Typography>
+                            </Stack>
+                            <TableContainer
+                              sx={{
+                                borderRadius: '16px',
+                                border: `1.5px solid ${PALETTE.glassBorder}`,
+                                bgcolor: '#FAFBFC',
+                                '& .MuiTableCell-root': { px: 1.15, py: 1.05 },
+                              }}
+                            >
+                              <Table size="small">
+                                <TableHead>
+                                  <TableRow sx={{ bgcolor: 'rgba(15, 23, 42, 0.04)' }}>
+                                    <TableCell padding="checkbox" sx={{ py: 1.3 }} />
+                                    {prospectTableHeaders.map((col) => (
+                                      <TableCell
+                                        key={col}
+                                        sx={{
+                                          fontFamily: FONT_BODY,
+                                          fontWeight: 800,
+                                          fontSize: '0.76rem',
+                                          color: PALETTE.inkMuted,
+                                          py: 1.5,
+                                        }}
+                                      >
+                                        {col}
+                                      </TableCell>
+                                    ))}
+                                  </TableRow>
+                                </TableHead>
+                                <TableBody>{messagedProspects.map(renderProspectRow)}</TableBody>
+                              </Table>
+                            </TableContainer>
+                          </Box>
+                        )}
+                      </Stack>
+                    );
+                  })()}
+                </Box>
+              )}
+
+              {/* TAB 5: CALL ATTENDANCE (GUEST CHECK-INS) */}
+              {activeTab === 'attendance' && (
+                <Box sx={{ p: { xs: 2, sm: 3 } }}>
+                  <Box
+                    sx={{
+                      p: 2.25,
+                      mb: 2.25,
+                      borderRadius: '16px',
+                      bgcolor: 'rgba(13, 148, 136, 0.06)',
+                      border: '1.5px solid rgba(13, 148, 136, 0.28)',
+                    }}
+                  >
+                    <Stack spacing={1.5}>
+                      <Stack
+                        direction={{ xs: 'column', sm: 'row' }}
+                        spacing={1.25}
+                        sx={{ justifyContent: 'space-between', alignItems: { xs: 'flex-start', sm: 'center' } }}
+                      >
+                        <Box>
+                          <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 800, fontSize: '1.02rem', color: PALETTE.ink }}>
+                            Live Call Guest Attendance
+                          </Typography>
+                          <Typography sx={{ fontSize: '0.83rem', color: PALETTE.inkMuted, mt: 0.25 }}>
+                            Drop{' '}
+                            <strong>{WRITER_CALL_CHECKIN_URL}</strong> in Google Meet chat during every call. Guests check in with one tap and automatically link to their application or Past Lead profile.
+                          </Typography>
+                        </Box>
+                        <Button
+                          type="button"
+                          variant="contained"
+                          size="small"
+                          startIcon={copiedCheckInLink ? <CheckCircle2 size={14} /> : <Copy size={14} />}
+                          onClick={handleCopyCheckInLink}
+                          sx={{
+                            borderRadius: '11px',
+                            bgcolor: PALETTE.forest,
+                            color: '#FFFFFF',
+                            fontFamily: FONT_BODY,
+                            fontWeight: 700,
+                            fontSize: '0.8rem',
+                            textTransform: 'none',
+                            whiteSpace: 'nowrap',
+                            px: 1.8,
+                            py: 0.85,
+                            '&:hover': { bgcolor: PALETTE.emerald },
+                          }}
+                        >
+                          {copiedCheckInLink ? 'Check-In Link Copied ✓' : 'Copy Check-In Link'}
+                        </Button>
+                      </Stack>
+
+                      <Stack direction="row" spacing={0.85} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+                        <Chip
+                          label={`All Sessions (${attendances.length})`}
+                          size="small"
+                          clickable
+                          onClick={() => setAttendanceSessionFilter('all')}
+                          sx={{
+                            fontWeight: 700,
+                            bgcolor: attendanceSessionFilter === 'all' ? PALETTE.forest : '#FFFFFF',
+                            color: attendanceSessionFilter === 'all' ? '#FFFFFF' : PALETTE.inkMuted,
+                            border: `1.5px solid ${attendanceSessionFilter === 'all' ? PALETTE.forest : PALETTE.glassBorder}`,
+                          }}
+                        />
+                        {attendanceSessions.map((sess) => {
+                          const active = attendanceSessionFilter === sess.sessionKey;
+                          return (
+                            <Chip
+                              key={sess.sessionKey}
+                              label={`${sess.sessionKey} (${sess.count})`}
+                              size="small"
+                              clickable
+                              onClick={() => setAttendanceSessionFilter(sess.sessionKey)}
+                              sx={{
+                                fontWeight: 700,
+                                bgcolor: active ? 'rgba(13, 148, 136, 0.16)' : '#FFFFFF',
+                                color: active ? '#0F766E' : PALETTE.inkMuted,
+                                border: `1.5px solid ${active ? 'rgba(13, 148, 136, 0.45)' : PALETTE.glassBorder}`,
+                              }}
+                            />
+                          );
+                        })}
+                        <TextField
+                          size="small"
+                          placeholder="Search guest name, email, or note..."
+                          value={attendanceSearch}
+                          onChange={(e) => setAttendanceSearch(e.target.value)}
+                          sx={{ ml: { sm: 'auto' }, minWidth: { xs: '100%', sm: 260 } }}
+                          slotProps={{
+                            input: {
+                              sx: { borderRadius: '12px', bgcolor: '#FFFFFF', fontSize: '16px' },
+                              startAdornment: (
+                                <InputAdornment position="start">
+                                  <Search size={15} color={PALETTE.inkSubtle} />
+                                </InputAdornment>
+                              ),
+                            },
+                          }}
+                        />
+                      </Stack>
+                    </Stack>
+                  </Box>
+
+                  {attendancesLoading && attendances.length === 0 ? (
+                    <Box sx={{ py: 6, textAlign: 'center' }}>
+                      <CircularProgress size={28} sx={{ color: PALETTE.emerald }} />
+                    </Box>
+                  ) : filteredAttendances.length === 0 ? (
+                    <Box
+                      sx={{
+                        py: 6,
+                        textAlign: 'center',
+                        borderRadius: '16px',
+                        bgcolor: 'rgba(248, 250, 252, 0.7)',
+                        border: `1.5px solid ${PALETTE.glassBorder}`,
+                      }}
+                    >
+                      <Typography sx={{ color: PALETTE.inkMuted, fontWeight: 600 }}>
+                        No call check-ins recorded yet. Share {WRITER_CALL_CHECKIN_URL} during your next call!
+                      </Typography>
+                    </Box>
                   ) : (
                     <TableContainer
                       sx={{
                         borderRadius: '16px',
                         border: `1.5px solid ${PALETTE.glassBorder}`,
                         bgcolor: '#FFFFFF',
-                        '& .MuiTableCell-root': { px: 1.15, py: 1.05 },
+                        '& .MuiTableCell-root': { px: 1.25, py: 1.1 },
                       }}
                     >
                       <Table size="small">
                         <TableHead>
-                          <TableRow sx={{ bgcolor: 'rgba(6, 78, 59, 0.04)' }}>
-                            <TableCell padding="checkbox" sx={{ py: 1.3 }}>
-                              <Checkbox
-                                size="small"
-                                indeterminate={
-                                  selectableFilteredProspects.some((p) => selectedProspectIds.has(p.id)) &&
-                                  !selectableFilteredProspects.every((p) => selectedProspectIds.has(p.id))
-                                }
-                                checked={
-                                  selectableFilteredProspects.length > 0 &&
-                                  selectableFilteredProspects.every((p) => selectedProspectIds.has(p.id))
-                                }
-                                onChange={handleToggleSelectAllVisibleProspects}
-                                slotProps={{ input: { 'aria-label': 'Select all visible eligible leads' } }}
-                              />
-                            </TableCell>
-                            {[
-                              'Name & Contact',
-                              'Source CSV',
-                              'School / Location',
-                              'Readiness (Relocate · Flat · PC)',
-                              'Status',
-                              'Actions',
-                            ].map((col) => (
+                          <TableRow sx={{ bgcolor: 'rgba(13, 148, 136, 0.05)' }}>
+                            {['Guest', 'WhatsApp', 'Session', 'Pipeline Status', 'Question / Note', 'Checked In'].map((col) => (
                               <TableCell
                                 key={col}
                                 sx={{
@@ -5361,7 +6193,7 @@ export default function WritersReviewClient() {
                                   fontWeight: 800,
                                   fontSize: '0.76rem',
                                   color: PALETTE.inkMuted,
-                                  py: 1.5,
+                                  py: 1.4,
                                 }}
                               >
                                 {col}
@@ -5370,293 +6202,106 @@ export default function WritersReviewClient() {
                           </TableRow>
                         </TableHead>
                         <TableBody>
-                          {filteredProspects.map((prospect) => {
-                            const pMeta = PROSPECT_STATUS_META[prospect.status] || PROSPECT_STATUS_META.pending;
-                            const selectable = isProspectSelectable(prospect);
-                            const isChecked = selectedProspectIds.has(prospect.id);
-                            const waDigits = formatWhatsappWaMe(prospect.whatsappPhone);
-                            const waApplyHref = waDigits
+                          {filteredAttendances.map((row) => {
+                            const waDigits = formatWhatsappWaMe(row.whatsappPhone);
+                            const waHref = waDigits
                               ? `https://wa.me/${waDigits}?text=${encodeURIComponent(
-                                  buildProspectApplyWhatsApp({
-                                    fullName: prospect.fullName,
-                                    sourceCsv: prospect.sourceCsv,
-                                    meetingLink: officeHourLink,
-                                    meetingTime: officeHourTime,
-                                  })
+                                  `Hi ${row.fullName.split(' ')[0]}, thanks for joining today's FoodNerve Writers Q&A call! Let me know if you have any follow-up questions.`
                                 )}`
                               : null;
-                            const readinessItems = [
-                              { label: 'Relocate', val: prospect.relocateReady },
-                              { label: 'Flatmate', val: prospect.flatmateReady },
-                              { label: 'PC', val: prospect.computerReady },
-                            ];
 
                             return (
-                              <TableRow
-                                key={prospect.id}
-                                hover
-                                selected={isChecked}
-                                onClick={() => setInspectProspectId(prospect.id)}
-                                sx={{
-                                  cursor: 'pointer',
-                                  opacity: prospect.status === 'archived' || prospect.status === 'opted_out' ? 0.72 : 1,
-                                }}
-                              >
-                                <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()}>
-                                  <Checkbox
-                                    size="small"
-                                    disabled={!selectable}
-                                    checked={isChecked}
-                                    onChange={() => handleToggleProspectSelect(prospect.id)}
-                                    slotProps={{ input: { 'aria-label': `Select ${prospect.fullName}` } }}
-                                  />
-                                </TableCell>
-                                <TableCell sx={{ maxWidth: 215, wordBreak: 'break-word' }}>
+                              <TableRow key={row.id} hover>
+                                <TableCell>
                                   <Typography sx={{ fontWeight: 700, fontSize: '0.84rem', color: PALETTE.ink }}>
-                                    {prospect.fullName}
+                                    {row.fullName}
                                   </Typography>
                                   <Typography sx={{ fontSize: '0.74rem', color: PALETTE.inkMuted }}>
-                                    {prospect.email}
+                                    {row.email}
                                   </Typography>
-                                  <Typography sx={{ fontSize: '0.72rem', color: PALETTE.inkSubtle }}>
-                                    {prospect.whatsappPhone || 'No phone'}
-                                    {prospect.gender ? ` · ${prospect.gender}` : ''}
-                                    {prospect.roleOrTrack ? ` · ${prospect.roleOrTrack}` : ''}
-                                  </Typography>
-                                  {(prospect.details?.cgpa || prospect.details?.ageOrDob) && (
-                                    <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap', mt: 0.5 }}>
-                                      {prospect.details.cgpa && (
-                                        <Chip
-                                          label={`CGPA: ${prospect.details.cgpa}`}
-                                          size="small"
-                                          sx={{
-                                            height: 19,
-                                            fontSize: '0.66rem',
-                                            fontWeight: 700,
-                                            bgcolor: PALETTE.emeraldGlass,
-                                            color: PALETTE.forest,
-                                            border: `1px solid ${PALETTE.emeraldBorder}`,
-                                          }}
-                                        />
-                                      )}
-                                      {prospect.details.ageOrDob && (
-                                        <Chip
-                                          label={prospect.details.ageOrDob}
-                                          size="small"
-                                          sx={{
-                                            height: 19,
-                                            fontSize: '0.66rem',
-                                            fontWeight: 600,
-                                            bgcolor: 'rgba(15, 23, 42, 0.06)',
-                                            color: PALETTE.inkMuted,
-                                          }}
-                                        />
-                                      )}
-                                    </Stack>
+                                </TableCell>
+                                <TableCell>
+                                  {waHref ? (
+                                    <Button
+                                      component="a"
+                                      href={waHref}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      size="small"
+                                      startIcon={<MessageCircle size={13} />}
+                                      sx={{
+                                        borderRadius: '9px',
+                                        bgcolor: PALETTE.emeraldGlass,
+                                        color: PALETTE.forest,
+                                        border: `1.5px solid ${PALETTE.emeraldBorder}`,
+                                        fontWeight: 700,
+                                        fontSize: '0.73rem',
+                                        textTransform: 'none',
+                                        whiteSpace: 'nowrap',
+                                      }}
+                                    >
+                                      {row.whatsappPhone}
+                                    </Button>
+                                  ) : (
+                                    <Typography sx={{ fontSize: '0.78rem', color: PALETTE.inkSubtle }}>—</Typography>
                                   )}
+                                </TableCell>
+                                <TableCell sx={{ fontSize: '0.78rem', color: PALETTE.ink, whiteSpace: 'nowrap' }}>
+                                  {row.sessionKey}
                                 </TableCell>
                                 <TableCell>
                                   <Chip
-                                    label={PROSPECT_SOURCE_LABELS[prospect.sourceCsv] || prospect.sourceCsv}
+                                    label={row.pipelineLabel}
                                     size="small"
+                                    clickable={Boolean(row.linkedApplicationId || row.linkedProspectId)}
+                                    onClick={() => {
+                                      if (row.linkedApplicationId) {
+                                        handleJumpToApplication(
+                                          row.linkedApplicationId,
+                                          row.pipelineStage === 'completed'
+                                        );
+                                      } else if (row.linkedProspectId) {
+                                        setActiveTab('prospects');
+                                        setInspectProspectId(row.linkedProspectId);
+                                      }
+                                    }}
                                     sx={{
                                       height: 22,
                                       fontSize: '0.7rem',
                                       fontWeight: 700,
                                       bgcolor:
-                                        prospect.sourceCsv === 'creative_team'
-                                          ? PALETTE.amberGlass
-                                          : 'rgba(15, 23, 42, 0.06)',
-                                      color: prospect.sourceCsv === 'creative_team' ? '#92400E' : PALETTE.ink,
+                                        row.pipelineStage === 'completed'
+                                          ? PALETTE.emeraldGlass
+                                          : row.pipelineStage === 'draft'
+                                            ? 'rgba(217, 119, 6, 0.14)'
+                                            : row.pipelineStage === 'past_lead'
+                                              ? 'rgba(99, 102, 241, 0.11)'
+                                              : 'rgba(100, 116, 139, 0.10)',
+                                      color:
+                                        row.pipelineStage === 'completed'
+                                          ? PALETTE.forest
+                                          : row.pipelineStage === 'draft'
+                                            ? '#92400E'
+                                            : row.pipelineStage === 'past_lead'
+                                              ? '#4338CA'
+                                              : PALETTE.inkMuted,
                                       border: `1.5px solid ${
-                                        prospect.sourceCsv === 'creative_team'
-                                          ? PALETTE.amberBorder
-                                          : PALETTE.glassBorder
+                                        row.pipelineStage === 'completed'
+                                          ? PALETTE.emeraldBorder
+                                          : row.pipelineStage === 'draft'
+                                            ? 'rgba(217, 119, 6, 0.35)'
+                                            : row.pipelineStage === 'past_lead'
+                                              ? 'rgba(99, 102, 241, 0.30)'
+                                              : PALETTE.glassBorder
                                       }`,
                                     }}
                                   />
-                                  {prospect.submittedCsvAt && (
-                                    <Typography sx={{ fontSize: '0.7rem', color: PALETTE.inkSubtle, mt: 0.4 }}>
-                                      {prospect.submittedCsvAt}
-                                    </Typography>
-                                  )}
                                 </TableCell>
-                                <TableCell sx={{ fontSize: '0.78rem', color: PALETTE.ink, maxWidth: 155, wordBreak: 'break-word' }}>
-                                  {prospect.universityOrCity || '—'}
+                                <TableCell sx={{ fontSize: '0.8rem', color: PALETTE.ink, maxWidth: 260, wordBreak: 'break-word' }}>
+                                  {row.note || '—'}
                                 </TableCell>
-                                <TableCell>
-                                  <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap' }}>
-                                    {readinessItems.map((item) => {
-                                      const isYes = isProspectReadyYes(item.val);
-                                      const isMaybe = /maybe/i.test(item.val || '');
-                                      return (
-                                        <Tooltip key={item.label} title={`${item.label}: ${item.val || 'Not specified'}`}>
-                                          <Chip
-                                            label={`${item.label}: ${item.val ? (isYes ? 'Yes' : isMaybe ? 'Maybe' : 'No') : '—'}`}
-                                            size="small"
-                                            sx={{
-                                              height: 21,
-                                              fontSize: '0.68rem',
-                                              fontWeight: 700,
-                                              bgcolor: isYes
-                                                ? PALETTE.emeraldGlass
-                                                : isMaybe
-                                                  ? PALETTE.amberGlass
-                                                  : 'rgba(100, 116, 139, 0.09)',
-                                              color: isYes
-                                                ? PALETTE.forest
-                                                : isMaybe
-                                                  ? '#92400E'
-                                                  : PALETTE.inkSubtle,
-                                              border: `1px solid ${
-                                                isYes
-                                                  ? PALETTE.emeraldBorder
-                                                  : isMaybe
-                                                    ? PALETTE.amberBorder
-                                                    : PALETTE.glassBorder
-                                              }`,
-                                            }}
-                                          />
-                                        </Tooltip>
-                                      );
-                                    })}
-                                  </Stack>
-                                </TableCell>
-                                <TableCell>
-                                  <Stack spacing={0.45} sx={{ alignItems: 'flex-start' }}>
-                                    <Chip
-                                      label={
-                                        prospect.status === 'invited' && prospect.inviteCount > 1
-                                          ? `${pMeta.label} (${prospect.inviteCount}×)`
-                                          : pMeta.label
-                                      }
-                                      size="small"
-                                      sx={{
-                                        height: 22,
-                                        fontSize: '0.7rem',
-                                        fontWeight: 700,
-                                        bgcolor: pMeta.bg,
-                                        color: pMeta.color,
-                                        border: `1.5px solid ${pMeta.border}`,
-                                      }}
-                                    />
-                                    {prospect.waSentAt && (
-                                      <Chip
-                                        icon={<MessageCircle size={10} />}
-                                        label="WA Sent ✓"
-                                        size="small"
-                                        sx={{
-                                          height: 20,
-                                          fontSize: '0.66rem',
-                                          fontWeight: 700,
-                                          bgcolor: PALETTE.emeraldGlass,
-                                          color: PALETTE.forest,
-                                          border: `1px solid ${PALETTE.emeraldBorder}`,
-                                        }}
-                                      />
-                                    )}
-                                    {prospect.inviteSentAt && (
-                                      <Typography sx={{ fontSize: '0.69rem', color: PALETTE.inkSubtle, whiteSpace: 'nowrap' }}>
-                                        {formatDateTime(prospect.inviteSentAt)}
-                                      </Typography>
-                                    )}
-                                  </Stack>
-                                </TableCell>
-                                <TableCell onClick={(e) => e.stopPropagation()}>
-                                  <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'nowrap' }}>
-                                    {waApplyHref && prospect.status !== 'archived' && prospect.status !== 'opted_out' && (
-                                      <Button
-                                        component="a"
-                                        href={waApplyHref}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        size="small"
-                                        variant={prospect.waSentAt ? 'outlined' : 'contained'}
-                                        startIcon={prospect.waSentAt ? <CheckCircle2 size={13} /> : <MessageCircle size={13} />}
-                                        onClick={() => handleProspectWhatsAppClick(prospect)}
-                                        sx={{
-                                          ...(prospect.waSentAt
-                                            ? {
-                                                bgcolor: PALETTE.emeraldGlass,
-                                                borderColor: PALETTE.emeraldBorder,
-                                                borderWidth: '1.5px',
-                                                color: PALETTE.forest,
-                                              }
-                                            : {
-                                                bgcolor: PALETTE.emerald,
-                                                color: '#FFFFFF',
-                                                '&:hover': { bgcolor: PALETTE.forest },
-                                              }),
-                                          borderRadius: '9px',
-                                          fontWeight: 700,
-                                          fontSize: '0.73rem',
-                                          textTransform: 'none',
-                                          whiteSpace: 'nowrap',
-                                          px: 1.1,
-                                        }}
-                                      >
-                                        {prospect.waSentAt ? 'WA Sent ✓' : 'WhatsApp'}
-                                      </Button>
-                                    )}
-                                    {prospect.status === 'archived' ? (
-                                      <Button
-                                        type="button"
-                                        size="small"
-                                        variant="outlined"
-                                        disabled={prospectActionId === prospect.id}
-                                        startIcon={
-                                          prospectActionId === prospect.id ? (
-                                            <CircularProgress size={12} color="inherit" />
-                                          ) : (
-                                            <ArchiveRestore size={13} />
-                                          )
-                                        }
-                                        onClick={() => handleUnarchiveProspect(prospect)}
-                                        sx={{
-                                          borderRadius: '9px',
-                                          borderColor: PALETTE.emeraldBorder,
-                                          borderWidth: '1.5px',
-                                          color: PALETTE.forest,
-                                          fontWeight: 700,
-                                          fontSize: '0.73rem',
-                                          textTransform: 'none',
-                                          whiteSpace: 'nowrap',
-                                        }}
-                                      >
-                                        Unarchive
-                                      </Button>
-                                    ) : (
-                                      prospect.status !== 'opted_out' && (
-                                        <Button
-                                          type="button"
-                                          size="small"
-                                          variant="outlined"
-                                          disabled={prospectActionId === prospect.id}
-                                          startIcon={
-                                            prospectActionId === prospect.id ? (
-                                              <CircularProgress size={12} color="inherit" />
-                                            ) : (
-                                              <Archive size={13} />
-                                            )
-                                          }
-                                          onClick={() => handleArchiveProspect(prospect)}
-                                          sx={{
-                                            borderRadius: '9px',
-                                            borderColor: PALETTE.glassBorderStrong,
-                                            borderWidth: '1.5px',
-                                            color: PALETTE.inkMuted,
-                                            fontWeight: 700,
-                                            fontSize: '0.73rem',
-                                            textTransform: 'none',
-                                            whiteSpace: 'nowrap',
-                                            '&:hover': { bgcolor: 'rgba(100, 116, 139, 0.08)', borderColor: '#475569' },
-                                          }}
-                                        >
-                                          Archive
-                                        </Button>
-                                      )
-                                    )}
-                                  </Stack>
+                                <TableCell sx={{ fontSize: '0.76rem', color: PALETTE.inkMuted, whiteSpace: 'nowrap' }}>
+                                  {formatDateTime(row.checkedInAt)}
                                 </TableCell>
                               </TableRow>
                             );
@@ -5945,10 +6590,19 @@ export default function WritersReviewClient() {
                   <Grid container spacing={1.25}>
                     {[
                       { label: 'Last GPA / CGPA', val: d?.cgpa || 'Not given' },
-                      { label: 'Age / DOB', val: d?.ageOrDob || 'Not given' },
+                      {
+                        label: 'Current Age',
+                        val: (() => {
+                          const ageInfo = formatProspectDecimalAge(d?.ageOrDob, inspectProspect.submittedCsvAt);
+                          if (!ageInfo) return 'Not given';
+                          return d?.ageOrDob && d.ageOrDob !== ageInfo.label
+                            ? `${ageInfo.label} (Recorded: ${d.ageOrDob})`
+                            : ageInfo.label;
+                        })(),
+                      },
                       { label: 'School / City', val: inspectProspect.universityOrCity || 'Not given' },
+                      { label: 'Department / Course', val: d?.fieldOfStudy || inspectProspect.roleOrTrack || 'Not given' },
                       { label: 'Level / Status', val: d?.academicLevel || 'Not given' },
-                      { label: 'Course / Role', val: d?.fieldOfStudy || inspectProspect.roleOrTrack || 'Not given' },
                       { label: 'Collaboration', val: d?.collaboration || 'Not given' },
                       { label: 'Relocate · Flatmate · PC', val: `${inspectProspect.relocateReady || '—'} · ${inspectProspect.flatmateReady || '—'} · ${inspectProspect.computerReady || '—'}` },
                       { label: 'Start / Applied Date', val: [d?.availableStart, inspectProspect.submittedCsvAt].filter(Boolean).join(' · ') || '—' },
@@ -6083,6 +6737,32 @@ export default function WritersReviewClient() {
 
               <DialogActions sx={{ px: 2.5, py: 1.5, justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
                 <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+                  {inspectProspect.linkedApplicationId && (
+                    <Button
+                      type="button"
+                      variant="contained"
+                      startIcon={<ExternalLink size={15} />}
+                      onClick={() =>
+                        handleJumpToApplication(
+                          inspectProspect.linkedApplicationId!,
+                          inspectProspect.linkedAppState === 'completed'
+                        )
+                      }
+                      sx={{
+                        borderRadius: '10px',
+                        bgcolor: PALETTE.forest,
+                        color: '#FFFFFF',
+                        fontWeight: 700,
+                        fontSize: '0.82rem',
+                        textTransform: 'none',
+                        '&:hover': { bgcolor: PALETTE.emerald },
+                      }}
+                    >
+                      {inspectProspect.linkedAppState === 'completed'
+                        ? 'Open Completed Application'
+                        : 'Open Incomplete Draft'}
+                    </Button>
+                  )}
                   {canSelect && (
                     <Button
                       type="button"
