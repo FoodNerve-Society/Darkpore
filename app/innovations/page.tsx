@@ -1,26 +1,13 @@
 import React from 'react';
 
 export const revalidate = 60;
-import { Box, Container, Typography, Grid, Card, CardContent, CardMedia, Button, CardActionArea, Chip, alpha } from '@mui/material';
-import Link from 'next/link';
+import { Box } from '@mui/material';
 import { headers } from 'next/headers';
 import { getTenantConfig } from '@/lib/cms';
-import { getKnowledgeMaterials } from '@/lib/db/knowledge';
-import KnowledgeTeaser from './components/KnowledgeTeaser';
-import ShowcaseCarousel from './components/ShowcaseCarousel';
-import BentoGridTeaser from './components/BentoGridTeaser';
-import RadarIndexOverview from './components/RadarIndexOverview';
-import PlayCircleFilledIcon from '@mui/icons-material/PlayCircleFilled';
-import CinematicHero from './components/CinematicHero';
 import CommandCenterHero from './components/CommandCenterHero';
 import SocietyGatewayCTA from './components/SocietyGatewayCTA';
 import Swimlane from './components/Swimlane';
 import EmailCaptureTrigger from './components/EmailCaptureTrigger';
-import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
-import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
-import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
-import { getChallengeUpdatesBySubcategories } from '@/lib/actions/db';
-import PremiumButton from '@/components/PremiumButton';
 import { prisma } from '@/lib/db/client';
 
 export default async function InnovationsHomepage() {
@@ -28,19 +15,6 @@ export default async function InnovationsHomepage() {
   const rawTenantId = headersList.get('x-tenant-id') || 'food';
   const tenantId = rawTenantId.includes('energy') ? 'energy' : 'food'; // Normalized
   const tenant = getTenantConfig(tenantId);
-  const homepageConfig = tenant.com.homepage;
-
-  // Gather all subcategory IDs to fetch coherent data matching the challenge pages
-  const allSubcatIds: string[] = [];
-  const subcatToChallengeMap: Record<string, { id: string, title: string }> = {};
-  
-  homepageConfig.challenges.forEach(b => {
-    (b.subcategories || []).forEach(s => {
-      allSubcatIds.push(s.id);
-      subcatToChallengeMap[s.id] = { id: b.id, title: b.title };
-    });
-  });
-
   // Fetch Today's Calendar Events for the Hero Slider
   let marqueeItems: any[] = [];
   try {
@@ -123,105 +97,76 @@ export default async function InnovationsHomepage() {
       // Do not fallback to mock data, just show the empty state skeleton
       // so the user knows there is no real data yet.
     }
-  } catch (e) {
+  } catch {
     console.warn("SERVER LOG - Database connection failed, returning empty intelligence.");
   }
 
-  // Pick all challenges for BentoGrid and fallback slideshow
-  const allChallenges = homepageConfig.challenges;
-
-  // Fetch real database stats and slideshow content for the Hero
+  // Fetch real database stats for the Hero
   let statsObj = { articles: 0, livestreams: 0, jobs: 0, missions: 0, users: 0 };
-  let learnContentCount = 142;
   let userCount = 12500;
-  let slideshowItems: { image: string, title: string }[] = [];
 
   try {
-    const [lcCount, uCount, recentLC, articlesCount, livestreamsCount, jobsCount, missionsCount] = await Promise.all([
-      prisma.learnContent.count(),
+    const [uCount, articlesCount, livestreamsCount, jobsCount, missionsCount] = await Promise.all([
       prisma.user.count(),
-      prisma.learnContent.findMany({
-        where: { status: 'published' },
-        orderBy: { createdAt: 'desc' },
-        take: 5,
-        include: {
-          article: {
-            include: {
-              blocks: {
-                orderBy: { orderIndex: 'asc' }
-              }
-            }
-          }
-        }
-      }),
       prisma.learnContent.count({ where: { status: 'published' } }),
       prisma.learnContent.count({ where: { type: 'livestream', status: { in: ['published', 'scheduled'] } } }),
       prisma.tradeListing.count({ where: { category: { in: ['jobs', 'job', 'volunteer', 'internship', 'internships'] }, status: 'active' } }),
-      prisma.campaign.count({ where: { status: 'active_deployment' } })
+      prisma.campaign.count({ where: { status: { in: ['active_deployment', 'funding', 'published', 'completed'] } } })
     ]);
     
     statsObj = { articles: articlesCount, livestreams: livestreamsCount, jobs: jobsCount, missions: missionsCount, users: uCount };
-    
-    learnContentCount = lcCount;
     userCount = uCount;
-    slideshowItems = recentLC.map((lc: any) => {
-      // Find the first image block to use as thumbnail
-      const imageBlock = lc.article?.blocks?.find((b: any) => b.type === 'image' && b.payload?.url);
-      const imageUrl = imageBlock ? imageBlock.payload.url : (lc.thumbnailUrl || '');
-      
-      // Determine proper routing parameters
-      const challengeId = subcatToChallengeMap[lc.subcategory]?.id || lc.category || 'land';
-      const subcatId = lc.subcategory || 'third-party-mortgage';
-
-      return {
-        image: imageUrl,
-        title: lc.title,
-        link: `/${challengeId}/${subcatId}/learn/article/${lc.slug}`,
-        updatedAt: lc.updatedAt,
-        createdAt: lc.createdAt
-      };
-    });
-  } catch (e) {
+  } catch {
     console.warn("SERVER LOG - Failed to fetch hero stats from DB.");
-  }
-
-  // Fallback to static challenge images if DB is empty or fails
-  if (slideshowItems.length === 0) {
-    slideshowItems = allChallenges
-      .filter((c: any) => c.imageUrl)
-      .map((c: any) => ({
-        image: c.imageUrl,
-        title: c.title
-      }));
   }
 
   console.log("SERVER LOG - Normalized Tenant ID:", tenantId);
   console.log("SERVER LOG - Recent Intelligence count:", recentIntelligence.length);
 
-  // Fetch Live Active Deployments
+  // Fetch Live Books & Projects (Active Deployments)
   let activeDeployments: any[] = [];
   try {
     const rawCampaigns = await prisma.campaign.findMany({
-      where: { status: 'active_deployment' },
+      where: { status: { in: ['active_deployment', 'funding', 'published', 'completed'] } },
       include: { organizer: true },
-      take: 5
+      orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
+      take: 6
     });
     
-    // Map to the ShowcaseCarousel props format
-    activeDeployments = rawCampaigns.map((c: any) => ({
-      id: c.id,
-      title: c.title,
-      description: c.description,
-      imageUrl: c.imageUrl,
-      type: c.tier === 'initiative' ? 'Initiative' : c.tier === 'innovation' ? 'Innovation' : 'Venture',
-      origin: c.originTag || 'Core Deployment',
-      operator: {
-        name: c.organizer?.name || 'Society Hub',
-        avatarUrl: c.organizer?.avatarUrl || '/images/default-avatar.png'
-      },
-      traction: c.tractionMetric || 'Active Operations',
-      link: `/projects`
-    }));
+    // Map to the ShowcaseCarousel & Swimlane props format
+    activeDeployments = rawCampaigns.map((c: any) => {
+      const normalizedTier = (c.tier || '').toLowerCase();
+      const isBook = normalizedTier === 'book';
+      const slugOrId = c.slug || c.id;
+      const displayType =
+        isBook
+          ? 'Book'
+          : normalizedTier === 'initiative'
+            ? 'Initiative'
+            : normalizedTier === 'innovation'
+              ? 'Innovation'
+              : 'Venture';
+
+      return {
+        id: c.id,
+        slug: slugOrId,
+        title: c.title,
+        description: c.subtitle || c.description,
+        imageUrl:
+          c.imageUrl ||
+          (isBook
+            ? '/images/writers-workspace.png'
+            : 'https://images.unsplash.com/photo-1595974482597-4b8da8879bc5?auto=format&fit=crop&q=80&w=1000'),
+        type: displayType,
+        origin: c.originTag || (isBook ? 'FoodNerve Flagship' : 'FoodNerve Society'),
+        operator: {
+          name: c.organizer?.name || 'FoodNerve Desk',
+          avatarUrl: c.organizer?.avatarUrl || '/images/default-avatar.png'
+        },
+        traction: c.tractionMetric || (isBook ? 'Open Chapter Ledger' : 'Active Project'),
+        link: isBook ? `/books/${slugOrId}` : `/projects/${slugOrId}`
+      };
+    });
   } catch (e) {
     console.warn("SERVER LOG - Failed to fetch active deployments from DB.", e);
   }
@@ -262,61 +207,6 @@ export default async function InnovationsHomepage() {
   } catch (e) {
     console.warn("SERVER LOG - Failed to fetch trade listings from DB.", e);
   }
-
-  // Group mixed ecosystem items by Category for the TabbedHero
-  const ecosystemCategories = homepageConfig.challenges.map((c: any) => {
-    // 1. Intelligence Items
-    const intelligenceItems = recentIntelligence
-      .filter((ri: any) => ri.challengeId === c.id)
-      .map((ri: any) => ({
-        id: `intel-${ri.id}`,
-        type: 'Intelligence' as any,
-        title: ri.title,
-        slug: ri.slug,
-        thumbnailUrl: ri.thumbnailUrl,
-        link: ri.link,
-        authorOrOperator: ri.author,
-        metaInfo: ri.readTime
-      }));
-
-    // 2. Innovation Items
-    // Since activeDeployments don't currently have a strict challengeId mapped in the DB in this demo,
-    // we randomly distribute them or show them across all categories for demo purposes.
-      const innovationItems = activeDeployments.map((ad: any) => ({
-        id: `innov-${ad.id}`,
-        type: 'Innovations' as any,
-        title: ad.title,
-        thumbnailUrl: ad.imageUrl || '/images/default-thumbnail.jpg',
-        link: ad.link,
-        authorOrOperator: ad.operator.name,
-        metaInfo: ad.traction
-    }));
-
-    // 3. Jobs and Volunteer Opportunities
-    const opportunityItems = activeOpportunities.map((opp: any) => ({
-        id: `opp-${opp.id}`,
-        type: opp.type as any,
-        title: opp.title,
-        thumbnailUrl: opp.imageUrl,
-        link: opp.link,
-        authorOrOperator: opp.author,
-        metaInfo: opp.metric
-    }));
-
-    // Mix them up (Innovations first, then Opportunities, then Intelligence)
-    const items = [...innovationItems, ...opportunityItems, ...intelligenceItems];
-
-    // Elegant, saturated theme colors for each category
-    const categoryColors = ['#166534', '#b45309', '#4338ca', '#b91c1c', '#0f766e', '#86198f', '#0369a1'];
-    const themeColor = c.color || categoryColors[homepageConfig.challenges.indexOf(c) % categoryColors.length];
-
-    return {
-      id: c.id,
-      title: c.title,
-      themeColor,
-      items
-    };
-  });
 
   // ── HYBRID RANKING HIERARCHY FOR EDITORIAL HERO (VERSION B) ───────
   let editorialFeaturedStory: any | null = null;
@@ -369,12 +259,12 @@ export default async function InnovationsHomepage() {
                   const clean = textVal.replace(/<[^>]*>?/gm, '').trim();
                   return clean.length > 45 ? clean.substring(0, 42) + '...' : clean;
                 }
-              } catch (err) {}
+              } catch {}
               // Do not fallback to block name, so we don't just see "IMAGE"
               return null;
             }).filter((t: any) => t && t.length > 3);
           }
-        } catch(e) {}
+        } catch {}
 
         return {
           id: lc.id,
@@ -440,7 +330,7 @@ export default async function InnovationsHomepage() {
           { id: 'lane-articles', title: 'Latest Articles', color: '#3b82f6', newCount: 0 },
           { id: 'lane-livestreams', title: 'Livestreams', color: '#f59e0b', newCount: 0 },
           { id: 'lane-jobs', title: 'Careers & Opportunities', color: '#10b981', newCount: 0 },
-          { id: 'lane-missions', title: 'Missions', color: '#ec4899', newCount: 0 }
+          { id: 'lane-missions', title: tenantId === 'energy' ? 'Missions' : 'Books & Projects', color: '#1b5e20', newCount: 0 }
         ].map((lane) => {
           if (lane.id === 'lane-top-stories') {
             return <Swimlane key={lane.id} lane={{ ...lane, newCount: lane.items?.length || 0, totalCount: statsObj.articles }} />;
@@ -461,7 +351,7 @@ export default async function InnovationsHomepage() {
                       const clean = textVal.replace(/<[^>]*>?/gm, '').trim();
                       return clean.length > 45 ? clean.substring(0, 42) + '...' : clean;
                     }
-                  } catch(e) {}
+                  } catch {}
                   return null;
                 }).filter((t: any) => t && t.length > 3);
               }
@@ -513,17 +403,23 @@ export default async function InnovationsHomepage() {
             }));
             return <Swimlane key={lane.id} lane={{ ...lane, items: combinedItems, newCount: combinedItems.length, totalCount: statsObj.jobs || combinedItems.length }} />;
           }
-          // Generate basic items for missions
+          // Generate live Books & Projects items
           if (lane.id === 'lane-missions') {
             const missionItems = activeDeployments.map((dep: any) => ({
               id: dep.id,
-              type: 'Missions',
+              type: dep.type || 'Project',
               title: dep.title,
-              authorOrOperator: dep.operator?.name || 'FoodNerve Society',
+              authorOrOperator: dep.operator?.name || 'FoodNerve Desk',
+              organizationName: 'FoodNerve Books & Projects',
+              categoryLabel: dep.type || 'Project',
+              era: dep.origin || 'Active',
               metaInfo: dep.traction,
-              thumbnailUrl: dep.imageUrl || 'https://images.unsplash.com/photo-1595974482597-4b8da8879bc5?auto=format&fit=crop&q=80&w=800',
+              thumbnailUrl: dep.imageUrl || '/images/writers-workspace.png',
               link: dep.link,
-              progress: dep.progress || 45
+              tags: [
+                dep.traction || 'In Active Research',
+                dep.type === 'Book' ? 'Explore Chapters & Team' : 'View Project Dossier'
+              ]
             }));
             return <Swimlane key={lane.id} lane={{ ...lane, items: missionItems, newCount: missionItems.length, totalCount: statsObj.missions }} />;
           }

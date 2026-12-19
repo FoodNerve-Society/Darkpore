@@ -28,6 +28,13 @@ export default function middleware(request: NextRequest) {
     redirectUrl.pathname = url.pathname.replace(/^\/innovations\/writer(\/|$)/, '/innovations/writers$1');
     return NextResponse.redirect(redirectUrl, 308);
   }
+
+  // Redirect singular /book and /book/* -> /books on FoodNerve .com hosts only
+  if (isFoodNerveComHost && (url.pathname === '/book' || url.pathname.startsWith('/book/'))) {
+    const redirectUrl = request.nextUrl.clone();
+    redirectUrl.pathname = url.pathname.replace(/^\/book(\/|$)/, '/books$1');
+    return NextResponse.redirect(redirectUrl, 308);
+  }
   
   // Determine the correct theme based on routing context
   let theme_id = 'innovations';
@@ -146,6 +153,10 @@ export default function middleware(request: NextRequest) {
       rewriteUrl.pathname = `/darkpore${url.pathname}`;
     }
   } else {
+    // Scope /books and /books/* on .com hosts strictly to FoodNerve (returns 404 on energynerve.com/books)
+    if (!isFoodNerveComHost && (url.pathname === '/books' || url.pathname.startsWith('/books/'))) {
+      return new NextResponse('Not Found', { status: 404 });
+    }
     // Default covers .com (prod) AND .com.localhost (dev)
     rewriteUrl.pathname = `/innovations${url.pathname}`;
   }

@@ -1,599 +1,697 @@
-// @ts-nocheck
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
-  Box,
-  Typography,
-  Paper,
-  Chip,
-  Button,
+  Alert,
   Avatar,
-  Skeleton,
-  alpha,
-  LinearProgress,
-  Modal,
-  TextField,
+  Box,
+  Button,
+  Checkbox,
+  Chip,
+  CircularProgress,
+  Collapse,
+  Dialog,
+  DialogContent,
+  DialogTitle,
   Divider,
+  FormControlLabel,
   IconButton,
+  Paper,
+  Skeleton,
+  TextField,
+  Typography,
+  alpha,
 } from "@mui/material";
-
-import { useSociety } from "@/context/SocietyContext";
-import {
-  getCampaigns,
-  type SupportCampaign,
-  type CampaignTier,
-  type ContributionType,
-} from "@/lib/db/society";
-import { mockCampaigns } from "@/lib/db/mocks";
 import { useParams, useRouter } from "next/navigation";
+import { useSociety } from "@/context/SocietyContext";
+import { auth } from "@/lib/firebase/client";
+import {
+  getBookOrProjectBySlugOrId,
+  getCampaignContributionsAdmin,
+  submitCampaignContribution,
+  updateContributionStatusAdmin,
+  type BookOrProjectDetailRecord,
+  type BookOrProjectStatus,
+  type BookOrProjectTier,
+  type CampaignContributionRecord,
+  type ContributionStatus,
+  type SupportContributionType,
+} from "@/lib/actions/booksAndProjects";
 
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
-import BoltIcon from "@mui/icons-material/Bolt";
-import PeopleAltIcon from "@mui/icons-material/PeopleAlt";
+import ArchiveOutlinedIcon from "@mui/icons-material/ArchiveOutlined";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
-import AccessTimeIcon from "@mui/icons-material/AccessTime";
-import VolunteerActivismIcon from "@mui/icons-material/VolunteerActivism";
-import ShareIcon from "@mui/icons-material/Share";
-import FavoriteIcon from "@mui/icons-material/Favorite";
 import CloseIcon from "@mui/icons-material/Close";
-import CelebrationIcon from "@mui/icons-material/Celebration";
-import EmojiEventsIcon from "@mui/icons-material/EmojiEvents";
+import ExpandLessIcon from "@mui/icons-material/ExpandLess";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import GroupsIcon from "@mui/icons-material/Groups";
+import MenuBookIcon from "@mui/icons-material/MenuBook";
+import PeopleAltIcon from "@mui/icons-material/PeopleAlt";
+import ShareIcon from "@mui/icons-material/Share";
 import VerifiedIcon from "@mui/icons-material/Verified";
+import VerifiedOutlinedIcon from "@mui/icons-material/VerifiedOutlined";
+import VolunteerActivismIcon from "@mui/icons-material/VolunteerActivism";
 
-// ── Framer-motion v12+ wrappers ─────────────────────────────
+// ── Daylight Editorial Tokens ────────────────────────────────
+const PAPER_GROUND = "#FAFBF9";
+const SLATE_INK = "#0F172A";
+const SLATE_SECONDARY = "#475569";
+const SLATE_MUTED = "#64748B";
+const FOREST = "#1B5E20";
+const FOREST_DEEP = "#064E3B";
+const FOREST_WASH = "#ECFDF5";
+const FOREST_BORDER = "#A7F3D0";
+const OCHRE_TEXT = "#92400E";
+const OCHRE_BG = "#FEF3C7";
+const AMBER = "#D97706";
+const INDIGO = "#4F46E5";
 
+const TIER_META: Record<BookOrProjectTier, { label: string; color: string }> = {
+  book: { label: "Book", color: FOREST },
+  initiative: { label: "Initiative", color: "#047857" },
+  innovation: { label: "Innovation", color: AMBER },
+  venture: { label: "Venture", color: INDIGO },
+};
 
+const STATUS_META: Record<BookOrProjectStatus, { label: string; bg: string; color: string }> = {
+  active_deployment: { label: "Active", bg: FOREST_WASH, color: FOREST_DEEP },
+  funding: { label: "Seeking Support", bg: OCHRE_BG, color: OCHRE_TEXT },
+  completed: { label: "Completed", bg: "#E0E7FF", color: "#3730A3" },
+};
 
-// ── Constants ────────────────────────────────────────────────
-const PINK = "#ec4899";
-const PINK_DARK = "#db2777";
-const AMBER = "#f59e0b";
-const GREEN = "#10b981";
-const PURPLE = "#8b5cf6";
-
-// ── Tier config ──────────────────────────────────────────────
-const TIER_CONFIG: Record<
-  CampaignTier,
-  { label: string; emoji: string; color: string }
+const CONTRIBUTION_META: Record<
+  SupportContributionType,
+  { label: string; placeholder: string }
 > = {
-  initiative: { label: "Initiative", emoji: "🌱", color: GREEN },
-  innovation: { label: "Innovation", emoji: "🔬", color: AMBER },
-  industry: { label: "Industry", emoji: "🏗️", color: PURPLE },
-};
-
-const CONTRIBUTION_ICONS: Record<ContributionType, { emoji: string; label: string }> = {
-  money: { emoji: "💰", label: "Money" },
-  time: { emoji: "⏰", label: "Time" },
-  land: { emoji: "🌍", label: "Land" },
-  data: { emoji: "📊", label: "Data" },
-  equipment: { emoji: "🔧", label: "Equipment" },
-};
-
-// ── Animation Variants ───────────────────────────────────────
-const containerVariants = {
-  hidden: { opacity: 0 },
-  visible: {
-    opacity: 1,
-    transition: { staggerChildren: 0.08, delayChildren: 0.1 },
+  copies: {
+    label: "Reserve / Sponsor Copies",
+    placeholder: "Share delivery city, campus hall, or school sponsorship notes...",
+  },
+  time: {
+    label: "Time & Research Skills",
+    placeholder: "Tell us your skill (editing, field interviews, design) and hours you can give...",
+  },
+  data: {
+    label: "Primary Data & Archives",
+    placeholder: "Describe the archive, dataset, report, or primary source you can share...",
+  },
+  intro: {
+    label: "Story Lead / Warm Intro",
+    placeholder: "Describe who you can introduce (no private info needed yet) and how they connect...",
+  },
+  land: {
+    label: "Land & Field Access",
+    placeholder: "Share the location, size, and availability of the land or space...",
+  },
+  equipment: {
+    label: "Equipment & Tools",
+    placeholder: "Describe the gear, hardware, or tools you can lend or contribute...",
   },
 };
 
-const itemVariants = {
-  hidden: { opacity: 0, y: 24 },
-  visible: {
-    opacity: 1,
-    y: 0,
-    transition: { type: "spring" as const, stiffness: 260, damping: 24 },
-  },
-};
-
-// ── Glassmorphism ────────────────────────────────────────────
-const glassCard = {
-  background: "#fff",
-  borderRadius: "20px",
-  boxShadow: "0 1px 3px rgba(0,0,0,0.1)",
-  transition: "transform 0.2s ease, box-shadow 0.2s ease",
-  "&:hover": {
-    transform: "translateY(-2px)",
-    boxShadow: "0 4px 12px rgba(0, 0, 0, 0.1)",
-  },
-};
-
-// ── Helpers ──────────────────────────────────────────────────
-function formatCurrency(n: number): string {
-  if (n >= 1_000_000) return `₦${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `₦${(n / 1_000).toFixed(0)}K`;
-  return `₦${n.toLocaleString()}`;
-}
-
-function daysLeft(deadline: string): string {
-  const now = new Date();
-  const end = new Date(deadline);
-  const diff = end.getTime() - now.getTime();
-  if (diff <= 0) return "Ended";
-  const days = Math.ceil(diff / (1000 * 60 * 60 * 24));
-  if (days === 1) return "1 day left";
-  return `${days} days left`;
-}
+const COPY_PRESETS = [1, 5, 10, 25, 50];
 
 function getInitials(name: string): string {
   return name
-    .split(" ")
-    .map((n) => n[0])
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((part) => part[0])
     .join("")
     .toUpperCase()
     .slice(0, 2);
 }
 
-// ── Mock Top Backers ─────────────────────────────────────────
-const MOCK_BACKERS = [
-  { name: "David Adeyemi", amount: 5000000, avatarUrl: "", rank: 4 },
-  { name: "Fatima Bello", amount: 2500000, avatarUrl: "", rank: 3 },
-  { name: "Chidi Okoro", amount: 1800000, avatarUrl: "", rank: 3 },
-  { name: "Amina Yusuf", amount: 1200000, avatarUrl: "", rank: 2 },
-  { name: "Dr. Ngozi Eze", amount: 800000, avatarUrl: "", rank: 4 },
-  { name: "Ibrahim Sule", amount: 350000, avatarUrl: "", rank: 2 },
-  { name: "Chef Adaeze Obi", amount: 250000, avatarUrl: "", rank: 2 },
-  { name: "Musa Garba", amount: 200000, avatarUrl: "", rank: 3 },
-];
-
-// ── Funding Amount Presets ───────────────────────────────────
-const FUND_AMOUNTS = [5000, 10000, 25000, 50000, 100000, 500000];
-
 // ════════════════════════════════════════════════════════════
-// CHECKOUT MODAL
+// CONTRIBUTE / RESERVE COPIES MODAL
 // ════════════════════════════════════════════════════════════
-function CheckoutModal({
+function SupportContributionModal({
   open,
   onClose,
   campaign,
+  defaultName,
+  defaultEmail,
+  userId,
+  onSubmitted,
 }: {
   open: boolean;
   onClose: () => void;
-  campaign: SupportCampaign;
+  campaign: BookOrProjectDetailRecord;
+  defaultName: string;
+  defaultEmail: string;
+  userId?: string | null;
+  onSubmitted: () => void;
 }) {
-  const [selectedAmount, setSelectedAmount] = useState<number | null>(25000);
-  const [customAmount, setCustomAmount] = useState("");
-  const [step, setStep] = useState<"amount" | "confirm" | "success">("amount");
+  const availableTypes = useMemo<SupportContributionType[]>(
+    () =>
+      campaign.contributionTypes.length > 0
+        ? campaign.contributionTypes
+        : ["copies", "time", "data", "intro"],
+    [campaign.contributionTypes],
+  );
 
-  const finalAmount = selectedAmount ?? (parseInt(customAmount) || 0);
-  const tierCfg = TIER_CONFIG[campaign.tier];
+  const [selectedType, setSelectedType] = useState<SupportContributionType>(availableTypes[0]);
+  const [name, setName] = useState(defaultName);
+  const [email, setEmail] = useState(defaultEmail);
+  const [phone, setPhone] = useState("");
+  const [copiesCount, setCopiesCount] = useState<number>(1);
+  const [recipientGroup, setRecipientGroup] = useState("Personal copy");
+  const [details, setDetails] = useState("");
+  const [isPublicCreditOk, setIsPublicCreditOk] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
 
-  const handleFund = () => {
-    setStep("success");
-  };
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSubmitting(true);
+    try {
+      const noteText =
+        details.trim() ||
+        (selectedType === "copies"
+          ? `Reserving ${copiesCount} ${copiesCount === 1 ? "copy" : "copies"} (${recipientGroup.trim() || "Personal copy"}).`
+          : "");
 
-  const handleClose = () => {
-    setStep("amount");
-    setSelectedAmount(25000);
-    setCustomAmount("");
-    onClose();
+      const res = await submitCampaignContribution({
+        campaignId: campaign.id,
+        userId: userId || null,
+        contributionType: selectedType,
+        contributorName: name.trim(),
+        contributorEmail: email.trim(),
+        contributorPhone: phone.trim(),
+        copiesCount: selectedType === "copies" ? copiesCount : null,
+        recipientGroup: selectedType === "copies" ? recipientGroup.trim() || "Personal copy" : null,
+        details: noteText,
+        isPublicCreditOk,
+      });
+
+      if (!res.success) {
+        setError(res.error || "Could not record your pledge. Please check the fields and try again.");
+      } else {
+        setDone(true);
+        setDetails("");
+        onSubmitted();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not record your pledge.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
-    <Modal
+    <Dialog
       open={open}
-      onClose={handleClose}
-      sx={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        p: 2,
-      }}
+      onClose={onClose}
+      fullWidth
+      maxWidth="sm"
+      slotProps={{ paper: { sx: { borderRadius: "20px", bgcolor: "#ffffff" } } }}
     >
-      <Box
+      <DialogTitle
         sx={{
-          width: "100%",
-          maxWidth: 520,
-          ...glassCard,
-          background: "#fff",
-          p: 0,
-          overflow: "hidden",
-          outline: "none",
+          bgcolor: FOREST_DEEP,
+          color: "#ffffff",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          py: 2.2,
+          px: 3,
         }}
       >
-        {/* Header */}
-        <Box
-          sx={{
-            background: `linear-gradient(135deg, ${PINK} 0%, ${PINK_DARK} 100%)`,
-            color: "#ffffff",
-            p: 3,
-            position: "relative",
-          }}
-        >
-          <IconButton
-            onClick={handleClose}
-            sx={{
-              position: "absolute",
-              top: 12,
-              right: 12,
-              color: "#ffffff",
-              bgcolor: alpha("#fff", 0.15),
-              "&:hover": { bgcolor: alpha("#fff", 0.25) },
-            }}
-          >
-            <CloseIcon />
-          </IconButton>
-
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 1 }}>
-            <Avatar sx={{ bgcolor: alpha("#fff", 0.2), width: 44, height: 44 }}>
-              {step === "success" ? (
-                <CelebrationIcon />
-              ) : (
-                <VolunteerActivismIcon />
-              )}
-            </Avatar>
-            <Box>
-              <Typography
-                sx={{
-                  fontWeight: 900,
-                  fontSize: "1.15rem",
-                  lineHeight: 1.2,
-                }}
-              >
-                {step === "success" ? "Thank You! 🎉" : "Fund This Campaign"}
-              </Typography>
-              <Typography sx={{ fontSize: "0.78rem", opacity: 0.85 }}>
-                {step === "success"
-                  ? "Your contribution makes a difference"
-                  : campaign.title}
-              </Typography>
-            </Box>
-          </Box>
+        <Box>
+          <Typography sx={{ fontWeight: 800, fontSize: "1.12rem" }}>
+            {done ? "Pledge recorded" : "Contribute or Reserve Copies"}
+          </Typography>
+          <Typography sx={{ fontSize: "0.8rem", color: alpha("#ffffff", 0.85) }}>
+            {campaign.title}
+          </Typography>
         </Box>
+        <IconButton onClick={onClose} sx={{ color: "#ffffff" }} aria-label="Close modal">
+          <CloseIcon />
+        </IconButton>
+      </DialogTitle>
 
-        {/* Body */}
-        <Box sx={{ p: 3 }}>
-          
-            {step === "amount" && (
-              <Box
-                key="amount"
-              >
-                <Typography
-                  sx={{
-                    fontWeight: 700,
-                    fontSize: "0.85rem",
-                    mb: 2,
-                    color: "rgba(255, 255, 255, 0.7)",
-                  }}
-                >
-                  Select or enter an amount (₦)
-                </Typography>
+      <DialogContent sx={{ p: 3 }}>
+        {done ? (
+          <Box sx={{ textAlign: "center", py: 3 }}>
+            <Box
+              sx={{
+                width: 68,
+                height: 68,
+                borderRadius: "50%",
+                bgcolor: FOREST_WASH,
+                border: `1px solid ${FOREST_BORDER}`,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                mx: "auto",
+                mb: 2,
+              }}
+            >
+              <CheckCircleIcon sx={{ fontSize: 38, color: FOREST }} />
+            </Box>
+            <Typography sx={{ fontWeight: 800, fontSize: "1.2rem", color: SLATE_INK, mb: 0.8 }}>
+              Thank you for stepping in
+            </Typography>
+            <Typography sx={{ color: SLATE_SECONDARY, fontSize: "0.9rem", mb: 3, maxWidth: 380, mx: "auto" }}>
+              Your {CONTRIBUTION_META[selectedType].label.toLowerCase()} pledge is saved. The desk will review and verify it shortly.
+            </Typography>
+            <Button
+              fullWidth
+              variant="contained"
+              onClick={onClose}
+              sx={{
+                bgcolor: FOREST,
+                color: "#ffffff",
+                fontWeight: 700,
+                textTransform: "none",
+                borderRadius: "12px",
+                py: 1.2,
+                "&:hover": { bgcolor: FOREST_DEEP },
+              }}
+            >
+              Done
+            </Button>
+          </Box>
+        ) : (
+          <Box component="form" onSubmit={handleSubmit} sx={{ display: "flex", flexDirection: "column", gap: 2.2, pt: 1 }}>
+            {error && <Alert severity="error" sx={{ borderRadius: "12px" }}>{error}</Alert>}
 
-                <Box
-                  sx={{
-                    display: "grid",
-                    gridTemplateColumns: "1fr 1fr 1fr",
-                    gap: 1.5,
-                    mb: 2.5,
-                  }}
-                >
-                  {FUND_AMOUNTS.map((amt) => (
+            <Box>
+              <Typography sx={{ fontWeight: 700, fontSize: "0.84rem", color: SLATE_INK, mb: 1 }}>
+                How would you like to help?
+              </Typography>
+              <Box sx={{ display: "flex", gap: 0.8, flexWrap: "wrap" }}>
+                {availableTypes.map((type) => {
+                  const active = selectedType === type;
+                  return (
                     <Chip
-                      key={amt}
-                      label={formatCurrency(amt)}
-                      onClick={() => {
-                        setSelectedAmount(amt);
-                        setCustomAmount("");
-                      }}
+                      key={type}
+                      label={CONTRIBUTION_META[type].label}
+                      onClick={() => setSelectedType(type)}
                       sx={{
                         fontWeight: 700,
-                        fontSize: "0.88rem",
-                        height: 44,
-                        borderRadius: "12px",
-                        cursor: "pointer",
-                        ...(selectedAmount === amt
-                          ? {
-                              bgcolor: PINK,
-                              color: "#ffffff",
-                              boxShadow: `0 4px 16px ${alpha(PINK, 0.35)}`,
-                              "&:hover": { bgcolor: PINK_DARK },
-                            }
+                        fontSize: "0.78rem",
+                        borderRadius: "10px",
+                        ...(active
+                          ? { bgcolor: FOREST, color: "#ffffff", "&:hover": { bgcolor: FOREST_DEEP } }
                           : {
-                              bgcolor: alpha(PINK, 0.06),
-                              color: "#ffffff",
-                              border: `1.5px solid ${alpha(PINK, 0.15)}`,
-                              "&:hover": { bgcolor: alpha(PINK, 0.12) },
+                              bgcolor: PAPER_GROUND,
+                              color: SLATE_SECONDARY,
+                              border: "1px solid rgba(15,23,42,0.12)",
                             }),
                       }}
                     />
-                  ))}
+                  );
+                })}
+              </Box>
+            </Box>
+
+            {selectedType === "copies" && (
+              <Box
+                sx={{
+                  p: 2,
+                  borderRadius: "14px",
+                  bgcolor: PAPER_GROUND,
+                  border: "1px solid rgba(15,23,42,0.08)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 1.8,
+                }}
+              >
+                <Box>
+                  <Typography sx={{ fontWeight: 700, fontSize: "0.82rem", color: SLATE_INK, mb: 1 }}>
+                    Number of copies
+                  </Typography>
+                  <Box sx={{ display: "flex", gap: 0.8, flexWrap: "wrap", mb: 1.2 }}>
+                    {COPY_PRESETS.map((preset) => (
+                      <Chip
+                        key={preset}
+                        label={`${preset}`}
+                        onClick={() => setCopiesCount(preset)}
+                        size="small"
+                        sx={{
+                          fontWeight: 800,
+                          borderRadius: "8px",
+                          ...(copiesCount === preset
+                            ? { bgcolor: FOREST, color: "#ffffff" }
+                            : { bgcolor: "#ffffff", border: "1px solid rgba(15,23,42,0.14)", color: SLATE_INK }),
+                        }}
+                      />
+                    ))}
+                  </Box>
+                  <TextField
+                    size="small"
+                    type="number"
+                    fullWidth
+                    label="Custom copy count"
+                    value={copiesCount}
+                    onChange={(e) => setCopiesCount(Math.max(1, Math.min(10000, Number(e.target.value) || 1)))}
+                    slotProps={{ htmlInput: { min: 1, max: 10000 } }}
+                  />
                 </Box>
 
                 <TextField
+                  size="small"
                   fullWidth
-                  placeholder="Or enter custom amount..."
-                  value={customAmount}
-                  onChange={(e) => {
-                    setCustomAmount(e.target.value);
-                    setSelectedAmount(null);
-                  }}
-                  slotProps={{
-                    input: {
-                      startAdornment: (
-                        <Typography sx={{ mr: 1, fontWeight: 700, color: "rgba(255, 255, 255, 0.7)" }}>
-                          ₦
-                        </Typography>
-                      ),
-                    },
-                  }}
-                  sx={{
-                    mb: 3,
-                    "& .MuiOutlinedInput-root": {
-                      borderRadius: "14px",
-                      fontWeight: 600,
-                    },
-                  }}
+                  label="Who are these copies for?"
+                  value={recipientGroup}
+                  onChange={(e) => setRecipientGroup(e.target.value)}
+                  placeholder="Personal copy, UNILAG Hall Sponsorship, Secondary School..."
                 />
-
-                <Button
-                  fullWidth
-                  variant="contained"
-                  disabled={finalAmount <= 0}
-                  onClick={() => setStep("confirm")}
-                  sx={{
-                    background: `linear-gradient(135deg, ${PINK} 0%, ${PINK_DARK} 100%)`,
-                    color: "#ffffff",
-                    fontWeight: 800,
-                    fontSize: "1rem",
-                    textTransform: "none",
-                    borderRadius: "14px",
-                    py: 1.5,
-                    boxShadow: `0 6px 24px ${alpha(PINK, 0.35)}`,
-                    "&:hover": {
-                      background: `linear-gradient(135deg, ${PINK_DARK} 0%, #a21caf 100%)`,
-                    },
-                    "&:disabled": {
-                      background: alpha(PINK, 0.2),
-                      color: alpha("#fff", 0.5),
-                    },
-                  }}
-                >
-                  Continue — {finalAmount > 0 ? formatCurrency(finalAmount) : "₦0"}
-                </Button>
               </Box>
             )}
 
-            {step === "confirm" && (
-              <Box
-                key="confirm"
-              >
-                <Box
-                  sx={{
-                    ...glassCard,
-                    background: alpha(PINK, 0.04),
-                    border: `1.5px solid ${alpha(PINK, 0.15)}`,
-                    p: 2.5,
-                    mb: 3,
-                  }}
-                >
-                  <Typography
-                    sx={{ fontSize: "0.78rem", fontWeight: 600, color: "rgba(255, 255, 255, 0.7)", mb: 0.5 }}
-                  >
-                    You are funding
-                  </Typography>
-                  <Typography sx={{ fontWeight: 800, fontSize: "1.1rem", mb: 1 }}>
-                    {campaign.title}
-                  </Typography>
-                  <Divider sx={{ my: 1.5 }} />
-                  <Box sx={{ display: "flex", justifyContent: "space-between", mb: 0.5 }}>
-                    <Typography sx={{ color: "rgba(255, 255, 255, 0.7)", fontSize: "0.85rem" }}>
-                      Contribution
-                    </Typography>
-                    <Typography sx={{ fontWeight: 800, fontSize: "1rem" }}>
-                      {formatCurrency(finalAmount)}
-                    </Typography>
-                  </Box>
-                  <Box sx={{ display: "flex", justifyContent: "space-between" }}>
-                    <Typography sx={{ color: "rgba(255, 255, 255, 0.7)", fontSize: "0.85rem" }}>
-                      NP Reward
-                    </Typography>
-                    <Typography
-                      sx={{
-                        fontWeight: 700,
-                        fontSize: "0.85rem",
-                        color: AMBER,
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 0.3,
-                      }}
-                    >
-                      <BoltIcon sx={{ fontSize: 16 }} />
-                      {campaign.nervePointsReward} NP
-                    </Typography>
-                  </Box>
-                </Box>
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 2 }}>
+              <TextField
+                label="Your name"
+                required
+                size="small"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+              <TextField
+                label="Email address"
+                type="email"
+                required
+                size="small"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </Box>
 
-                <Box sx={{ display: "flex", gap: 1.5 }}>
-                  <Button
-                    fullWidth
-                    onClick={() => setStep("amount")}
-                    sx={{
-                      textTransform: "none",
-                      fontWeight: 700,
-                      borderRadius: "14px",
-                      py: 1.5,
-                      border: `1.5px solid ${alpha(PINK, 0.2)}`,
-                      color: "#ffffff",
-                      "&:hover": { bgcolor: alpha(PINK, 0.06) },
-                    }}
-                  >
-                    Back
-                  </Button>
-                  <Button
-                    fullWidth
-                    variant="contained"
-                    onClick={handleFund}
-                    sx={{
-                      background: `linear-gradient(135deg, ${GREEN} 0%, #059669 100%)`,
-                      color: "#ffffff",
-                      fontWeight: 800,
-                      fontSize: "1rem",
-                      textTransform: "none",
-                      borderRadius: "14px",
-                      py: 1.5,
-                      boxShadow: `0 6px 24px ${alpha(GREEN, 0.35)}`,
-                      "&:hover": {
-                        background: `linear-gradient(135deg, #059669 0%, #047857 100%)`,
-                      },
-                    }}
-                  >
-                    Confirm & Fund
-                  </Button>
-                </Box>
-              </Box>
-            )}
+            <TextField
+              label="WhatsApp or phone (optional)"
+              size="small"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="+234..."
+            />
 
-            {step === "success" && (
-              <Box
-                key="success"
-                sx={{ textAlign: "center", py: 2 }}
-              >
-                <Box
-                  sx={{
-                    width: 80,
-                    height: 80,
-                    borderRadius: "50%",
-                    bgcolor: alpha(GREEN, 0.1),
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    mx: "auto",
-                    mb: 2,
-                  }}
-                >
-                  <CheckCircleIcon sx={{ fontSize: 44, color: GREEN }} />
-                </Box>
-                <Typography
-                  sx={{ fontWeight: 900, fontSize: "1.3rem", mb: 0.5 }}
-                >
-                  Contribution Recorded!
-                </Typography>
-                <Typography
-                  sx={{ color: "rgba(255, 255, 255, 0.7)", fontSize: "0.9rem", mb: 1 }}
-                >
-                  {formatCurrency(finalAmount)} to {campaign.title}
-                </Typography>
-                <Chip
-                  icon={<BoltIcon sx={{ fontSize: 14, color: `${AMBER} !important` }} />}
-                  label={`+${campaign.nervePointsReward} NP Earned`}
-                  sx={{
-                    bgcolor: alpha(AMBER, 0.1),
-                    color: AMBER,
-                    fontWeight: 700,
-                    fontSize: "0.85rem",
-                    height: 34,
-                    mb: 3,
-                  }}
+            <TextField
+              label={selectedType === "copies" ? "Notes (optional)" : "Details of how you want to help"}
+              required={selectedType !== "copies"}
+              multiline
+              rows={3}
+              value={details}
+              onChange={(e) => setDetails(e.target.value)}
+              placeholder={CONTRIBUTION_META[selectedType].placeholder}
+            />
+
+            <FormControlLabel
+              control={
+                <Checkbox
+                  checked={isPublicCreditOk}
+                  onChange={(e) => setIsPublicCreditOk(e.target.checked)}
+                  sx={{ color: FOREST, "&.Mui-checked": { color: FOREST } }}
                 />
-                <Button
-                  fullWidth
-                  onClick={handleClose}
-                  sx={{
-                    textTransform: "none",
-                    fontWeight: 700,
-                    borderRadius: "14px",
-                    py: 1.2,
-                    bgcolor: alpha(PINK, 0.06),
-                    color: PINK,
-                    "&:hover": { bgcolor: alpha(PINK, 0.12) },
-                  }}
-                >
-                  Close
-                </Button>
-              </Box>
-            )}
-          
-        </Box>
-      </Box>
-    </Modal>
+              }
+              label={
+                <Typography sx={{ fontSize: "0.82rem", color: SLATE_SECONDARY }}>
+                  List my name publicly on the Supporters Roll once verified
+                </Typography>
+              }
+            />
+
+            <Button
+              type="submit"
+              fullWidth
+              variant="contained"
+              disabled={submitting}
+              startIcon={submitting ? <CircularProgress size={16} color="inherit" /> : <VolunteerActivismIcon />}
+              sx={{
+                bgcolor: FOREST,
+                color: "#ffffff",
+                fontWeight: 800,
+                textTransform: "none",
+                borderRadius: "12px",
+                py: 1.35,
+                "&:hover": { bgcolor: FOREST_DEEP },
+              }}
+            >
+              {submitting ? "Saving pledge..." : "Submit pledge"}
+            </Button>
+          </Box>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 
 // ════════════════════════════════════════════════════════════
-// CAMPAIGN DETAIL PAGE
+// DETAIL PAGE
 // ════════════════════════════════════════════════════════════
 export default function CampaignDetailPage() {
-  const { profile } = useSociety();
+  const { user, profile } = useSociety();
   const router = useRouter();
   const params = useParams();
-  const id = params.id as string;
+  const id = typeof params.id === "string" ? params.id : "";
+  const isAdmin = Boolean(profile?.isAdmin);
 
-  const [campaign, setCampaign] = useState<SupportCampaign | null>(null);
+  const [campaign, setCampaign] = useState<BookOrProjectDetailRecord | null>(null);
   const [loading, setLoading] = useState(true);
-  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [modalKey, setModalKey] = useState(0);
+  const [expandedChapter, setExpandedChapter] = useState<number | null>(1);
+  const [copiedLink, setCopiedLink] = useState(false);
 
-  useEffect(() => {
-    // Find the campaign from mock data
-    const found = mockCampaigns.find((c) => c.id === id) ?? null;
-    setCampaign(found);
+  // Admin incoming pledges for this record
+  const [adminPledges, setAdminPledges] = useState<CampaignContributionRecord[]>([]);
+  const [adminPledgesLoading, setAdminPledgesLoading] = useState(false);
+  const [adminPledgesError, setAdminPledgesError] = useState<string | null>(null);
+  const [npMap, setNpMap] = useState<Record<string, string>>({});
+  const [busyPledgeId, setBusyPledgeId] = useState<string | null>(null);
+
+  const adminUid = profile?.uid ?? user?.uid ?? null;
+
+  const refreshRecord = useCallback(async () => {
+    if (!id) return;
+    const data = await getBookOrProjectBySlugOrId(id);
+    setCampaign(data);
+    if (data?.chapters?.length) {
+      setExpandedChapter((prev) => prev ?? data.chapters[0].number);
+    }
     setLoading(false);
   }, [id]);
 
+  const fetchCampaignPledges = useCallback(
+    async (campaignId: string) => {
+      const idToken =
+        (await auth.currentUser?.getIdToken()) ??
+        (await user?.getIdToken()) ??
+        null;
+      return getCampaignContributionsAdmin({ idToken, uid: adminUid }, campaignId);
+    },
+    [adminUid, user],
+  );
+
+  const loadCampaignPledges = useCallback(
+    async (campaignId: string) => {
+      if (!isAdmin) return;
+      setAdminPledgesLoading(true);
+      setAdminPledgesError(null);
+      try {
+        const res = await fetchCampaignPledges(campaignId);
+        if (!res.success) {
+          setAdminPledgesError(res.error || "Could not load pledges.");
+        } else {
+          setAdminPledges(res.contributions);
+        }
+      } catch (err) {
+        setAdminPledgesError(err instanceof Error ? err.message : "Could not load pledges.");
+      } finally {
+        setAdminPledgesLoading(false);
+      }
+    },
+    [isAdmin, fetchCampaignPledges],
+  );
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      if (!id) {
+        if (active) setLoading(false);
+        return;
+      }
+      const data = await getBookOrProjectBySlugOrId(id);
+      if (!active) return;
+      setCampaign(data);
+      if (data?.chapters?.length) {
+        setExpandedChapter((prev) => prev ?? data.chapters[0].number);
+      }
+      setLoading(false);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [id]);
+
+  const campaignId = campaign?.id ?? null;
+
+  useEffect(() => {
+    if (!isAdmin || !campaignId) return;
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetchCampaignPledges(campaignId);
+        if (!active) return;
+        if (!res.success) {
+          setAdminPledgesError(res.error || "Could not load pledges.");
+        } else {
+          setAdminPledges(res.contributions);
+        }
+      } catch (err) {
+        if (!active) return;
+        setAdminPledgesError(err instanceof Error ? err.message : "Could not load pledges.");
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isAdmin, campaignId, fetchCampaignPledges]);
+
+  const handleShare = async () => {
+    if (!campaign) return;
+    const shareUrl = window.location.href;
+    try {
+      if (navigator.clipboard) {
+        await navigator.clipboard.writeText(shareUrl);
+        setCopiedLink(true);
+        setTimeout(() => setCopiedLink(false), 2000);
+      }
+    } catch {
+      // Ignore clipboard failures on restricted environments
+    }
+  };
+
+  const handleAdminUpdatePledge = async (
+    pledge: CampaignContributionRecord,
+    nextStatus: ContributionStatus,
+  ) => {
+    setBusyPledgeId(pledge.id);
+    setAdminPledgesError(null);
+    try {
+      const idToken =
+        (await auth.currentUser?.getIdToken()) ??
+        (await user?.getIdToken()) ??
+        null;
+      const awardNp =
+        nextStatus === "verified" && pledge.userId && pledge.npAwarded === 0
+          ? Math.max(0, Math.floor(Number(npMap[pledge.id] ?? "50") || 0))
+          : 0;
+
+      const res = await updateContributionStatusAdmin(
+        { idToken, uid: profile?.uid ?? user?.uid ?? null },
+        pledge.id,
+        nextStatus,
+        awardNp,
+      );
+      if (!res.success || !res.contribution) {
+        setAdminPledgesError(res.error || "Could not update pledge.");
+      } else {
+        setAdminPledges((prev) =>
+          prev.map((item) => (item.id === res.contribution!.id ? res.contribution! : item)),
+        );
+        refreshRecord();
+      }
+    } catch (err) {
+      setAdminPledgesError(err instanceof Error ? err.message : "Could not update pledge.");
+    } finally {
+      setBusyPledgeId(null);
+    }
+  };
+
   if (loading) {
     return (
-      <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 900, mx: "auto" }}>
-        <Skeleton variant="rounded" height={360} sx={{ borderRadius: "24px", mb: 3 }} />
-        <Skeleton variant="rounded" height={120} sx={{ borderRadius: "16px", mb: 2 }} />
-        <Skeleton variant="rounded" height={200} sx={{ borderRadius: "16px" }} />
-      </Box>
+      <Paper
+        elevation={0}
+        sx={{
+          flex: 1,
+          m: { xs: 1, md: 2 },
+          bgcolor: PAPER_GROUND,
+          borderRadius: 4,
+          overflowY: "auto",
+        }}
+      >
+        <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 1080, mx: "auto" }}>
+          <Skeleton variant="rounded" height={320} sx={{ borderRadius: "24px", mb: 3 }} />
+          <Skeleton variant="rounded" height={140} sx={{ borderRadius: "18px", mb: 2 }} />
+          <Skeleton variant="rounded" height={240} sx={{ borderRadius: "18px" }} />
+        </Box>
+      </Paper>
     );
   }
 
   if (!campaign) {
     return (
-      <Box
+      <Paper
+        elevation={0}
         sx={{
-          p: { xs: 2, md: 4 },
-          maxWidth: 900,
-          mx: "auto",
+          flex: 1,
+          m: { xs: 1, md: 2 },
+          bgcolor: PAPER_GROUND,
+          borderRadius: 4,
+          p: { xs: 3, md: 6 },
           textAlign: "center",
-          mt: 8,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
         }}
       >
-        <Typography variant="h5" sx={{ fontWeight: 800, mb: 1 }}>
-          Campaign Not Found
+        <Typography variant="h5" sx={{ fontWeight: 800, color: SLATE_INK, mb: 1 }}>
+          Book or Project not found
         </Typography>
-        <Typography sx={{ color: "rgba(255, 255, 255, 0.7)", mb: 3 }}>
-          The campaign you&apos;re looking for doesn&apos;t exist or has been removed.
+        <Typography sx={{ color: SLATE_SECONDARY, mb: 3, maxWidth: 420 }}>
+          This record may have been moved or does not exist yet.
         </Typography>
         <Button
+          variant="contained"
           onClick={() => router.push("/support")}
           sx={{
-            textTransform: "none",
+            bgcolor: FOREST,
+            color: "#ffffff",
             fontWeight: 700,
-            color: PINK,
-            border: `1.5px solid ${alpha(PINK, 0.3)}`,
-            borderRadius: 2.5,
-            px: 4,
+            textTransform: "none",
+            borderRadius: "12px",
+            px: 3,
+            "&:hover": { bgcolor: FOREST_DEEP },
           }}
         >
-          Back to Campaigns
+          Back to Books &amp; Projects
         </Button>
-      </Box>
+      </Paper>
     );
   }
 
-  const tierCfg = TIER_CONFIG[campaign.tier];
-  const isFunded = campaign.status === "funded" || campaign.status === "completed";
-  const financialPct =
-    campaign.goalAmount && campaign.raisedAmount
-      ? Math.min((campaign.raisedAmount / campaign.goalAmount) * 100, 100)
-      : 0;
-  const volunteerPct =
-    campaign.volunteersNeeded && campaign.volunteersJoined
-      ? Math.min((campaign.volunteersJoined / campaign.volunteersNeeded) * 100, 100)
-      : 0;
+  const tierCfg = TIER_META[campaign.tier] || TIER_META.initiative;
+  const statusCfg = STATUS_META[campaign.status] || STATUS_META.active_deployment;
+  const activeTeam = campaign.team.filter((m) => m.status === "active");
+  const alumniTeam = campaign.team.filter((m) => m.status === "alumni");
+  const isBook = campaign.tier === "book";
+  const defaultMemberName =
+    profile?.displayName ||
+    [profile?.firstName, profile?.lastName].filter(Boolean).join(" ") ||
+    user?.displayName ||
+    "";
 
   return (
-    <>
-      <Box
-        sx={{ p: { xs: 2, md: 4 }, maxWidth: 900, mx: "auto", pb: 8 }}
-      >
-        {/* ═══════════════════════════════════════════════════
-            BACK NAVIGATION
-        ═══════════════════════════════════════════════════ */}
+    <Paper
+      elevation={0}
+      sx={{
+        flex: 1,
+        m: { xs: 1, md: 2 },
+        minHeight: 0,
+        height: { xs: "calc(100% - 16px)", md: "calc(100% - 32px)" },
+        bgcolor: PAPER_GROUND,
+        borderRadius: 4,
+        border: "1px solid rgba(15,23,42,0.06)",
+        overflowY: "auto",
+        overflowX: "hidden",
+      }}
+    >
+      <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 1080, mx: "auto", pb: 8 }}>
+        {/* Back Nav */}
         <Box sx={{ mb: 2 }}>
           <Button
             onClick={() => router.push("/support")}
@@ -601,632 +699,849 @@ export default function CampaignDetailPage() {
             sx={{
               textTransform: "none",
               fontWeight: 700,
-              color: "rgba(255, 255, 255, 0.7)",
-              borderRadius: 2,
-              "&:hover": { bgcolor: alpha(PINK, 0.06) },
+              color: SLATE_SECONDARY,
+              borderRadius: "10px",
+              "&:hover": { bgcolor: alpha(SLATE_INK, 0.05) },
             }}
           >
-            All Campaigns
+            All Books &amp; Projects
           </Button>
         </Box>
 
-        {/* ═══════════════════════════════════════════════════
-            FUNDED SUCCESS BANNER
-        ═══════════════════════════════════════════════════ */}
-        {isFunded && (
-          <Box sx={{ mb: 3 }}>
-            <Paper
-              elevation={0}
-              sx={{
-                background: `linear-gradient(135deg, ${GREEN} 0%, #059669 100%)`,
-                color: "#ffffff",
-                borderRadius: "20px",
-                p: { xs: 2.5, md: 3.5 },
-                display: "flex",
-                alignItems: "center",
-                gap: 2,
-                boxShadow: `0 8px 32px ${alpha(GREEN, 0.3)}`,
-              }}
-            >
-              <Box
-                sx={{
-                  width: 56,
-                  height: 56,
-                  borderRadius: "50%",
-                  bgcolor: alpha("#fff", 0.2),
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  flexShrink: 0,
-                }}
-              >
-                <CelebrationIcon sx={{ fontSize: 30 }} />
-              </Box>
-              <Box>
-                <Typography sx={{ fontWeight: 900, fontSize: "1.15rem", mb: 0.3 }}>
-                  🎉 Fully Funded!
-                </Typography>
-                <Typography sx={{ fontSize: "0.88rem", opacity: 0.9 }}>
-                  This campaign has reached its funding goal. Thank you to all {campaign.backers} backers
-                  who made this possible!
-                </Typography>
-              </Box>
-            </Paper>
-          </Box>
-        )}
-
-        {/* ═══════════════════════════════════════════════════
-            HERO SECTION
-        ═══════════════════════════════════════════════════ */}
-        <Box sx={{ mb: 3 }}>
-          <Box
-            sx={{
-              position: "relative",
-              borderRadius: "24px",
-              overflow: "hidden",
-              height: { xs: 240, md: 360 },
-            }}
-          >
+        {/* Hero Banner */}
+        <Box
+          sx={{
+            position: "relative",
+            borderRadius: "24px",
+            overflow: "hidden",
+            minHeight: { xs: 240, md: 320 },
+            display: "flex",
+            flexDirection: "column",
+            justifyContent: "flex-end",
+            background: `linear-gradient(135deg, ${FOREST_DEEP} 0%, ${tierCfg.color} 100%)`,
+            mb: 3,
+          }}
+        >
+          {campaign.imageUrl && (
             <Box
               component="img"
               src={campaign.imageUrl}
               alt={campaign.title}
               sx={{
+                position: "absolute",
+                inset: 0,
                 width: "100%",
                 height: "100%",
                 objectFit: "cover",
               }}
             />
-            {/* Gradient overlay */}
-            <Box
-              sx={{
-                position: "absolute",
-                inset: 0,
-                background:
-                  "linear-gradient(180deg, transparent 20%, rgba(0,0,0,0.7) 100%)",
-              }}
-            />
+          )}
+          <Box
+            sx={{
+              position: "absolute",
+              inset: 0,
+              background:
+                "linear-gradient(180deg, rgba(15,23,42,0.25) 0%, rgba(15,23,42,0.82) 100%)",
+            }}
+          />
 
-            {/* Badges */}
-            <Box
-              sx={{
-                position: "absolute",
-                top: 16,
-                left: 16,
-                display: "flex",
-                gap: 1,
-              }}
-            >
+          <Box sx={{ position: "relative", zIndex: 1, p: { xs: 2.5, md: 4 } }}>
+            <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", mb: 1.5 }}>
               <Chip
-                label={`${tierCfg.emoji} ${tierCfg.label}`}
-                sx={{
-                  bgcolor: alpha(tierCfg.color, 0.9),
-                  color: "#ffffff",
-                  fontWeight: 700,
-                  fontSize: "0.78rem",
-                  height: 30,
-                  
-                }}
+                label={tierCfg.label}
+                size="small"
+                sx={{ bgcolor: tierCfg.color, color: "#ffffff", fontWeight: 700 }}
               />
+              {campaign.originTag && (
+                <Chip
+                  label={campaign.originTag}
+                  size="small"
+                  sx={{ bgcolor: alpha("#0F172A", 0.7), color: "#ffffff", fontWeight: 600 }}
+                />
+              )}
               <Chip
-                label={campaign.source}
-                sx={{
-                  bgcolor: alpha("#000", 0.5),
-                  color: "#ffffff",
-                  fontWeight: 600,
-                  fontSize: "0.72rem",
-                  height: 28,
-                  
-                }}
+                label={statusCfg.label}
+                size="small"
+                sx={{ bgcolor: statusCfg.bg, color: statusCfg.color, fontWeight: 700 }}
               />
             </Box>
 
-            {/* NP Reward */}
-            <Chip
-              icon={<BoltIcon sx={{ fontSize: "14px !important", color: `${AMBER} !important` }} />}
-              label={`Earn ${campaign.nervePointsReward} NP`}
+            <Typography
+              variant="h4"
               sx={{
-                position: "absolute",
-                top: 16,
-                right: 16,
-                bgcolor: alpha("#000", 0.6),
                 color: "#ffffff",
-                fontWeight: 700,
-                fontSize: "0.72rem",
-                height: 28,
-                
-              }}
-            />
-
-            {/* Title overlay */}
-            <Box
-              sx={{
-                position: "absolute",
-                bottom: 0,
-                left: 0,
-                right: 0,
-                p: { xs: 2.5, md: 4 },
+                fontWeight: 900,
+                fontSize: { xs: "1.6rem", md: "2.2rem" },
+                lineHeight: 1.18,
+                maxWidth: "28ch",
+                mb: 0.8,
               }}
             >
+              {campaign.title}
+            </Typography>
+
+            {campaign.subtitle && (
               <Typography
-                variant="h4"
                 sx={{
-                  color: "#ffffff",
-                  fontWeight: 900,
-                  fontSize: { xs: "1.5rem", md: "2rem" },
-                  lineHeight: 1.2,
-                  textShadow: "0 2px 8px rgba(0,0,0,0.4)",
-                  maxWidth: 600,
+                  color: alpha("#ffffff", 0.9),
+                  fontSize: { xs: "0.92rem", md: "1.02rem" },
+                  maxWidth: "62ch",
+                  lineHeight: 1.55,
                 }}
               >
-                {campaign.title}
+                {campaign.subtitle}
               </Typography>
-            </Box>
+            )}
           </Box>
         </Box>
 
-        {/* ═══════════════════════════════════════════════════
-            TWO-COLUMN LAYOUT
-        ═══════════════════════════════════════════════════ */}
-        <Box
+        {/* Non-monetary Trust / Stats Strip */}
+        <Paper
+          elevation={0}
           sx={{
-            display: "grid",
-            gridTemplateColumns: { xs: "1fr", md: "1fr 360px" },
-            gap: 3,
+            bgcolor: "#ffffff",
+            borderRadius: "18px",
+            border: "1px solid rgba(15,23,42,0.08)",
+            p: { xs: 2, md: 2.5 },
+            mb: 3,
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 2,
           }}
         >
-          {/* ── LEFT COLUMN ─────────────────────────────── */}
-          <Box>
-            {/* Funding Progress Card */}
-            <Box sx={{ mb: 3 }}>
-              <Paper elevation={0} sx={{ ...glassCard, p: { xs: 2.5, md: 3.5 } }}>
-                {campaign.goalAmount != null && (
-                  <>
-                    <Box
-                      sx={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "baseline",
-                        mb: 1,
-                      }}
-                    >
-                      <Box>
-                        <Typography
-                          sx={{
-                            fontWeight: 900,
-                            fontSize: { xs: "1.5rem", md: "1.9rem" },
-                            color: isFunded ? GREEN : PINK,
-                            letterSpacing: "-0.02em",
-                          }}
-                        >
-                          {formatCurrency(campaign.raisedAmount ?? 0)}
-                        </Typography>
-                        <Typography
-                          sx={{
-                            fontSize: "0.82rem",
-                            color: "rgba(255, 255, 255, 0.7)",
-                            fontWeight: 500,
-                          }}
-                        >
-                          raised of {formatCurrency(campaign.goalAmount)} goal
-                        </Typography>
-                      </Box>
-                      <Typography
-                        sx={{
-                          fontWeight: 900,
-                          fontSize: "1.3rem",
-                          color: isFunded ? GREEN : PINK,
-                        }}
-                      >
-                        {Math.round(financialPct)}%
-                      </Typography>
-                    </Box>
-                    <LinearProgress
-                      variant="determinate"
-                      value={financialPct}
-                      sx={{
-                        height: 12,
-                        borderRadius: 6,
-                        mb: 2,
-                        bgcolor: alpha(isFunded ? GREEN : PINK, 0.1),
-                        "& .MuiLinearProgress-bar": {
-                          borderRadius: 6,
-                          background: isFunded
-                            ? `linear-gradient(90deg, ${GREEN}, #34d399)`
-                            : `linear-gradient(90deg, ${PINK}, ${PINK_DARK})`,
-                        },
-                      }}
-                    />
-                  </>
-                )}
-
-                {/* Stats row */}
-                <Box
-                  sx={{
-                    display: "flex",
-                    gap: { xs: 2, md: 4 },
-                    flexWrap: "wrap",
-                  }}
-                >
-                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.8 }}>
-                    <PeopleAltIcon sx={{ fontSize: 18, color: "text.disabled" }} />
-                    <Box>
-                      <Typography sx={{ fontWeight: 800, fontSize: "1rem", lineHeight: 1 }}>
-                        {campaign.backers}
-                      </Typography>
-                      <Typography sx={{ fontSize: "0.68rem", color: "rgba(255, 255, 255, 0.7)" }}>
-                        backers
-                      </Typography>
-                    </Box>
-                  </Box>
-                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.8 }}>
-                    <AccessTimeIcon
-                      sx={{
-                        fontSize: 18,
-                        color: daysLeft(campaign.deadline) === "Ended" ? "#dc2626" : "text.disabled",
-                      }}
-                    />
-                    <Box>
-                      <Typography
-                        sx={{
-                          fontWeight: 800,
-                          fontSize: "1rem",
-                          lineHeight: 1,
-                          color: daysLeft(campaign.deadline) === "Ended" ? "#dc2626" : "text.primary",
-                        }}
-                      >
-                        {daysLeft(campaign.deadline)}
-                      </Typography>
-                      <Typography sx={{ fontSize: "0.68rem", color: "rgba(255, 255, 255, 0.7)" }}>
-                        deadline
-                      </Typography>
-                    </Box>
-                  </Box>
-                  {campaign.volunteersNeeded != null && (
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 0.8 }}>
-                      <VolunteerActivismIcon sx={{ fontSize: 18, color: "text.disabled" }} />
-                      <Box>
-                        <Typography sx={{ fontWeight: 800, fontSize: "1rem", lineHeight: 1 }}>
-                          {campaign.volunteersJoined ?? 0}/{campaign.volunteersNeeded}
-                        </Typography>
-                        <Typography sx={{ fontSize: "0.68rem", color: "rgba(255, 255, 255, 0.7)" }}>
-                          volunteers
-                        </Typography>
-                      </Box>
-                    </Box>
-                  )}
-                </Box>
-
-                {/* Volunteer progress bar */}
-                {campaign.volunteersNeeded != null && (
-                  <Box sx={{ mt: 2 }}>
-                    <LinearProgress
-                      variant="determinate"
-                      value={volunteerPct}
-                      sx={{
-                        height: 6,
-                        borderRadius: 3,
-                        bgcolor: alpha("#6366f1", 0.08),
-                        "& .MuiLinearProgress-bar": {
-                          borderRadius: 3,
-                          background: "linear-gradient(90deg, #6366f1, #818cf8)",
-                        },
-                      }}
-                    />
-                  </Box>
-                )}
-              </Paper>
-            </Box>
-
-            {/* Description */}
-            <Box sx={{ mb: 3 }}>
-              <Paper elevation={0} sx={{ ...glassCard, p: { xs: 2.5, md: 3.5 } }}>
-                <Typography
-                  sx={{
-                    fontWeight: 800,
-                    fontSize: "1.05rem",
-                    mb: 1.5,
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 1,
-                  }}
-                >
-                  📝 About this Campaign
+          <Box sx={{ display: "flex", flexWrap: "wrap", gap: { xs: 2.5, md: 4 } }}>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+              <PeopleAltIcon sx={{ color: FOREST, fontSize: 20 }} />
+              <Box>
+                <Typography sx={{ fontWeight: 800, fontSize: "1.05rem", color: SLATE_INK, lineHeight: 1 }}>
+                  {Math.max(campaign.backerCount, campaign.totalPledges)}
                 </Typography>
-                <Typography
-                  sx={{
-                    color: "rgba(255, 255, 255, 0.7)",
-                    fontSize: "0.92rem",
-                    lineHeight: 1.7,
-                    mb: 2.5,
-                  }}
-                >
-                  {campaign.description}
+                <Typography sx={{ fontSize: "0.74rem", color: SLATE_SECONDARY }}>
+                  Supporters &amp; pledges
                 </Typography>
-
-                {/* Contribution types */}
-                <Typography
-                  sx={{
-                    fontWeight: 700,
-                    fontSize: "0.78rem",
-                    textTransform: "uppercase",
-                    letterSpacing: "0.06em",
-                    color: "rgba(255, 255, 255, 0.7)",
-                    mb: 1,
-                  }}
-                >
-                  Accepted Contributions
-                </Typography>
-                <Box sx={{ display: "flex", gap: 0.8, flexWrap: "wrap", mb: 2.5 }}>
-                  {campaign.contributionTypes.map((type) => {
-                    const cfg = CONTRIBUTION_ICONS[type];
-                    return (
-                      <Chip
-                        key={type}
-                        label={`${cfg.emoji} ${cfg.label}`}
-                        sx={{
-                          height: 32,
-                          fontWeight: 700,
-                          fontSize: "0.78rem",
-                          bgcolor: alpha(PINK, 0.06),
-                          color: "#ffffff",
-                          border: `1px solid ${alpha(PINK, 0.12)}`,
-                        }}
-                      />
-                    );
-                  })}
-                </Box>
-
-                {/* Tags */}
-                <Typography
-                  sx={{
-                    fontWeight: 700,
-                    fontSize: "0.78rem",
-                    textTransform: "uppercase",
-                    letterSpacing: "0.06em",
-                    color: "rgba(255, 255, 255, 0.7)",
-                    mb: 1,
-                  }}
-                >
-                  Tags
-                </Typography>
-                <Box sx={{ display: "flex", gap: 0.6, flexWrap: "wrap" }}>
-                  {campaign.tags.map((tag) => (
-                    <Chip
-                      key={tag}
-                      label={`#${tag}`}
-                      size="small"
-                      sx={{
-                        height: 26,
-                        fontWeight: 600,
-                        fontSize: "0.72rem",
-                        bgcolor: alpha("#000", 0.04),
-                        color: "rgba(255, 255, 255, 0.7)",
-                      }}
-                    />
-                  ))}
-                </Box>
-              </Paper>
-            </Box>
-          </Box>
-
-          {/* ── RIGHT COLUMN ────────────────────────────── */}
-          <Box>
-            {/* Fund CTA */}
-            <Box sx={{ mb: 3 }}>
-              {!isFunded ? (
-                <Button
-                  fullWidth
-                  variant="contained"
-                  onClick={() => setCheckoutOpen(true)}
-                  startIcon={<FavoriteIcon />}
-                  sx={{
-                    background: `linear-gradient(135deg, ${PINK} 0%, ${PINK_DARK} 60%, #7c3aed 100%)`,
-                    color: "#ffffff",
-                    fontWeight: 900,
-                    fontSize: "1.1rem",
-                    textTransform: "none",
-                    borderRadius: "16px",
-                    py: 2,
-                    boxShadow: `0 8px 32px ${alpha(PINK, 0.4)}`,
-                    "&:hover": {
-                      background: `linear-gradient(135deg, ${PINK_DARK} 0%, #a21caf 60%, #6d28d9 100%)`,
-                      boxShadow: `0 12px 40px ${alpha(PINK, 0.5)}`,
-                      transform: "translateY(-2px)",
-                    },
-                    transition: "all 0.3s ease",
-                  }}
-                >
-                  Fund This Campaign
-                </Button>
-              ) : (
-                <Paper
-                  elevation={0}
-                  sx={{
-                    ...glassCard,
-                    background: alpha(GREEN, 0.06),
-                    border: `1.5px solid ${alpha(GREEN, 0.2)}`,
-                    p: 2.5,
-                    textAlign: "center",
-                  }}
-                >
-                  <CheckCircleIcon sx={{ fontSize: 40, color: GREEN, mb: 1 }} />
-                  <Typography sx={{ fontWeight: 800, color: GREEN }}>
-                    Campaign Fully Funded
-                  </Typography>
-                </Paper>
-              )}
-            </Box>
-
-            {/* Share/Actions */}
-            <Box sx={{ mb: 3 }}>
-              <Box sx={{ display: "flex", gap: 1 }}>
-                <Button
-                  fullWidth
-                  startIcon={<ShareIcon />}
-                  sx={{
-                    textTransform: "none",
-                    fontWeight: 700,
-                    borderRadius: "14px",
-                    py: 1.2,
-                    border: `1.5px solid ${alpha("#000", 0.08)}`,
-                    color: "rgba(255, 255, 255, 0.7)",
-                    "&:hover": { bgcolor: alpha(PINK, 0.06) },
-                  }}
-                >
-                  Share
-                </Button>
               </Box>
             </Box>
 
-            {/* Organizer Card */}
-            <Box sx={{ mb: 3 }}>
-              <Paper elevation={0} sx={{ ...glassCard, p: 2.5 }}>
-                <Typography
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+              <MenuBookIcon sx={{ color: FOREST, fontSize: 20 }} />
+              <Box>
+                <Typography sx={{ fontWeight: 800, fontSize: "1.05rem", color: SLATE_INK, lineHeight: 1 }}>
+                  {campaign.chapters.length}
+                </Typography>
+                <Typography sx={{ fontSize: "0.74rem", color: SLATE_SECONDARY }}>
+                  {isBook ? "Chapters tracked" : "Milestones tracked"}
+                </Typography>
+              </Box>
+            </Box>
+
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+              <GroupsIcon sx={{ color: FOREST, fontSize: 20 }} />
+              <Box>
+                <Typography sx={{ fontWeight: 800, fontSize: "1.05rem", color: SLATE_INK, lineHeight: 1 }}>
+                  {activeTeam.length}
+                </Typography>
+                <Typography sx={{ fontSize: "0.74rem", color: SLATE_SECONDARY }}>
+                  Active desk
+                </Typography>
+              </Box>
+            </Box>
+          </Box>
+
+          {campaign.tractionMetric && (
+            <Chip
+              label={campaign.tractionMetric}
+              sx={{
+                bgcolor: FOREST_WASH,
+                color: FOREST_DEEP,
+                border: `1px solid ${FOREST_BORDER}`,
+                fontWeight: 700,
+                fontSize: "0.78rem",
+              }}
+            />
+          )}
+        </Paper>
+
+        {/* Two-Column Content */}
+        <Box
+          sx={{
+            display: "grid",
+            gridTemplateColumns: { xs: "1fr", md: "1fr 350px" },
+            gap: 3,
+            alignItems: "start",
+          }}
+        >
+          {/* LEFT COLUMN */}
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
+            {/* About */}
+            <Paper
+              elevation={0}
+              sx={{
+                bgcolor: "#ffffff",
+                borderRadius: "18px",
+                border: "1px solid rgba(15,23,42,0.08)",
+                p: { xs: 2.5, md: 3.5 },
+              }}
+            >
+              <Typography sx={{ fontWeight: 800, fontSize: "1.08rem", color: SLATE_INK, mb: 1.2 }}>
+                About this {tierCfg.label.toLowerCase()}
+              </Typography>
+              <Typography
+                sx={{
+                  color: SLATE_SECONDARY,
+                  fontSize: "0.94rem",
+                  lineHeight: 1.7,
+                  whiteSpace: "pre-line",
+                  maxWidth: "68ch",
+                  mb: 2.5,
+                }}
+              >
+                {campaign.description}
+              </Typography>
+
+              {campaign.lifecycleNote && (
+                <Box
                   sx={{
-                    fontWeight: 800,
-                    fontSize: "0.82rem",
-                    textTransform: "uppercase",
-                    letterSpacing: "0.06em",
-                    color: "rgba(255, 255, 255, 0.7)",
-                    mb: 1.5,
+                    p: 2,
+                    mb: 2.5,
+                    borderRadius: "12px",
+                    bgcolor: PAPER_GROUND,
+                    border: "1px solid rgba(15,23,42,0.08)",
                   }}
                 >
-                  Organizer
-                </Typography>
-                <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-                  <Avatar
+                  <Typography sx={{ fontWeight: 700, fontSize: "0.82rem", color: FOREST_DEEP, mb: 0.4 }}>
+                    Lifecycle &amp; next steps
+                  </Typography>
+                  <Typography sx={{ fontSize: "0.86rem", color: SLATE_SECONDARY, lineHeight: 1.6 }}>
+                    {campaign.lifecycleNote}
+                  </Typography>
+                </Box>
+              )}
+
+              <Typography sx={{ fontWeight: 700, fontSize: "0.8rem", color: SLATE_MUTED, mb: 1 }}>
+                Accepted support paths
+              </Typography>
+              <Box sx={{ display: "flex", gap: 0.8, flexWrap: "wrap" }}>
+                {campaign.contributionTypes.map((type) => (
+                  <Chip
+                    key={type}
+                    label={CONTRIBUTION_META[type]?.label || type}
+                    size="small"
                     sx={{
-                      width: 48,
-                      height: 48,
-                      bgcolor: alpha(tierCfg.color, 0.15),
-                      color: tierCfg.color,
-                      fontWeight: 800,
-                      fontSize: "0.95rem",
+                      bgcolor: FOREST_WASH,
+                      color: FOREST_DEEP,
+                      border: `1px solid ${FOREST_BORDER}`,
+                      fontWeight: 700,
+                      fontSize: "0.76rem",
                     }}
+                  />
+                ))}
+              </Box>
+            </Paper>
+
+            {/* Interactive Expandable Chapters / Milestones */}
+            <Paper
+              elevation={0}
+              sx={{
+                bgcolor: "#ffffff",
+                borderRadius: "18px",
+                border: "1px solid rgba(15,23,42,0.08)",
+                p: { xs: 2.5, md: 3.5 },
+              }}
+            >
+              <Typography sx={{ fontWeight: 800, fontSize: "1.08rem", color: SLATE_INK, mb: 0.5 }}>
+                {isBook ? "Chapter progress ledger" : "Milestone progress"}
+              </Typography>
+              <Typography sx={{ fontSize: "0.84rem", color: SLATE_SECONDARY, mb: 2.5 }}>
+                Tap any row to view the central question and spoiler-free progress.
+              </Typography>
+
+              {campaign.chapters.length === 0 ? (
+                <Typography sx={{ fontSize: "0.88rem", color: SLATE_MUTED }}>
+                  No {isBook ? "chapters" : "milestones"} published yet.
+                </Typography>
+              ) : (
+                <Box sx={{ display: "flex", flexDirection: "column", gap: 1.2 }}>
+                  {campaign.chapters.map((ch) => {
+                    const isOpen = expandedChapter === ch.number;
+                    return (
+                      <Box
+                        key={`${ch.number}-${ch.title}`}
+                        sx={{
+                          borderRadius: "14px",
+                          border: isOpen
+                            ? `1.5px solid ${FOREST}`
+                            : "1px solid rgba(15,23,42,0.1)",
+                          bgcolor: isOpen ? PAPER_GROUND : "#ffffff",
+                          overflow: "hidden",
+                        }}
+                      >
+                        <Box
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => setExpandedChapter(isOpen ? null : ch.number)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              setExpandedChapter(isOpen ? null : ch.number);
+                            }
+                          }}
+                          sx={{
+                            p: 2,
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 1.5,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, minWidth: 0 }}>
+                            <Box
+                              sx={{
+                                width: 32,
+                                height: 32,
+                                borderRadius: "10px",
+                                bgcolor: isOpen ? FOREST : FOREST_WASH,
+                                color: isOpen ? "#ffffff" : FOREST_DEEP,
+                                fontWeight: 800,
+                                fontSize: "0.82rem",
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                flexShrink: 0,
+                              }}
+                            >
+                              {ch.number}
+                            </Box>
+                            <Typography
+                              sx={{
+                                fontWeight: 700,
+                                fontSize: "0.94rem",
+                                color: SLATE_INK,
+                              }}
+                            >
+                              {ch.title}
+                            </Typography>
+                          </Box>
+
+                          <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexShrink: 0 }}>
+                            <Chip
+                              label={ch.stageLabel || "In Research"}
+                              size="small"
+                              sx={{
+                                height: 24,
+                                fontWeight: 700,
+                                fontSize: "0.7rem",
+                                bgcolor: OCHRE_BG,
+                                color: OCHRE_TEXT,
+                              }}
+                            />
+                            {isOpen ? (
+                              <ExpandLessIcon sx={{ color: SLATE_SECONDARY }} />
+                            ) : (
+                              <ExpandMoreIcon sx={{ color: SLATE_SECONDARY }} />
+                            )}
+                          </Box>
+                        </Box>
+
+                        <Collapse in={isOpen}>
+                          <Box
+                            sx={{
+                              px: 2.5,
+                              pb: 2.5,
+                              pt: 0.5,
+                              borderTop: "1px solid rgba(15,23,42,0.06)",
+                            }}
+                          >
+                            {ch.question && (
+                              <Box sx={{ mb: 1.5, mt: 1 }}>
+                                <Typography sx={{ fontSize: "0.75rem", fontWeight: 700, color: SLATE_MUTED }}>
+                                  Central question
+                                </Typography>
+                                <Typography sx={{ fontSize: "0.9rem", fontWeight: 600, color: SLATE_INK, mt: 0.3 }}>
+                                  {ch.question}
+                                </Typography>
+                              </Box>
+                            )}
+
+                            {ch.componentsSummary && (
+                              <Typography sx={{ fontSize: "0.86rem", color: SLATE_SECONDARY, lineHeight: 1.6, mb: 1.5 }}>
+                                {ch.componentsSummary}
+                              </Typography>
+                            )}
+
+                            <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+                              {ch.completedComponents !== undefined && ch.totalComponents !== undefined && (
+                                <Chip
+                                  size="small"
+                                  label={`${ch.completedComponents}/${ch.totalComponents} parts ready`}
+                                  sx={{
+                                    bgcolor: FOREST_WASH,
+                                    color: FOREST_DEEP,
+                                    fontWeight: 700,
+                                    fontSize: "0.72rem",
+                                  }}
+                                />
+                              )}
+                              {ch.sourcesCount !== undefined && (
+                                <Chip
+                                  size="small"
+                                  label={`${ch.sourcesCount} sources`}
+                                  sx={{
+                                    bgcolor: "#ffffff",
+                                    border: "1px solid rgba(15,23,42,0.12)",
+                                    color: SLATE_SECONDARY,
+                                    fontWeight: 600,
+                                    fontSize: "0.72rem",
+                                  }}
+                                />
+                              )}
+                              {ch.regionsCount !== undefined && (
+                                <Chip
+                                  size="small"
+                                  label={`${ch.regionsCount} regions`}
+                                  sx={{
+                                    bgcolor: "#ffffff",
+                                    border: "1px solid rgba(15,23,42,0.12)",
+                                    color: SLATE_SECONDARY,
+                                    fontWeight: 600,
+                                    fontSize: "0.72rem",
+                                  }}
+                                />
+                              )}
+                            </Box>
+                          </Box>
+                        </Collapse>
+                      </Box>
+                    );
+                  })}
+                </Box>
+              )}
+            </Paper>
+
+            {/* ADMIN-ONLY INCOMING PLEDGES LEDGER */}
+            {isAdmin && (
+              <Paper
+                elevation={0}
+                sx={{
+                  bgcolor: "#ffffff",
+                  borderRadius: "18px",
+                  border: `1.5px solid ${FOREST_BORDER}`,
+                  p: { xs: 2.5, md: 3.5 },
+                }}
+              >
+                <Box
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 1.5,
+                    mb: 2,
+                  }}
+                >
+                  <Box>
+                    <Typography sx={{ fontWeight: 800, fontSize: "1.05rem", color: SLATE_INK }}>
+                      Admin: Incoming pledges ({adminPledges.length})
+                    </Typography>
+                    <Typography sx={{ fontSize: "0.82rem", color: SLATE_SECONDARY }}>
+                      Verify genuine pledges (and optionally award NP to linked Society members) or archive spam.
+                    </Typography>
+                  </Box>
+                  <Button
+                    size="small"
+                    onClick={() => loadCampaignPledges(campaign.id)}
+                    disabled={adminPledgesLoading}
+                    sx={{ textTransform: "none", fontWeight: 700, color: FOREST }}
                   >
-                    {getInitials(campaign.organizer)}
+                    Refresh
+                  </Button>
+                </Box>
+
+                {adminPledgesError && (
+                  <Alert severity="error" sx={{ mb: 2, borderRadius: "12px" }}>
+                    {adminPledgesError}
+                  </Alert>
+                )}
+
+                {adminPledgesLoading ? (
+                  <Box sx={{ py: 3, textAlign: "center" }}>
+                    <CircularProgress size={24} sx={{ color: FOREST }} />
+                  </Box>
+                ) : adminPledges.length === 0 ? (
+                  <Typography sx={{ fontSize: "0.88rem", color: SLATE_MUTED }}>
+                    No incoming pledges yet for this record.
+                  </Typography>
+                ) : (
+                  <Box sx={{ display: "flex", flexDirection: "column", gap: 1.8 }}>
+                    {adminPledges.map((pledge) => {
+                      const isBusy = busyPledgeId === pledge.id;
+                      return (
+                        <Box
+                          key={pledge.id}
+                          sx={{
+                            p: 2,
+                            borderRadius: "14px",
+                            bgcolor: PAPER_GROUND,
+                            border: "1px solid rgba(15,23,42,0.08)",
+                          }}
+                        >
+                          <Box
+                            sx={{
+                              display: "flex",
+                              flexWrap: "wrap",
+                              justifyContent: "space-between",
+                              gap: 1,
+                              mb: 0.8,
+                            }}
+                          >
+                            <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                              <Typography sx={{ fontWeight: 800, fontSize: "0.92rem", color: SLATE_INK }}>
+                                {pledge.contributorName}
+                              </Typography>
+                              <Chip
+                                label={CONTRIBUTION_META[pledge.contributionType]?.label || pledge.contributionType}
+                                size="small"
+                                sx={{ height: 22, fontSize: "0.7rem", fontWeight: 700, bgcolor: FOREST_WASH, color: FOREST_DEEP }}
+                              />
+                              <Chip
+                                label={pledge.status}
+                                size="small"
+                                sx={{
+                                  height: 22,
+                                  fontSize: "0.7rem",
+                                  fontWeight: 700,
+                                  bgcolor: pledge.status === "verified" ? FOREST_WASH : OCHRE_BG,
+                                  color: pledge.status === "verified" ? FOREST_DEEP : OCHRE_TEXT,
+                                }}
+                              />
+                            </Box>
+                            <Typography sx={{ fontSize: "0.74rem", color: SLATE_MUTED }}>
+                              {new Date(pledge.createdAt).toLocaleDateString()}
+                            </Typography>
+                          </Box>
+
+                          <Typography sx={{ fontSize: "0.8rem", color: SLATE_SECONDARY, mb: 0.8 }}>
+                            {pledge.contributorEmail}
+                            {pledge.contributorPhone ? ` | ${pledge.contributorPhone}` : ""}
+                            {pledge.contributionType === "copies"
+                              ? ` | ${pledge.copiesCount ?? 1} copies (${pledge.recipientGroup || "Personal copy"})`
+                              : ""}
+                          </Typography>
+
+                          <Typography sx={{ fontSize: "0.86rem", color: SLATE_INK, mb: 1.5 }}>
+                            {pledge.details}
+                          </Typography>
+
+                          <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 1 }}>
+                            <Typography sx={{ fontSize: "0.75rem", color: SLATE_MUTED }}>
+                              {pledge.isPublicCreditOk ? "Public credit OK" : "Private pledge"}
+                              {pledge.npAwarded > 0 ? ` | +${pledge.npAwarded} NP awarded` : ""}
+                            </Typography>
+
+                            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                              {pledge.status !== "verified" && pledge.userId && pledge.npAwarded === 0 && (
+                                <TextField
+                                  size="small"
+                                  type="number"
+                                  label="NP"
+                                  value={npMap[pledge.id] ?? "50"}
+                                  onChange={(e) =>
+                                    setNpMap((prev) => ({ ...prev, [pledge.id]: e.target.value }))
+                                  }
+                                  sx={{ width: 88 }}
+                                />
+                              )}
+                              {pledge.status !== "verified" && (
+                                <Button
+                                  size="small"
+                                  variant="contained"
+                                  disabled={isBusy}
+                                  startIcon={<VerifiedOutlinedIcon fontSize="small" />}
+                                  onClick={() => handleAdminUpdatePledge(pledge, "verified")}
+                                  sx={{
+                                    bgcolor: FOREST,
+                                    textTransform: "none",
+                                    fontWeight: 700,
+                                    borderRadius: "9px",
+                                    "&:hover": { bgcolor: FOREST_DEEP },
+                                  }}
+                                >
+                                  Verify
+                                </Button>
+                              )}
+                              {pledge.status !== "archived" && (
+                                <Button
+                                  size="small"
+                                  variant="outlined"
+                                  disabled={isBusy}
+                                  startIcon={<ArchiveOutlinedIcon fontSize="small" />}
+                                  onClick={() => handleAdminUpdatePledge(pledge, "archived")}
+                                  sx={{
+                                    borderColor: "rgba(15,23,42,0.18)",
+                                    color: SLATE_SECONDARY,
+                                    textTransform: "none",
+                                    fontWeight: 700,
+                                    borderRadius: "9px",
+                                  }}
+                                >
+                                  Archive
+                                </Button>
+                              )}
+                            </Box>
+                          </Box>
+                        </Box>
+                      );
+                    })}
+                  </Box>
+                )}
+              </Paper>
+            )}
+          </Box>
+
+          {/* RIGHT COLUMN */}
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
+            {/* Action Card */}
+            <Paper
+              elevation={0}
+              sx={{
+                bgcolor: "#ffffff",
+                borderRadius: "18px",
+                border: "1px solid rgba(15,23,42,0.08)",
+                p: 2.5,
+              }}
+            >
+              <Typography sx={{ fontWeight: 800, fontSize: "1rem", color: SLATE_INK, mb: 0.6 }}>
+                Back this {tierCfg.label.toLowerCase()}
+              </Typography>
+              <Typography sx={{ fontSize: "0.84rem", color: SLATE_SECONDARY, mb: 2, lineHeight: 1.55 }}>
+                Reserve copies, volunteer research skills, share primary data, or connect us with a story lead.
+              </Typography>
+
+              <Button
+                fullWidth
+                variant="contained"
+                startIcon={<VolunteerActivismIcon />}
+                onClick={() => {
+                  setModalKey((k) => k + 1);
+                  setModalOpen(true);
+                }}
+                sx={{
+                  bgcolor: FOREST,
+                  color: "#ffffff",
+                  fontWeight: 800,
+                  fontSize: "0.94rem",
+                  textTransform: "none",
+                  borderRadius: "12px",
+                  py: 1.35,
+                  mb: 1.2,
+                  "&:hover": { bgcolor: FOREST_DEEP },
+                }}
+              >
+                Contribute / Reserve Copies
+              </Button>
+
+              <Button
+                fullWidth
+                variant="outlined"
+                startIcon={<ShareIcon />}
+                onClick={handleShare}
+                sx={{
+                  borderColor: "rgba(15,23,42,0.16)",
+                  color: SLATE_INK,
+                  fontWeight: 700,
+                  textTransform: "none",
+                  borderRadius: "12px",
+                  py: 1,
+                }}
+              >
+                {copiedLink ? "Link copied" : "Copy link"}
+              </Button>
+            </Paper>
+
+            {/* Working On This — Active Team & Alumni */}
+            <Paper
+              elevation={0}
+              sx={{
+                bgcolor: "#ffffff",
+                borderRadius: "18px",
+                border: "1px solid rgba(15,23,42,0.08)",
+                p: 2.5,
+              }}
+            >
+              <Typography sx={{ fontWeight: 800, fontSize: "0.98rem", color: SLATE_INK, mb: 1.5 }}>
+                Working on this ({activeTeam.length})
+              </Typography>
+
+              {activeTeam.length === 0 ? (
+                <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+                  <Avatar sx={{ bgcolor: FOREST_WASH, color: FOREST_DEEP, fontWeight: 800 }}>
+                    {getInitials(campaign.organizerName)}
                   </Avatar>
                   <Box>
-                    <Typography
-                      sx={{
-                        fontWeight: 800,
-                        fontSize: "0.95rem",
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 0.5,
-                      }}
-                    >
-                      {campaign.organizer}
-                      <VerifiedIcon sx={{ fontSize: 16, color: tierCfg.color }} />
+                    <Typography sx={{ fontWeight: 700, fontSize: "0.9rem", color: SLATE_INK, display: "flex", alignItems: "center", gap: 0.5 }}>
+                      {campaign.organizerName}
+                      <VerifiedIcon sx={{ fontSize: 15, color: FOREST }} />
                     </Typography>
-                    <Typography
-                      sx={{ fontSize: "0.75rem", color: "rgba(255, 255, 255, 0.7)" }}
-                    >
-                      {campaign.source}
+                    <Typography sx={{ fontSize: "0.78rem", color: SLATE_SECONDARY }}>
+                      Lead Desk
                     </Typography>
                   </Box>
                 </Box>
-              </Paper>
-            </Box>
-
-            {/* Top Backers */}
-            <Box>
-              <Paper elevation={0} sx={{ ...glassCard, p: 2.5 }}>
-                <Typography
-                  sx={{
-                    fontWeight: 800,
-                    fontSize: "0.82rem",
-                    textTransform: "uppercase",
-                    letterSpacing: "0.06em",
-                    color: "rgba(255, 255, 255, 0.7)",
-                    mb: 2,
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 0.8,
-                  }}
-                >
-                  <EmojiEventsIcon sx={{ fontSize: 18, color: AMBER }} />
-                  Top Backers
-                </Typography>
+              ) : (
                 <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-                  {MOCK_BACKERS.slice(0, 6).map((backer, idx) => (
-                    <Box
-                      key={backer.name}
-                      sx={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 1.5,
-                      }}
-                    >
-                      {/* Rank number */}
-                      <Typography
-                        sx={{
-                          fontWeight: 900,
-                          fontSize: "0.78rem",
-                          color: idx < 3 ? AMBER : "text.disabled",
-                          width: 20,
-                          textAlign: "center",
-                        }}
-                      >
-                        {idx + 1}
-                      </Typography>
+                  {activeTeam.map((member) => (
+                    <Box key={`${member.name}-${member.role}`} sx={{ display: "flex", alignItems: "flex-start", gap: 1.4 }}>
                       <Avatar
+                        src={member.avatarUrl || undefined}
                         sx={{
-                          width: 36,
-                          height: 36,
-                          bgcolor: alpha(PINK, 0.1),
-                          color: PINK,
-                          fontSize: "0.72rem",
-                          fontWeight: 700,
+                          width: 38,
+                          height: 38,
+                          bgcolor: FOREST_WASH,
+                          color: FOREST_DEEP,
+                          fontWeight: 800,
+                          fontSize: "0.78rem",
+                          border: `1px solid ${FOREST_BORDER}`,
                         }}
                       >
-                        {getInitials(backer.name)}
+                        {getInitials(member.name)}
                       </Avatar>
-                      <Box sx={{ flex: 1, minWidth: 0 }}>
-                        <Typography
-                          sx={{
-                            fontWeight: 700,
-                            fontSize: "0.82rem",
-                            whiteSpace: "nowrap",
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                          }}
-                        >
-                          {backer.name}
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography sx={{ fontWeight: 700, fontSize: "0.88rem", color: SLATE_INK }}>
+                          {member.name}
                         </Typography>
-                        <Typography
-                          sx={{ fontSize: "0.68rem", color: "rgba(255, 255, 255, 0.7)" }}
-                        >
-                          {formatCurrency(backer.amount)}
+                        <Typography sx={{ fontSize: "0.78rem", color: SLATE_SECONDARY }}>
+                          {member.role}
                         </Typography>
+                        {member.scope && (
+                          <Typography sx={{ fontSize: "0.74rem", color: SLATE_MUTED, mt: 0.2 }}>
+                            {member.scope}
+                          </Typography>
+                        )}
                       </Box>
-                      {idx < 3 && (
-                        <Chip
-                          label={idx === 0 ? "🥇" : idx === 1 ? "🥈" : "🥉"}
-                          size="small"
-                          sx={{
-                            height: 24,
-                            bgcolor: alpha(AMBER, 0.08),
-                            fontSize: "0.8rem",
-                          }}
-                        />
-                      )}
                     </Box>
                   ))}
                 </Box>
-              </Paper>
-            </Box>
+              )}
+
+              {alumniTeam.length > 0 && (
+                <>
+                  <Divider sx={{ my: 2 }} />
+                  <Typography sx={{ fontWeight: 800, fontSize: "0.86rem", color: SLATE_SECONDARY, mb: 1.2 }}>
+                    Sprint alumni ({alumniTeam.length})
+                  </Typography>
+                  <Box sx={{ display: "flex", flexDirection: "column", gap: 1.2 }}>
+                    {alumniTeam.map((member) => (
+                      <Box key={`alumni-${member.name}`} sx={{ display: "flex", alignItems: "center", gap: 1.2 }}>
+                        <Avatar
+                          src={member.avatarUrl || undefined}
+                          sx={{ width: 30, height: 30, bgcolor: "#F1F5F9", color: SLATE_SECONDARY, fontSize: "0.72rem", fontWeight: 700 }}
+                        >
+                          {getInitials(member.name)}
+                        </Avatar>
+                        <Box>
+                          <Typography sx={{ fontWeight: 700, fontSize: "0.82rem", color: SLATE_INK }}>
+                            {member.name}
+                          </Typography>
+                          <Typography sx={{ fontSize: "0.74rem", color: SLATE_MUTED }}>
+                            {member.role}
+                          </Typography>
+                        </Box>
+                      </Box>
+                    ))}
+                  </Box>
+                </>
+              )}
+            </Paper>
+
+            {/* Verified Public Supporters Roll */}
+            <Paper
+              elevation={0}
+              sx={{
+                bgcolor: "#ffffff",
+                borderRadius: "18px",
+                border: "1px solid rgba(15,23,42,0.08)",
+                p: 2.5,
+              }}
+            >
+              <Typography sx={{ fontWeight: 800, fontSize: "0.98rem", color: SLATE_INK, mb: 1.5 }}>
+                Verified supporters ({campaign.publicSupporters.length})
+              </Typography>
+
+              {campaign.publicSupporters.length === 0 ? (
+                <Typography sx={{ fontSize: "0.84rem", color: SLATE_SECONDARY, lineHeight: 1.55 }}>
+                  Verified supporters who opt in to public credit will be listed here. Be one of the first to pledge.
+                </Typography>
+              ) : (
+                <Box sx={{ display: "flex", flexDirection: "column", gap: 1.4 }}>
+                  {campaign.publicSupporters.map((supporter) => (
+                    <Box
+                      key={supporter.id}
+                      sx={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 1.2,
+                      }}
+                    >
+                      <Box sx={{ display: "flex", alignItems: "center", gap: 1.2, minWidth: 0 }}>
+                        <Avatar
+                          sx={{
+                            width: 34,
+                            height: 34,
+                            bgcolor: FOREST_WASH,
+                            color: FOREST_DEEP,
+                            fontSize: "0.72rem",
+                            fontWeight: 800,
+                          }}
+                        >
+                          {getInitials(supporter.name)}
+                        </Avatar>
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography
+                            sx={{
+                              fontWeight: 700,
+                              fontSize: "0.84rem",
+                              color: SLATE_INK,
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                            }}
+                          >
+                            {supporter.name}
+                          </Typography>
+                          <Typography sx={{ fontSize: "0.74rem", color: SLATE_MUTED }}>
+                            {supporter.contributionType === "copies"
+                              ? `${supporter.copiesCount ?? 1} ${(supporter.copiesCount ?? 1) === 1 ? "copy" : "copies"}${supporter.recipientGroup ? ` — ${supporter.recipientGroup}` : ""}`
+                              : CONTRIBUTION_META[supporter.contributionType]?.label || supporter.contributionType}
+                          </Typography>
+                        </Box>
+                      </Box>
+                    </Box>
+                  ))}
+                </Box>
+              )}
+            </Paper>
           </Box>
         </Box>
       </Box>
 
-      {/* Checkout Modal */}
-      <CheckoutModal
-        open={checkoutOpen}
-        onClose={() => setCheckoutOpen(false)}
+      {/* Contribute / Reserve Copies Modal */}
+      <SupportContributionModal
+        key={modalKey}
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
         campaign={campaign}
+        defaultName={defaultMemberName}
+        defaultEmail={user?.email ?? ""}
+        userId={profile?.uid ?? user?.uid ?? null}
+        onSubmitted={() => {
+          refreshRecord();
+          if (isAdmin) {
+            loadCampaignPledges(campaign.id);
+          }
+        }}
       />
-    </>
+    </Paper>
   );
 }

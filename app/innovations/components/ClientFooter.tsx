@@ -22,9 +22,12 @@ export default function ClientFooter({ tenantName, tenantDomain, orgDomain, soci
   const theme = useTheme();
   const [snackbarOpen, setSnackbarOpen] = useState(false);
 
+  const isEnergyTenant = tenantName.toLowerCase().includes('energy');
+
   const isActive = (path: string) => {
     if (path === '/' && pathname === '/') return true;
     if (path.startsWith('/challenges') && pathname.startsWith('/challenges')) return true;
+    if (path === '/projects' && (pathname.startsWith('/projects') || pathname.startsWith('/books'))) return true;
     return false;
   };
 
@@ -38,7 +41,7 @@ export default function ClientFooter({ tenantName, tenantDomain, orgDomain, soci
 
   const navLinks = [
     { label: 'Challenges', path: '/challenges' },
-    { label: 'Projects', path: '/projects' },
+    { label: isEnergyTenant ? 'Projects' : 'Books & Projects', path: '/projects' },
     { label: 'Insights', path: '/learn' },
     { label: 'Our Team', path: '/team' },
   ];

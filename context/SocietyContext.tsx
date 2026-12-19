@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { auth } from '@/lib/firebase/client';
-import { useRouter, useSearchParams, usePathname } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { User } from 'firebase/auth';
 
 // ============================================================
@@ -63,6 +63,8 @@ export interface Organization {
   department?: string;
   role: 'admin' | 'trader' | 'content-creator' | 'viewer' | 'editor' | string;
   verified?: boolean;
+  rank?: number;
+  isPlatformOwner?: boolean;
   logoUrl?: string;
   website?: string;
 }
@@ -237,7 +239,6 @@ export function SocietyProvider({ children }: { children: React.ReactNode }) {
   
   const router = useRouter();
   const searchParams = useSearchParams();
-  const pathname = usePathname();
 
   // Auto-close updates drawer is handled by the authenticated layout directly to allow phantom redirects
 
@@ -267,14 +268,18 @@ export function SocietyProvider({ children }: { children: React.ReactNode }) {
           if (response.ok) {
             const data = await response.json();
             
-            // -------------------------------------------------------------------
-            // THE ADMIN HACK:
-            // Check if any Firebase provider is explicitly 'password'
-            // -------------------------------------------------------------------
-            const isSuperAdmin = firebaseUser.providerData.some(p => p.providerId === 'password');
-
             // Map Prisma User to SocietyProfile
             const prismaUser = data.user;
+            const hasPlatformOwnerOrg = Array.isArray(prismaUser.organizationMembers)
+              && prismaUser.organizationMembers.some(
+                (m: { organization?: { isPlatformOwner?: boolean } }) =>
+                  Boolean(m?.organization?.isPlatformOwner),
+              );
+            const isSuperAdmin =
+              firebaseUser.providerData.some((p) => p.providerId === 'password') ||
+              prismaUser.role === 'admin' ||
+              prismaUser.role === 'super_admin' ||
+              hasPlatformOwnerOrg;
             const mappedProfile: SocietyProfile = {
               uid: prismaUser.id,
               username: prismaUser.username,

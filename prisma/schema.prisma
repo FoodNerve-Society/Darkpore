@@ -236,19 +236,29 @@ model JobApplication {
 }
 
 model Campaign {
-  id             String   @id @default(cuid())
-  tier           String // 'initiative' | 'innovation' | 'venture'
-  title          String
-  description    String
-  imageUrl       String?
-  goalAmount     Float
-  raisedAmount   Float    @default(0)
-  backerCount    Int      @default(0)
-  deadline       DateTime
-  status         String   @default("funding") // 'funding' | 'active_deployment' | 'completed'
-  originTag      String?
-  tractionMetric String?
-  createdAt      DateTime @default(now())
+  id                    String   @id @default(cuid())
+  slug                  String?  @unique
+  tier                  String // 'book' | 'initiative' | 'innovation' | 'venture'
+  title                 String
+  subtitle              String?
+  description           String
+  imageUrl              String?
+  goalAmount            Float    @default(0)
+  raisedAmount          Float    @default(0)
+  backerCount           Int      @default(0)
+  deadline              DateTime
+  status                String   @default("active_deployment") // 'funding' | 'active_deployment' | 'completed'
+  isFeatured            Boolean  @default(false)
+  originTag             String?
+  tractionMetric        String?
+  category              String?
+  subcategory           String?
+  contributionTypesJson String   @default("[\"copies\",\"time\",\"data\",\"intro\"]")
+  teamJson              String   @default("[]")
+  chaptersJson          String   @default("[]")
+  lifecycleNote         String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @default(now()) @updatedAt
 
   // Relations
   organizerId String
@@ -259,6 +269,32 @@ model Campaign {
 
   initiativeId String?          @unique
   pitch        InitiativePitch? @relation(fields: [initiativeId], references: [id], onDelete: SetNull)
+
+  contributions CampaignContribution[]
+
+  @@index([tier, status])
+  @@index([isFeatured, status])
+}
+
+model CampaignContribution {
+  id               String   @id @default(cuid())
+  campaignId       String
+  campaign         Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  userId           String?
+  contributionType String // 'copies' | 'time' | 'data' | 'intro' | 'land' | 'equipment'
+  contributorName  String
+  contributorEmail String
+  contributorPhone String   @default("")
+  copiesCount      Int?
+  recipientGroup   String?
+  details          String
+  isPublicCreditOk Boolean  @default(true)
+  status           String   @default("pending") // 'pending' | 'verified' | 'archived'
+  npAwarded        Int      @default(0)
+  createdAt        DateTime @default(now())
+
+  @@index([campaignId, status])
+  @@index([contributorEmail])
 }
 
 model MarketPrice {

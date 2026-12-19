@@ -210,8 +210,8 @@ export default function ShowcaseCarousel({ projects }: { projects: any[] }) {
                     <PremiumChip 
                       variant="filled" 
                       glow={true}
-                      baseColor={project.type === 'Venture' ? '#ff4444' : project.type === 'Innovation' ? '#2196f3' : '#1b5e20'}
-                      label={(project.type || 'Deployment').toUpperCase()} 
+                      baseColor={project.type === 'Venture' ? '#ff4444' : project.type === 'Innovation' ? '#2196f3' : project.type === 'Book' ? '#064e3b' : '#1b5e20'}
+                      label={(project.type || 'Project').toUpperCase()} 
                       size="small" 
                       sx={{ letterSpacing: 1, fontSize: '0.65rem' }} 
                     />
@@ -269,7 +269,7 @@ export default function ShowcaseCarousel({ projects }: { projects: any[] }) {
                       transition: 'all 0.3s ease',
                       '&:hover': { bgcolor: 'rgba(255,255,255,0.8)' }
                     }}>
-                      VIEW LIVE DASHBOARD <ArrowForwardIcon sx={{ fontSize: 18 }} />
+                      {project.type === 'Book' ? 'Explore Book' : 'View Project'} <ArrowForwardIcon sx={{ fontSize: 18 }} />
                     </Box>
                   </Box>
                   
@@ -316,11 +316,11 @@ export default function ShowcaseCarousel({ projects }: { projects: any[] }) {
               <Box sx={{ p: 3, borderRadius: '50%', bgcolor: 'rgba(255,255,255,0.1)', mb: 3 }}>
                 <ArrowForwardIcon sx={{ fontSize: 40, color: 'white' }} />
               </Box>
-              <Typography variant="h4" sx={{ fontWeight: 800, color: 'white', mb: 1 }}>
-                Tap to see all
+              <Typography variant="h4" sx={{ fontWeight: 800, color: 'white', mb: 1, textAlign: 'center', px: 2 }}>
+                Books &amp; Projects
               </Typography>
-              <Typography variant="body1" sx={{ color: 'rgba(255,255,255,0.5)', fontWeight: 600 }}>
-                Explore the complete deployment portfolio
+              <Typography variant="body1" sx={{ color: 'rgba(255,255,255,0.6)', fontWeight: 500, textAlign: 'center', px: 3 }}>
+                Explore FoodNerve books, initiatives, innovations, and ventures
               </Typography>
             </Box>
           </Link>

@@ -1,6 +1,10 @@
 "use server";
 
 import { prisma } from '@/lib/db/client';
+import type {
+  ChapterOrMilestoneEntry,
+  TeamMemberEntry,
+} from '@/lib/actions/booksAndProjects';
 
 export type TradeCategory = 'group-buy' | 'flash-sale' | 'swap' | 'need' | 'jobs';
 
@@ -102,27 +106,36 @@ export interface LearnContent {
   articleBlocks?: any[];
 }
 
-export type CampaignTier = 'initiative' | 'innovation' | 'industry';
+export type CampaignTier = 'book' | 'initiative' | 'innovation' | 'venture';
 export type CampaignSource = 'foodnerve.org' | 'foodnerve.com' | 'darkpore.com';
-export type ContributionType = 'money' | 'time' | 'land' | 'data' | 'equipment';
+export type ContributionType = 'copies' | 'time' | 'data' | 'intro' | 'land' | 'equipment';
+export type CampaignStatus = 'funding' | 'active_deployment' | 'completed';
 
 export interface SupportCampaign {
   id: string;
+  slug: string;
   tier: CampaignTier;
   source: CampaignSource;
   title: string;
+  subtitle: string | null;
   description: string;
-  goalAmount?: number;
-  raisedAmount?: number;
   contributionTypes: ContributionType[];
   backers: number;
-  volunteersNeeded?: number;
-  volunteersJoined?: number;
+  verifiedSupportersCount: number;
+  totalPledges: number;
   nervePointsReward: number;
   deadline: string;
   imageUrl: string;
   organizer: string;
-  status: 'active' | 'funded' | 'completed';
+  status: CampaignStatus;
+  isFeatured: boolean;
+  originTag: string | null;
+  tractionMetric: string | null;
+  category: string | null;
+  subcategory: string | null;
+  team: TeamMemberEntry[];
+  chapters: ChapterOrMilestoneEntry[];
+  lifecycleNote: string | null;
   tags: string[];
   wahaalaCategories?: string[];
 }
@@ -266,13 +279,13 @@ export async function getLearnContent(options?: { swimlane?: LearnSwimlane; limi
     };
     
     let tags = [];
-    try { tags = JSON.parse(r.bottleneckTags || '[]'); } catch (e) {}
+    try { tags = JSON.parse(r.bottleneckTags || '[]'); } catch {}
     if (tags.length === 0 && r.category) {
       tags.push(r.category);
     }
 
     let collaborators = [];
-    try { collaborators = JSON.parse(r.collaborators || '[]'); } catch (e) {}
+    try { collaborators = JSON.parse(r.collaborators || '[]'); } catch {}
 
     const rawScheduled = r.livestream?.scheduledFor || r.targetDate || r.createdAt;
     const scheduledAt = rawScheduled ? new Date(rawScheduled).toISOString() : undefined;
@@ -307,7 +320,7 @@ export async function getLearnContent(options?: { swimlane?: LearnSwimlane; limi
       thumbnailUrl: r.thumbnailUrl || '',
       articleBlocks: (r.article?.blocks || []).map((b: any) => {
         let parsedContent = {};
-        try { parsedContent = typeof b.content === 'string' ? JSON.parse(b.content) : b.content; } catch(e) {}
+        try { parsedContent = typeof b.content === 'string' ? JSON.parse(b.content) : b.content; } catch {}
         return { 
           ...b, 
           content: parsedContent,
@@ -318,37 +331,111 @@ export async function getLearnContent(options?: { swimlane?: LearnSwimlane; limi
   })));
 }
 
-export async function getCampaigns(options?: { tier?: CampaignTier; status?: string; limit?: number }) {
+const VALID_SOCIETY_CONTRIBUTION_TYPES = new Set<ContributionType>([
+  'copies',
+  'time',
+  'data',
+  'intro',
+  'land',
+  'equipment',
+]);
+
+function normalizeCampaignTier(raw?: string | null): CampaignTier {
+  const lower = (raw || '').trim().toLowerCase();
+  if (lower === 'industry' || lower === 'venture') return 'venture';
+  if (lower === 'book' || lower === 'initiative' || lower === 'innovation') {
+    return lower;
+  }
+  return 'initiative';
+}
+
+function normalizeCampaignStatus(raw?: string | null): CampaignStatus {
+  const lower = (raw || '').trim().toLowerCase();
+  if (lower === 'completed' || lower === 'funded') return 'completed';
+  if (lower === 'funding') return 'funding';
+  return 'active_deployment';
+}
+
+function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function getCampaigns(options?: {
+  tier?: CampaignTier;
+  status?: string;
+  limit?: number;
+}): Promise<SupportCampaign[]> {
+  const tierWhere = options?.tier
+    ? options.tier === 'venture'
+      ? { in: ['venture', 'industry'] }
+      : options.tier
+    : undefined;
+
   const result = await prisma.campaign.findMany({
     where: {
-      ...(options?.tier ? { tier: options.tier } : {}),
-      ...(options?.status ? { status: options.status } : {})
+      ...(tierWhere ? { tier: tierWhere } : {}),
+      ...(options?.status ? { status: options.status } : {}),
     },
     include: {
-      organizer: true
+      organizer: { select: { name: true } },
+      contributions: { select: { status: true, isPublicCreditOk: true } },
     },
-    orderBy: { deadline: 'desc' },
-    take: options?.limit
+    orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
+    take: options?.limit,
   });
 
-  return JSON.parse(JSON.stringify(result.map((r: any) => ({
-    id: r.id,
-    tier: r.tier as CampaignTier,
-    source: 'foodnerve.org' as CampaignSource,
-    title: r.title,
-    description: r.description,
-    goalAmount: r.goalAmount,
-    raisedAmount: r.raisedAmount,
-    contributionTypes: ['money'] as ContributionType[],
-    backers: r.backerCount,
-    volunteersNeeded: 0,
-    volunteersJoined: 0,
-    nervePointsReward: 0,
-    deadline: r.deadline,
-    imageUrl: r.imageUrl || '',
-    organizer: r.organizer.name,
-    status: r.status,
-    tags: [],
-    wahaalaCategories: []
-  }))));
+  return result.map((r) => {
+    const rawTypes = parseJsonSafe<string[]>(r.contributionTypesJson, []);
+    const contributionTypes = rawTypes
+      .map((t) => t.trim().toLowerCase() as ContributionType)
+      .filter((t) => VALID_SOCIETY_CONTRIBUTION_TYPES.has(t));
+
+    const team = parseJsonSafe<TeamMemberEntry[]>(r.teamJson, []);
+    const chapters = parseJsonSafe<ChapterOrMilestoneEntry[]>(r.chaptersJson, []);
+    const verifiedSupportersCount = r.contributions.filter(
+      (c) => c.status === 'verified' && c.isPublicCreditOk,
+    ).length;
+    const totalPledges = r.contributions.filter((c) => c.status !== 'archived').length;
+
+    const tags = [r.originTag, r.category, r.subcategory].filter(
+      (v): v is string => Boolean(v && v.trim()),
+    );
+
+    return {
+      id: r.id,
+      slug: r.slug || r.id,
+      tier: normalizeCampaignTier(r.tier),
+      source: 'foodnerve.com' as CampaignSource,
+      title: r.title,
+      subtitle: r.subtitle,
+      description: r.description,
+      contributionTypes:
+        contributionTypes.length > 0
+          ? Array.from(new Set(contributionTypes))
+          : (['copies', 'time', 'data', 'intro'] as ContributionType[]),
+      backers: r.backerCount,
+      verifiedSupportersCount,
+      totalPledges,
+      nervePointsReward: 0,
+      deadline: r.deadline.toISOString(),
+      imageUrl: r.imageUrl || '',
+      organizer: r.organizer?.name || 'FoodNerve Desk',
+      status: normalizeCampaignStatus(r.status),
+      isFeatured: Boolean(r.isFeatured),
+      originTag: r.originTag,
+      tractionMetric: r.tractionMetric,
+      category: r.category,
+      subcategory: r.subcategory,
+      team: Array.isArray(team) ? team : [],
+      chapters: Array.isArray(chapters) ? chapters : [],
+      lifecycleNote: r.lifecycleNote,
+      tags,
+      wahaalaCategories: r.category ? [r.category] : [],
+    };
+  });
 }

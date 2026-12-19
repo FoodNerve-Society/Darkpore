@@ -1,0 +1,63 @@
+import React from 'react';
+import type { Metadata } from 'next';
+import { notFound } from 'next/navigation';
+import BookOrProjectDetailView from '@/components/books/BookOrProjectDetailView';
+import { getBookOrProjectBySlugOrId } from '@/lib/actions/booksAndProjects';
+
+export const revalidate = 60;
+
+interface BookDetailPageProps {
+  params: Promise<{ slug: string }>;
+}
+
+export async function generateMetadata({ params }: BookDetailPageProps): Promise<Metadata> {
+  const { slug } = await params;
+  const item = await getBookOrProjectBySlugOrId(slug);
+
+  if (!item) {
+    return {
+      title: 'Book not found',
+      description: 'This FoodNerve book could not be found.',
+    };
+  }
+
+  const description = item.subtitle || item.description.slice(0, 180);
+  const ogImage = item.imageUrl || '/images/writers-og-1200x630.jpg';
+
+  return {
+    title: item.title,
+    description,
+    openGraph: {
+      title: `${item.title} | FoodNerve Books`,
+      description,
+      url: `https://foodnerve.com/books/${item.slug}`,
+      siteName: 'FoodNerve',
+      type: 'book',
+      images: [
+        {
+          url: ogImage,
+          width: 1200,
+          height: 630,
+          alt: item.title,
+        },
+      ],
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: `${item.title} | FoodNerve Books`,
+      description,
+      images: [ogImage],
+    },
+  };
+}
+
+export default async function PublicBookDetailPage({ params }: BookDetailPageProps) {
+  const { slug } = await params;
+  const item = await getBookOrProjectBySlugOrId(slug);
+
+  if (!item) {
+    notFound();
+  }
+
+  return <BookOrProjectDetailView item={item} />;
+}

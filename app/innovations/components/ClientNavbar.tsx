@@ -1,8 +1,8 @@
 
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { Box, Typography, Button, IconButton, Stack, Avatar, useTheme, alpha, Collapse, keyframes } from '@mui/material';
+import React, { useState, useEffect, useSyncExternalStore } from 'react';
+import { Box, Typography, Button, IconButton, Avatar, useTheme, alpha, Collapse, keyframes } from '@mui/material';
 import { ExpandMore, ExpandLess } from '@mui/icons-material';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -22,10 +22,13 @@ export default function ClientNavbar({ tenantName, orgDomain }: { tenantName: st
   const [scrolled, setScrolled] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const [hasMounted, setHasMounted] = useState(false);
+  const hasMounted = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
 
   useEffect(() => {
-    setHasMounted(true);
     const handleScroll = () => setScrolled(window.scrollY > 20);
     window.addEventListener('scroll', handleScroll);
     return () => window.removeEventListener('scroll', handleScroll);
@@ -48,7 +51,7 @@ export default function ClientNavbar({ tenantName, orgDomain }: { tenantName: st
 
   // Extract the current challenge or top route from the URL
   const pathSegments = pathname.split('/').filter(Boolean);
-  const knownTopRoutes = ['challenges', 'projects', 'learn', 'categories', 'careers', 'team'];
+  const knownTopRoutes = ['challenges', 'projects', 'books', 'learn', 'categories', 'careers', 'team'];
   const currentChallenge = pathSegments.length > 0 && !knownTopRoutes.includes(pathSegments[0])
     ? pathSegments[0]
     : null;
@@ -65,15 +68,17 @@ export default function ClientNavbar({ tenantName, orgDomain }: { tenantName: st
     
     // Smart deep link detection
     if (path === '/learn' && pathSegments.includes('learn')) return true;
-    if (path === '/projects' && pathSegments.includes('innovations')) return true;
+    if (path === '/projects' && (pathname.startsWith('/books') || pathSegments.includes('innovations'))) return true;
     if (path === '/challenges' && currentChallenge && !pathSegments.includes('learn') && !pathSegments.includes('innovations')) return true;
     
     return false;
   };
 
+  const isEnergyTenant = tenantName.toLowerCase().includes('energy');
+
   const navLinks = [
     { label: 'Challenges', path: '/challenges' },
-    { label: 'Projects', path: '/projects' },
+    { label: isEnergyTenant ? 'Projects' : 'Books & Projects', path: '/projects' },
     { label: 'Insights', path: '/learn' },
   ];
 
