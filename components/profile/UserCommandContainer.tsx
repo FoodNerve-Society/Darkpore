@@ -19,9 +19,10 @@ interface Props {
   isActive: boolean;
   isCollapsed: boolean;
   onActivate: () => void;
+  initialModalBlock?: ProfileBlockId | null;
 }
 
-export default function UserCommandContainer({ tenant, username, isActive, isCollapsed, onActivate }: Props) {
+export default function UserCommandContainer({ tenant, username, isActive, isCollapsed, onActivate, initialModalBlock }: Props) {
   const [isFlipped, setIsFlipped] = useState(false);
   const [activeBlockId, setActiveBlockId] = useState<ProfileBlockId | null>(null);
   const { profile } = useSociety();
@@ -475,7 +476,7 @@ export default function UserCommandContainer({ tenant, username, isActive, isCol
         position: 'relative',
       }}
     >
-      <UserSettingsBackstage initialBlockId={activeBlockId} />
+      <UserSettingsBackstage initialBlockId={activeBlockId} initialModalBlock={initialModalBlock} />
     </Paper>
   );
 }

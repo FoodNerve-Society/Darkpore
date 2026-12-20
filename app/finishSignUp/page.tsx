@@ -13,6 +13,13 @@ export default function FinishSignUpPage() {
   const router = useRouter();
 
   useEffect(() => {
+    // Persist invite token from magic link callback URL so SocietyContext sends it to /api/auth/sync
+    const params = new URLSearchParams(window.location.search);
+    const inviteToken = params.get('invite');
+    if (inviteToken) {
+      window.localStorage.setItem('contributorInviteToken', inviteToken.trim());
+    }
+
     // Confirm the link is a sign-in with email link.
     if (isSignInWithEmailLink(auth, window.location.href)) {
       let email = window.localStorage.getItem('emailForSignIn');
@@ -24,10 +31,14 @@ export default function FinishSignUpPage() {
 
       if (email) {
         signInWithEmailLink(auth, email, window.location.href)
-          .then((result) => {
+          .then(() => {
             // Clear email from storage.
             window.localStorage.removeItem('emailForSignIn');
             setStatus('success');
+            const returnUrl = params.get('returnUrl');
+            if (returnUrl && returnUrl.startsWith('/')) {
+              router.replace(returnUrl);
+            }
           })
           .catch((error) => {
             console.error('Error signing in with email link', error);

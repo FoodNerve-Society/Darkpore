@@ -36,9 +36,11 @@ import CheckIcon from '@mui/icons-material/Check';
 import BusinessIcon from '@mui/icons-material/Business';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+import AccountBalanceWalletIcon from '@mui/icons-material/AccountBalanceWallet';
 import { useSociety } from '@/context/SocietyContext';
 import { getPublicOrganization } from '@/lib/actions/organizations';
 import OrgApplicantLedger from './OrgApplicantLedger';
+import OrgContributorCompliancePanel from './OrgContributorCompliancePanel';
 
 const orgDriftGold = keyframes`
   0% { transform: translate(0px, 0px) scale(1); }
@@ -66,8 +68,10 @@ const orgDriftIndigo = keyframes`
   100% { transform: translate(0px, 0px) scale(1); }
 `;
 
+type OrgBlockId = 'talent' | 'roster' | 'compliance' | 'governance' | 'activity' | 'contributors';
+
 interface OrgBlockDef {
-  id: 'talent' | 'roster' | 'compliance' | 'governance' | 'activity';
+  id: OrgBlockId;
   num: string;
   number: number;
   title: string;
@@ -164,12 +168,28 @@ const ORG_BLOCKS: OrgBlockDef[] = [
     statLabel: 'Telemetry',
     statValue: 'Live Telemetry',
   },
+  {
+    id: 'contributors',
+    num: '06',
+    number: 6,
+    title: 'Contributor Compliance & Payouts',
+    shortTitle: 'Contributors',
+    desc: 'Check signed work forms, ID files, and bank details before paying contributors.',
+    color: '#059669',
+    icon: <AccountBalanceWalletIcon sx={{ fontSize: 20 }} />,
+    badge: 'Compliance & Payouts',
+    cta: 'Review Contributors',
+    whatFor: 'Check each writer or helper agreement, ID card, next-of-kin, and bank account.',
+    whyExists: 'Stops bad payouts and keeps a clean record of who signed and got verified.',
+    statLabel: 'Export',
+    statValue: 'Verified Payout CSV',
+  },
 ];
 
 interface Props {
   tenant: string;
   slug: string;
-  initialBlock?: 'talent' | 'roster' | 'compliance' | 'governance' | 'activity';
+  initialBlock?: OrgBlockId;
 }
 
 export default function OrgFrontstage({ tenant, slug, initialBlock }: Props) {
@@ -177,10 +197,18 @@ export default function OrgFrontstage({ tenant, slug, initialBlock }: Props) {
   const [org, setOrg] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [flippedBlockId, setFlippedBlockId] = useState<string | null>(null);
-  const [activeModalBlock, setActiveModalBlock] = useState<
-    'talent' | 'roster' | 'compliance' | 'governance' | 'activity' | null
-  >(initialBlock || null);
+  const [activeModalBlock, setActiveModalBlock] = useState<OrgBlockId | null>(
+    initialBlock || null
+  );
+  const [prevInitialBlock, setPrevInitialBlock] = useState(initialBlock);
   const [mobileContextOpen, setMobileContextOpen] = useState(false);
+
+  if (initialBlock !== prevInitialBlock) {
+    setPrevInitialBlock(initialBlock);
+    if (initialBlock) {
+      setActiveModalBlock(initialBlock);
+    }
+  }
 
   const mobilePillsTrackRef = useRef<any>(null);
   const mobilePillRefs = useRef<Record<string, any>>({});
@@ -209,6 +237,16 @@ export default function OrgFrontstage({ tenant, slug, initialBlock }: Props) {
   const isVerified = activeOrg?.verified || false;
   const role = activeOrg?.role || 'member';
   const department = activeOrg?.department || 'General';
+  const canManageContributors = Boolean(
+    profile?.isAdmin || role === 'owner' || role === 'admin'
+  );
+  const visibleOrgBlocks = ORG_BLOCKS.filter(
+    (b) => b.id !== 'contributors' || canManageContributors
+  );
+  const effectiveModalBlock =
+    activeModalBlock === 'contributors' && !canManageContributors
+      ? null
+      : activeModalBlock;
 
   useEffect(() => {
     const targetSlug = activeOrg?.slug || slug;
@@ -223,7 +261,9 @@ export default function OrgFrontstage({ tenant, slug, initialBlock }: Props) {
     }
   }, [activeOrg, slug]);
 
-  const activeDef = ORG_BLOCKS.find((b) => b.id === activeModalBlock) || ORG_BLOCKS[0];
+  const activeDef =
+    visibleOrgBlocks.find((b) => b.id === effectiveModalBlock) ||
+    visibleOrgBlocks[0];
 
   return (
     <Box
@@ -598,7 +638,7 @@ export default function OrgFrontstage({ tenant, slug, initialBlock }: Props) {
             </Typography>
           </Box>
 
-          {ORG_BLOCKS.map((b, i) => {
+          {visibleOrgBlocks.map((b, i) => {
             const isFlipped = flippedBlockId === b.id;
             const color = b.color;
 
@@ -969,6 +1009,27 @@ export default function OrgFrontstage({ tenant, slug, initialBlock }: Props) {
                           </Box>
                         </Box>
                       )}
+
+                      {/* CONTRIBUTORS BACK FACE */}
+                      {b.id === 'contributors' && canManageContributors && (
+                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <Typography sx={{ fontSize: '0.82rem', color: '#64748b' }}>
+                            Check signed contributor agreements, ID cards, next-of-kin details, and bank payout accounts.
+                          </Typography>
+                          <Box sx={{ display: 'flex', gap: 1.5 }}>
+                            <Button
+                              variant="contained"
+                              size="small"
+                              onClick={() => setActiveModalBlock('contributors')}
+                              startIcon={<AccountBalanceWalletIcon />}
+                              endIcon={<OpenInFullIcon sx={{ fontSize: 13 }} />}
+                              sx={{ bgcolor: '#059669', color: '#fff', borderRadius: '10px', fontWeight: 800, textTransform: 'none', px: 2, py: 0.8, boxShadow: 'none', '&:hover': { bgcolor: '#047857' } }}
+                            >
+                              Review Contributors & Export CSV
+                            </Button>
+                          </Box>
+                        </Box>
+                      )}
                     </Box>
                   </Box>
                 </Box>
@@ -980,7 +1041,7 @@ export default function OrgFrontstage({ tenant, slug, initialBlock }: Props) {
 
       {/* ─── 3. DEDICATED EXECUTIVE MASTER MODAL DIALOG ─── */}
       <Dialog
-        open={Boolean(activeModalBlock)}
+        open={Boolean(effectiveModalBlock)}
         onClose={() => setActiveModalBlock(null)}
         maxWidth="lg"
         fullWidth
@@ -1067,13 +1128,13 @@ export default function OrgFrontstage({ tenant, slug, initialBlock }: Props) {
                 </Box>
               </Box>
 
-              {/* Module Navigation Tabs (All 5 Blocks) */}
+              {/* Module Navigation Tabs */}
               <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
                 <Typography sx={{ fontSize: '0.68rem', fontWeight: 800, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.06em', px: 1 }}>
                   Operations Modules
                 </Typography>
-                {ORG_BLOCKS.map((b) => {
-                  const isActive = b.id === activeModalBlock;
+                {visibleOrgBlocks.map((b) => {
+                  const isActive = b.id === effectiveModalBlock;
                   return (
                     <Box
                       key={b.id}
@@ -1193,7 +1254,7 @@ export default function OrgFrontstage({ tenant, slug, initialBlock }: Props) {
                     {activeDef.title}
                   </Typography>
                   <Typography sx={{ fontSize: '0.68rem', color: '#64748b' }}>
-                    Part {activeDef.number} of 5 • @{slug}
+                    Part {activeDef.number} of {visibleOrgBlocks.length} • @{slug}
                   </Typography>
                 </Box>
               </Box>
@@ -1221,8 +1282,8 @@ export default function OrgFrontstage({ tenant, slug, initialBlock }: Props) {
                   '::-webkit-scrollbar': { display: 'none' },
                 }}
               >
-                {ORG_BLOCKS.map((b) => {
-                  const isActive = b.id === activeModalBlock;
+                {visibleOrgBlocks.map((b) => {
+                  const isActive = b.id === effectiveModalBlock;
                   return (
                     <Box
                       key={b.id}
@@ -1415,7 +1476,7 @@ export default function OrgFrontstage({ tenant, slug, initialBlock }: Props) {
                     {activeDef.title}
                   </Typography>
                   <Typography sx={{ fontSize: '0.75rem', color: '#64748b' }}>
-                    Part {activeDef.number} of 5 • {activeDef.desc}
+                    Part {activeDef.number} of {visibleOrgBlocks.length} • {activeDef.desc}
                   </Typography>
                 </Box>
               </Box>
@@ -1671,6 +1732,10 @@ export default function OrgFrontstage({ tenant, slug, initialBlock }: Props) {
                   </Box>
                 </Paper>
               </Box>
+            )}
+            {/* 6. CONTRIBUTOR COMPLIANCE & PAYOUTS (ADMINS ONLY) */}
+            {effectiveModalBlock === 'contributors' && canManageContributors && (
+              <OrgContributorCompliancePanel organizationId={org?.id} />
             )}
           </Box>
         </Box>

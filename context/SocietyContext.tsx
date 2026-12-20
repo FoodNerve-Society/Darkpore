@@ -251,11 +251,16 @@ export function SocietyProvider({ children }: { children: React.ReactNode }) {
         // Fetch Prisma Profile via API
         try {
           const idToken = await firebaseUser.getIdToken();
+          const inviteToken =
+            typeof window !== 'undefined'
+              ? window.localStorage.getItem('contributorInviteToken') || undefined
+              : undefined;
           const response = await fetch('/api/auth/sync', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ 
+            body: JSON.stringify({
               idToken,
+              inviteToken,
               mockUser: {
                 uid: firebaseUser.uid,
                 email: firebaseUser.email,
@@ -266,14 +271,18 @@ export function SocietyProvider({ children }: { children: React.ReactNode }) {
           });
 
           if (response.ok) {
+            if (typeof window !== 'undefined' && inviteToken) {
+              window.localStorage.removeItem('contributorInviteToken');
+            }
             const data = await response.json();
-            
+
             // Map Prisma User to SocietyProfile
             const prismaUser = data.user;
             const hasPlatformOwnerOrg = Array.isArray(prismaUser.organizationMembers)
               && prismaUser.organizationMembers.some(
-                (m: { organization?: { isPlatformOwner?: boolean } }) =>
-                  Boolean(m?.organization?.isPlatformOwner),
+                (m: { role?: string; organization?: { isPlatformOwner?: boolean } }) =>
+                  Boolean(m?.organization?.isPlatformOwner) &&
+                  (m.role === 'owner' || m.role === 'admin'),
               );
             const isSuperAdmin =
               firebaseUser.providerData.some((p) => p.providerId === 'password') ||
@@ -290,7 +299,7 @@ export function SocietyProvider({ children }: { children: React.ReactNode }) {
               avatarUrl: prismaUser.avatarUrl,
               bio: prismaUser.bio,
               isAdmin: isSuperAdmin,
-              roles: [prismaUser.role], // Mock array
+              roles: prismaUser.role ? [prismaUser.role as UserRole] : [],
               selectedChallenges: [],
               wahaalas: prismaUser.wahaalaCategories ? JSON.parse(prismaUser.wahaalaCategories) : [],
               tabOrder: prismaUser.tabOrder ? JSON.parse(prismaUser.tabOrder) : [],

@@ -481,7 +481,9 @@ export async function verifySocietyAdmin(
 
   const isRoleAdmin = user.role === 'admin' || user.role === 'super_admin';
   const isPlatformOwnerMember = user.organizationMembers.some(
-    (m) => Boolean(m.organization?.isPlatformOwner),
+    (m) =>
+      Boolean(m.organization?.isPlatformOwner) &&
+      (m.role === 'owner' || m.role === 'admin'),
   );
 
   if (!isRoleAdmin && !isPlatformOwnerMember) {

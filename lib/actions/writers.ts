@@ -5,6 +5,12 @@ import { revalidatePath } from 'next/cache';
 import { Resend } from 'resend';
 import { prisma } from '@/lib/db/client';
 import WriterReferralEmail from '@/emails/WriterReferralEmail';
+import type {
+  ContributorOnboardingStatus,
+  ContributorOnboardingSummary,
+  ContributorPayoutMode,
+  ContributorWorkMode,
+} from '@/lib/contributors/contributorConstants';
 import {
   buildCompletedMeetingInviteCopy,
   buildCompletedTodayCorrectionEmail,
@@ -326,6 +332,7 @@ export interface WriterApplicationRecord {
   rating: number | null;
   internalNotes: string | null;
   referrals: WriterReferralRecord[];
+  contributorOnboarding: ContributorOnboardingSummary | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -1504,8 +1511,115 @@ export async function getWriterApplicationsAdmin(
       }),
     ]);
 
+    const appIds = rawApplications.map((app) => app.id);
+    const normalizedEmails = Array.from(
+      new Set(
+        rawApplications
+          .map((app) => (app.email || '').trim().toLowerCase())
+          .filter(Boolean)
+      )
+    );
+
+    const onboardingByAppId = new Map<string, ContributorOnboardingSummary>();
+    const onboardingByEmail = new Map<string, ContributorOnboardingSummary>();
+
+    if (appIds.length > 0 || normalizedEmails.length > 0) {
+      const orFilters: Array<
+        | { writerApplicationId: { in: string[] } }
+        | { email: { in: string[] } }
+      > = [];
+      if (appIds.length > 0) {
+        orFilters.push({ writerApplicationId: { in: appIds } });
+      }
+      if (normalizedEmails.length > 0) {
+        orFilters.push({ email: { in: normalizedEmails } });
+      }
+
+      const rawOnboardings = await prisma.contributorOnboarding.findMany({
+        where: { OR: orFilters },
+        select: {
+          id: true,
+          email: true,
+          inviteToken: true,
+          status: true,
+          workMode: true,
+          payoutMode: true,
+          payoutRateNote: true,
+          invitedAt: true,
+          inviteEmailSentAt: true,
+          inviteWaSentAt: true,
+          acceptedAt: true,
+          submittedAt: true,
+          verifiedAt: true,
+          userId: true,
+          writerApplicationId: true,
+        },
+      });
+
+      const validWorkModes = new Set<ContributorWorkMode>(['remote', 'on_site']);
+      const validPayoutModes = new Set<ContributorPayoutMode>([
+        'weekly_stipend',
+        'per_deliverable',
+        'volunteer',
+      ]);
+      const validOnboardingStatuses = new Set<ContributorOnboardingStatus>([
+        'invited',
+        'in_progress',
+        'submitted',
+        'changes_requested',
+        'verified',
+      ]);
+
+      for (const row of rawOnboardings) {
+        const summary: ContributorOnboardingSummary = {
+          id: row.id,
+          email: row.email,
+          inviteToken: row.inviteToken,
+          status: validOnboardingStatuses.has(
+            row.status as ContributorOnboardingStatus
+          )
+            ? (row.status as ContributorOnboardingStatus)
+            : 'invited',
+          workMode: validWorkModes.has(row.workMode as ContributorWorkMode)
+            ? (row.workMode as ContributorWorkMode)
+            : 'remote',
+          payoutMode: validPayoutModes.has(
+            row.payoutMode as ContributorPayoutMode
+          )
+            ? (row.payoutMode as ContributorPayoutMode)
+            : 'per_deliverable',
+          payoutRateNote: row.payoutRateNote,
+          invitedAt: row.invitedAt.toISOString(),
+          inviteEmailSentAt: row.inviteEmailSentAt
+            ? row.inviteEmailSentAt.toISOString()
+            : null,
+          inviteWaSentAt: row.inviteWaSentAt
+            ? row.inviteWaSentAt.toISOString()
+            : null,
+          acceptedAt: row.acceptedAt ? row.acceptedAt.toISOString() : null,
+          submittedAt: row.submittedAt ? row.submittedAt.toISOString() : null,
+          verifiedAt: row.verifiedAt ? row.verifiedAt.toISOString() : null,
+          userId: row.userId,
+          writerApplicationId: row.writerApplicationId,
+        };
+        if (row.writerApplicationId) {
+          onboardingByAppId.set(row.writerApplicationId, summary);
+        }
+        const cleanEmail = (row.email || '').trim().toLowerCase();
+        if (cleanEmail) {
+          onboardingByEmail.set(cleanEmail, summary);
+        }
+      }
+    }
+
     const allApplications: WriterApplicationRecord[] = rawApplications.map(
-      (app) => ({
+      (app) => {
+        const normEmail = (app.email || '').trim().toLowerCase();
+        const contributorOnboarding =
+          onboardingByAppId.get(app.id) ??
+          (normEmail ? onboardingByEmail.get(normEmail) : undefined) ??
+          null;
+        return {
         id: app.id,
         roleTrack: (VALID_ROLE_TRACKS.has(app.roleTrack as WriterRoleTrack)
           ? app.roleTrack
@@ -1576,9 +1690,11 @@ export async function getWriterApplicationsAdmin(
         rating: app.rating,
         internalNotes: app.internalNotes,
         referrals: app.referrals.map(serializeReferral),
+        contributorOnboarding,
         createdAt: app.createdAt.toISOString(),
         updatedAt: app.updatedAt.toISOString(),
-      })
+      };
+      }
     );
 
     const allReferrals: WriterReferralRecord[] =

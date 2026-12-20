@@ -130,17 +130,25 @@ const DarkporeLogo = () => (
 );
 
 export default function ClientJoin({ initialTenant }: ClientJoinProps) {
-  const [email, setEmail] = useState('');
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const returnUrl = searchParams.get('returnUrl');
+  const inviteParam = searchParams.get('invite');
+  const emailParam = searchParams.get('email');
+
+  const [email, setEmail] = useState(() => emailParam?.trim().toLowerCase() || '');
   const [adminEmail, setAdminEmail] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
   const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [errorMessage, setErrorMessage] = useState('');
   const [isFlipped, setIsFlipped] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  
-  const searchParams = useSearchParams();
-  const router = useRouter();
-  const returnUrl = searchParams.get('returnUrl');
+
+  React.useEffect(() => {
+    if (inviteParam && typeof window !== 'undefined') {
+      window.localStorage.setItem('contributorInviteToken', inviteParam.trim());
+    }
+  }, [inviteParam]);
 
   const getReturnUrlText = () => {
     if (!returnUrl) return null;
@@ -186,10 +194,11 @@ export default function ClientJoin({ initialTenant }: ClientJoinProps) {
     if (!email) return;
     setStatus('loading');
     try {
-      let callbackUrl = `${window.location.origin}/finishSignUp`;
-      if (returnUrl) {
-         callbackUrl += `?returnUrl=${encodeURIComponent(returnUrl)}`;
-      }
+      const callbackParams = new URLSearchParams();
+      if (returnUrl) callbackParams.set('returnUrl', returnUrl);
+      if (inviteParam) callbackParams.set('invite', inviteParam.trim());
+      const qs = callbackParams.toString();
+      const callbackUrl = `${window.location.origin}/finishSignUp${qs ? `?${qs}` : ''}`;
       const actionCodeSettings = { url: callbackUrl, handleCodeInApp: true };
       await sendSignInLinkToEmail(auth, email, actionCodeSettings);
       window.localStorage.setItem('emailForSignIn', email);
@@ -362,11 +371,15 @@ export default function ClientJoin({ initialTenant }: ClientJoinProps) {
                   </Typography>
                 </Box>
 
-                {returnTarget && (
+                {inviteParam ? (
+                  <Alert severity="success" sx={{ mb: 3, borderRadius: 2, background: 'rgba(16, 185, 129, 0.1)', color: '#065f46', border: '1px solid rgba(16, 185, 129, 0.25)' }}>
+                    <strong>FoodNerve Contributor Invite:</strong> Sign in with Google or Magic Link to activate your account.
+                  </Alert>
+                ) : returnTarget ? (
                   <Alert severity="info" sx={{ mb: 3, borderRadius: 2, background: 'rgba(59, 130, 246, 0.1)', color: '#1e3a8a', border: '1px solid rgba(59, 130, 246, 0.2)' }}>
                     Sign in to continue to <strong>{returnTarget}</strong>
                   </Alert>
-                )}
+                ) : null}
 
                 {status === 'success' ? (
                   <Alert severity="success" sx={{ mb: 3 }}>Check your email for the magic link!</Alert>

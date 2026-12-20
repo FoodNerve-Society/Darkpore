@@ -12,25 +12,44 @@ import GroupsIcon from '@mui/icons-material/Groups';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import { useSociety } from '@/context/SocietyContext';
 
+type OrgBlockId = 'talent' | 'roster' | 'compliance' | 'governance' | 'activity' | 'contributors';
+
 interface Props {
   tenant: string;
   slug?: string | null;
   isActive: boolean;
   isCollapsed: boolean;
   onActivate: () => void;
+  initialOrgBlock?: OrgBlockId;
 }
 
-export default function OrgCommandContainer({ tenant, slug, isActive, isCollapsed, onActivate }: Props) {
+export default function OrgCommandContainer({ tenant, slug, isActive, isCollapsed, onActivate, initialOrgBlock }: Props) {
   const [noOrgModal, setNoOrgModal] = useState<'join' | 'create' | null>(null);
-  const [initialBlock, setInitialBlock] = useState<
-    'talent' | 'roster' | 'compliance' | 'governance' | 'activity' | undefined
-  >(undefined);
+  const [initialBlock, setInitialBlock] = useState<OrgBlockId | undefined>(initialOrgBlock);
   const { profile, activeOrg, switchOrg } = useSociety();
 
   const organizations = profile?.organizations || [];
-  const [selectedOrgId, setSelectedOrgId] = useState<string | null>(
-    slug ? (organizations.find((o) => o.slug === slug)?.id || null) : null
-  );
+  const [selectedOrgId, setSelectedOrgId] = useState<string | null>(() => {
+    if (slug) return organizations.find((o) => o.slug === slug)?.id || null;
+    if (initialOrgBlock) return activeOrg?.id || organizations[0]?.id || null;
+    return null;
+  });
+  const [prevInitialOrgBlock, setPrevInitialOrgBlock] = useState(initialOrgBlock);
+
+  if (initialOrgBlock !== prevInitialOrgBlock) {
+    setPrevInitialOrgBlock(initialOrgBlock);
+    if (initialOrgBlock) {
+      setInitialBlock(initialOrgBlock);
+      if (!selectedOrgId) {
+        const targetOrgId =
+          (slug ? organizations.find((o) => o.slug === slug)?.id : null) ||
+          activeOrg?.id ||
+          organizations[0]?.id ||
+          null;
+        if (targetOrgId) setSelectedOrgId(targetOrgId);
+      }
+    }
+  }
 
   const currentOrg = selectedOrgId
     ? organizations.find((o) => o.id === selectedOrgId) || null
@@ -39,7 +58,7 @@ export default function OrgCommandContainer({ tenant, slug, isActive, isCollapse
   const currentSlug = currentOrg?.slug || null;
   const hasOrgs = organizations.length > 0;
 
-  const handleManageOpen = (block?: 'talent' | 'roster' | 'compliance' | 'governance' | 'activity', e?: React.MouseEvent) => {
+  const handleManageOpen = (block?: OrgBlockId, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     setInitialBlock(block || 'roster');
     if (isCollapsed) onActivate();

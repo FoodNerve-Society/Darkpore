@@ -67,8 +67,9 @@ model User {
   omniWikiDocs         OmniWikiDoc[]
   wikiStates           UserWikiState[]
   weeklyCommodityBids  WeeklyCommodityBid[]
-  savedItems           SavedItem[]
-  jobApplications      JobApplication[]
+  savedItems            SavedItem[]
+  jobApplications       JobApplication[]
+  contributorOnboarding ContributorOnboarding?
 
   @@index([email])
 }
@@ -1089,8 +1090,9 @@ model WriterApplication {
   reminderCount        Int              @default(0)
   rating               Int?
   internalNotes        String?
-  referrals            WriterReferral[]
-  createdAt            DateTime         @default(now())
+  referrals             WriterReferral[]
+  contributorOnboarding ContributorOnboarding?
+  createdAt             DateTime         @default(now())
   updatedAt            DateTime         @updatedAt
   writingExperience    String           @default("")
   meetingInviteSentAt  DateTime?
@@ -1176,6 +1178,72 @@ model WriterCallAttendance {
   @@unique([sessionKey, email])
   @@index([sessionKey, checkedInAt])
   @@index([email])
+}
+
+// ════════════════════════════════════════════════════════
+// CONTRIBUTOR ONBOARDING, COMPLIANCE & BANK PAYOUTS
+// ════════════════════════════════════════════════════════
+
+model ContributorOnboarding {
+  id                    String             @id @default(cuid())
+  email                 String             @unique
+  inviteToken           String             @unique
+  userId                String?            @unique
+  writerApplicationId   String?            @unique
+
+  // Invite & Compensation Terms (set by Admin)
+  fullName              String             @default("")
+  whatsappPhone         String             @default("")
+  workMode              String             @default("remote") // 'remote' | 'on_site'
+  payoutMode            String             @default("per_deliverable") // 'weekly_stipend' | 'per_deliverable' | 'volunteer'
+  payoutRateNote        String?
+  invitedAt             DateTime           @default(now())
+  inviteEmailSentAt     DateTime?
+  inviteWaSentAt        DateTime?
+  acceptedAt            DateTime?
+
+  // Step 1: Agreements & Consents
+  agreementVersion      String             @default("2026-12-v1")
+  acceptedWorkForHire   Boolean            @default(false)
+  acceptedNda           Boolean            @default(false)
+  acceptedSourceHonesty Boolean            @default(false)
+  acceptedOnsiteRules   Boolean            @default(false)
+  signedLegalName       String             @default("")
+  signedAt              DateTime?
+  signedIp              String?
+  signedPdfUrl          String?
+
+  // Step 2: Identity, Address & Next-of-Kin
+  schoolAgeProofUrl     String             @default("")
+  govIdType             String             @default("") // 'nin' | 'passport' | 'drivers_license' | 'voters_card' | ''
+  govIdNumber           String             @default("")
+  govIdDocumentUrl      String             @default("")
+  residentialAddress    String             @default("")
+  nokName               String             @default("")
+  nokRelationship       String             @default("")
+  nokPhone              String             @default("")
+
+  // Step 3: Nigerian Bank / Fintech Payout Details
+  bankName              String             @default("")
+  accountNumber         String             @default("")
+  accountHolderName     String             @default("")
+  accountMismatchNote   String?
+
+  // Review Lifecycle
+  status                String             @default("invited") // 'invited' | 'in_progress' | 'submitted' | 'changes_requested' | 'verified'
+  submittedAt           DateTime?
+  verifiedAt            DateTime?
+  verifiedById          String?
+  adminReviewNote       String?
+
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+
+  user                  User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
+  writerApplication     WriterApplication? @relation(fields: [writerApplicationId], references: [id], onDelete: SetNull)
+
+  @@index([status, workMode])
+  @@index([payoutMode, status])
 }
 
 

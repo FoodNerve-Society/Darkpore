@@ -5,7 +5,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import cloudinary from '@/lib/cloudinary';
 import { r2Client } from '@/lib/storage';
 
-type UploadKind = 'video' | 'proof_doc';
+type UploadKind = 'video' | 'proof_doc' | 'compliance_doc';
 
 const UPLOAD_POLICIES: Record<
   UploadKind,
@@ -33,6 +33,17 @@ const UPLOAD_POLICIES: Record<
       'application/pdf',
     ]),
   },
+  compliance_doc: {
+    folder: 'contributors_compliance/docs',
+    maxBytes: 10 * 1024 * 1024,
+    maxLabel: '10MB',
+    allowedTypes: new Set([
+      'image/jpeg',
+      'image/png',
+      'image/webp',
+      'application/pdf',
+    ]),
+  },
 };
 
 export async function POST(req: NextRequest) {
@@ -51,9 +62,9 @@ export async function POST(req: NextRequest) {
     const fileSize = Number(body.fileSize);
     const kind = body.kind as UploadKind;
 
-    if (kind !== 'video' && kind !== 'proof_doc') {
+    if (kind !== 'video' && kind !== 'proof_doc' && kind !== 'compliance_doc') {
       return NextResponse.json(
-        { error: 'Invalid upload kind. Expected "video" or "proof_doc".' },
+        { error: 'Invalid upload kind. Expected "video", "proof_doc", or "compliance_doc".' },
         { status: 400 }
       );
     }

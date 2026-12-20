@@ -96,6 +96,14 @@ import PremiumTextField from '@/components/PremiumTextField';
 import PremiumAutocomplete from '@/components/PremiumAutocomplete';
 import PremiumMarkdownEditor from '@/components/PremiumMarkdownEditor';
 import PremiumSwitch from '@/components/PremiumSwitch';
+import ContributorComplianceBlock from './ContributorComplianceBlock';
+import { getMyContributorOnboarding } from '@/lib/actions/contributorOnboarding';
+import {
+  STATUS_META,
+  getPayoutModeLabel,
+  getWorkModeLabel,
+  type ContributorOnboardingRecord,
+} from '@/lib/contributors/contributorConstants';
 
 // ============================================================
 // FLIPPABLE PROFILE BLOCKS SPECIFICATION (Modeled on Listing Studio Blocks)
@@ -107,11 +115,13 @@ export type ProfileBlockId =
   | 'quests'
   | 'credentials'
   | 'wiki'
-  | 'security';
+  | 'security'
+  | 'compliance';
 
 interface Props {
   onClose?: (blockId?: ProfileBlockId) => void;
   initialBlockId?: ProfileBlockId | null;
+  initialModalBlock?: ProfileBlockId | null;
 }
 
 const PREFIX_OPTIONS = ['Dr.', 'Prof.', 'Engr.', 'Chief', 'Mr.', 'Mrs.', 'Ms.', 'Barrister', 'Hon.'];
@@ -127,7 +137,7 @@ const SPECIALIZATION_OPTIONS = [
   'Policy, Research & Extension Services',
 ];
 
-export default function UserSettingsBackstage({ onClose, initialBlockId }: Props) {
+export default function UserSettingsBackstage({ onClose, initialBlockId, initialModalBlock }: Props) {
   const { profile, activeOrg, switchOrg } = useSociety();
   const router = useRouter();
   const params = useParams();
@@ -136,8 +146,42 @@ export default function UserSettingsBackstage({ onClose, initialBlockId }: Props
   // Flippable Block State (Which individual block is flipped to its back face)
   const [flippedBlockId, setFlippedBlockId] = useState<ProfileBlockId | null>(initialBlockId || null);
 
-  // Active Block Expanded into Full Modal (Triggered via expand icon on back face)
-  const [activeModalBlock, setActiveModalBlock] = useState<ProfileBlockId | null>(null);
+  // Active Block Expanded into Full Modal (Triggered via expand icon on back face or ?block= query param)
+  const [activeModalBlock, setActiveModalBlock] = useState<ProfileBlockId | null>(initialModalBlock || null);
+  const [prevInitialModalBlock, setPrevInitialModalBlock] = useState<ProfileBlockId | null | undefined>(initialModalBlock);
+  if (initialModalBlock !== prevInitialModalBlock) {
+    setPrevInitialModalBlock(initialModalBlock);
+    if (initialModalBlock) {
+      setActiveModalBlock(initialModalBlock);
+    }
+  }
+
+  // Contributor Compliance & Payout Vault state
+  const [contributorOnboarding, setContributorOnboarding] = useState<ContributorOnboardingRecord | null>(null);
+  const [contributorLoaded, setContributorLoaded] = useState(false);
+
+  useEffect(() => {
+    if (!profile?.uid) return;
+    let active = true;
+    const loadCompliance = async () => {
+      try {
+        const idToken = auth.currentUser ? await auth.currentUser.getIdToken() : null;
+        const res = await getMyContributorOnboarding(idToken, profile.uid);
+        if (!active) return;
+        if (res.success) {
+          setContributorOnboarding(res.record);
+        }
+      } catch {
+        // Non-blocking: user can still open the Compliance block to retry
+      } finally {
+        if (active) setContributorLoaded(true);
+      }
+    };
+    void loadCompliance();
+    return () => {
+      active = false;
+    };
+  }, [profile?.uid]);
 
   // Auto-centering mobile pills track
   const mobilePillsTrackRef = useRef<any>(null);
@@ -266,9 +310,10 @@ export default function UserSettingsBackstage({ onClose, initialBlockId }: Props
     {
       rank: 3 as RankLevel,
       title: 'Verify Identity (KYC)',
-      description: 'Upload a government-issued ID to unlock direct messaging and trading escrow.',
+      description: 'Sign your agreement, upload a government ID, and add bank details if paid.',
       completed: !!profile.gatekeepers?.hasKYC,
-      route: '/profile/kyc',
+      route: '/profile?block=compliance',
+      modalBlock: 'compliance' as ProfileBlockId,
       locked: !profile.gatekeepers?.hasCompletedProfile,
       xp: '+1,500 NP',
     },
@@ -399,6 +444,14 @@ export default function UserSettingsBackstage({ onClose, initialBlockId }: Props
       color: '#ef4444',
       icon: <ShieldIcon sx={{ fontSize: 20 }} />,
     },
+    {
+      id: 'compliance',
+      role: 'Agreements, ID & Payouts',
+      label: 'Compliance',
+      desc: 'Read and sign agreements, upload your ID, and set up bank payouts.',
+      color: '#059669',
+      icon: <VerifiedUserIcon sx={{ fontSize: 20 }} />,
+    },
   ];
 
   const BLOCKS_CATALOG: {
@@ -491,6 +544,21 @@ export default function UserSettingsBackstage({ onClose, initialBlockId }: Props
       whyExists: 'Keeps your wallet and account safe from hackers so only you can access your funds.',
       statLabel: 'Device Status',
       statValue: 'Signed In & Safe',
+    },
+    {
+      id: 'compliance',
+      number: 7,
+      title: 'Agreements, ID & Payouts',
+      shortTitle: 'Compliance',
+      subtitle: 'Sign agreements, upload ID, and manage bank payout details',
+      color: '#059669',
+      icon: <VerifiedUserIcon sx={{ fontSize: 18 }} />,
+      whatFor: 'Read and sign FoodNerve contributor rules, share your government ID and emergency contact, and enter your Nigerian bank account.',
+      whyExists: 'Verifies who you are and keeps your legal papers and payout bank details safe in one place.',
+      statLabel: 'File Status',
+      statValue: contributorOnboarding
+        ? STATUS_META[contributorOnboarding.status]?.shortLabel || contributorOnboarding.status
+        : 'Not Invited',
     },
   ];
 
@@ -799,6 +867,69 @@ export default function UserSettingsBackstage({ onClose, initialBlockId }: Props
             </Box>
           </Box>
         </Paper>
+
+        {/* ─── CONTRIBUTOR ONBOARDING ACTION BANNER ─── */}
+        {contributorOnboarding &&
+          (contributorOnboarding.status === 'invited' ||
+            contributorOnboarding.status === 'in_progress' ||
+            contributorOnboarding.status === 'changes_requested') && (
+            <Alert
+              severity={contributorOnboarding.status === 'changes_requested' ? 'warning' : 'info'}
+              sx={{
+                borderRadius: '18px',
+                border: `1.5px solid ${
+                  contributorOnboarding.status === 'changes_requested' ? '#f59e0b' : '#10b981'
+                }`,
+                bgcolor:
+                  contributorOnboarding.status === 'changes_requested' ? '#fffbeb' : '#ecfdf5',
+                color: '#0f172a',
+                alignItems: { xs: 'flex-start', sm: 'center' },
+                '& .MuiAlert-icon': {
+                  color:
+                    contributorOnboarding.status === 'changes_requested' ? '#d97706' : '#059669',
+                },
+              }}
+              action={
+                <Button
+                  variant="contained"
+                  size="small"
+                  onClick={() => setActiveModalBlock('compliance')}
+                  sx={{
+                    borderRadius: '10px',
+                    fontWeight: 800,
+                    textTransform: 'none',
+                    whiteSpace: 'nowrap',
+                    bgcolor:
+                      contributorOnboarding.status === 'changes_requested' ? '#d97706' : '#059669',
+                    '&:hover': {
+                      bgcolor:
+                        contributorOnboarding.status === 'changes_requested'
+                          ? '#b45309'
+                          : '#047857',
+                    },
+                  }}
+                >
+                  Open Agreements &amp; Bank Form
+                </Button>
+              }
+            >
+              <Typography sx={{ fontWeight: 900, fontSize: '0.9rem' }}>
+                {contributorOnboarding.status === 'changes_requested'
+                  ? 'Action needed on your contributor file'
+                  : 'Complete your FoodNerve contributor setup'}
+              </Typography>
+              <Typography sx={{ fontSize: '0.82rem', color: '#334155', mt: 0.2 }}>
+                {contributorOnboarding.status === 'changes_requested' &&
+                contributorOnboarding.adminReviewNote
+                  ? `Admin note: ${contributorOnboarding.adminReviewNote}`
+                  : `Sign the short agreement, upload your ID${
+                      contributorOnboarding.payoutMode === 'volunteer'
+                        ? ''
+                        : ', and add your Nigerian bank details'
+                    } so our team can verify you.`}
+              </Typography>
+            </Alert>
+          )}
 
         {/* ─── 2. FLIPPABLE MODULAR BLOCKS (WITH BACK FACE MODAL EXPAND) ─── */}
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -1157,7 +1288,13 @@ export default function UserSettingsBackstage({ onClose, initialBlockId }: Props
                             <Button
                               size="small"
                               variant="contained"
-                              onClick={() => router.push(nextQuest.route)}
+                              onClick={() => {
+                                if ('modalBlock' in nextQuest && nextQuest.modalBlock) {
+                                  setActiveModalBlock(nextQuest.modalBlock);
+                                } else {
+                                  router.push(nextQuest.route);
+                                }
+                              }}
                               sx={{ bgcolor: color, borderRadius: '8px', fontWeight: 800, textTransform: 'none' }}
                             >
                               Do Task
@@ -1249,6 +1386,55 @@ export default function UserSettingsBackstage({ onClose, initialBlockId }: Props
                           </Button>
                         </Box>
                       )}
+
+                      {/* ── BLOCK 7: COMPLIANCE FLIPPED ── */}
+                      {b.id === 'compliance' && (
+                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          {contributorOnboarding ? (
+                            <Box sx={{ p: 2, borderRadius: '14px', bgcolor: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: 1 }}>
+                              <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+                                <Chip
+                                  label={STATUS_META[contributorOnboarding.status]?.label || contributorOnboarding.status}
+                                  size="small"
+                                  sx={{
+                                    fontWeight: 800,
+                                    bgcolor: STATUS_META[contributorOnboarding.status]?.bgHex,
+                                    color: STATUS_META[contributorOnboarding.status]?.hex,
+                                  }}
+                                />
+                                <Chip
+                                  label={getWorkModeLabel(contributorOnboarding.workMode)}
+                                  size="small"
+                                  sx={{ fontWeight: 700, bgcolor: '#e2e8f0', color: '#1e293b' }}
+                                />
+                                <Chip
+                                  label={getPayoutModeLabel(contributorOnboarding.payoutMode)}
+                                  size="small"
+                                  sx={{ fontWeight: 700, bgcolor: alpha('#059669', 0.12), color: '#065f46' }}
+                                />
+                              </Stack>
+                              <Typography sx={{ fontSize: '0.82rem', color: '#475569' }}>
+                                Open the full form to read and sign clauses, upload your ID, and manage bank payout details.
+                              </Typography>
+                            </Box>
+                          ) : (
+                            <Typography sx={{ fontSize: '0.84rem', color: '#475569' }}>
+                              {contributorLoaded
+                                ? 'No contributor onboarding packet is linked to your account yet.'
+                                : 'Checking your contributor onboarding status...'}
+                            </Typography>
+                          )}
+
+                          <Button
+                            variant="contained"
+                            startIcon={<VerifiedUserIcon />}
+                            onClick={() => setActiveModalBlock('compliance')}
+                            sx={{ bgcolor: color, borderRadius: '12px', py: 1.2, fontWeight: 800, textTransform: 'none', '&:hover': { bgcolor: alpha(color, 0.9) } }}
+                          >
+                            Open Agreements &amp; Bank Form
+                          </Button>
+                        </Box>
+                      )}
                     </Box>
                   </Box>
                 </Box>
@@ -1291,29 +1477,6 @@ export default function UserSettingsBackstage({ onClose, initialBlockId }: Props
               transition: 'none !important',
               animation: 'none !important',
             },
-          },
-        }}
-        PaperProps={{
-          sx: {
-            // Strictly locked width - invariant across all blocks
-            width: { xs: '96vw !important', sm: '92vw !important', md: '1120px !important' },
-            minWidth: { xs: '96vw !important', sm: '92vw !important', md: '1120px !important' },
-            maxWidth: { xs: '96vw !important', sm: '92vw !important', md: '1120px !important' },
-
-            // Strictly locked height - invariant across all blocks
-            height: { xs: '90vh !important', sm: '88vh !important', md: '780px !important' },
-            minHeight: { xs: '90vh !important', sm: '88vh !important', md: '780px !important' },
-            maxHeight: { xs: '90vh !important', sm: '88vh !important', md: '780px !important' },
-
-            borderRadius: { xs: '20px', sm: '24px' },
-            p: 0,
-            m: 'auto !important',
-            overflow: 'hidden',
-            bgcolor: '#ffffff',
-            border: '1px solid #e2e8f0',
-            boxShadow: '0 30px 90px -20px rgba(0, 0, 0, 0.45)',
-            transition: 'none !important',
-            animation: 'none !important',
           },
         }}
       >
@@ -1957,30 +2120,89 @@ export default function UserSettingsBackstage({ onClose, initialBlockId }: Props
                 ) : (
                   <Box sx={{ p: 3, borderRadius: '18px', bgcolor: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: 2.5 }}>
                     <Typography sx={{ fontWeight: 900, fontSize: '1.05rem', color: '#0f172a' }}>
-                      Send Money to Your Bank Account
+                      Saved Bank Payout Account
                     </Typography>
-                    <Box sx={{ p: 2.5, borderRadius: '14px', bgcolor: '#ffffff', border: '1px solid #e2e8f0' }}>
-                      <Typography sx={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>
-                        Ready to Withdraw
-                      </Typography>
-                      <Typography sx={{ fontSize: '1.6rem', fontWeight: 900, color: '#10b981', mt: 0.3 }}>
-                        ₦{(profile.wallet?.withdrawableNP || 0).toLocaleString()}
-                      </Typography>
-                      <Typography sx={{ fontSize: '0.75rem', color: '#94a3b8' }}>
-                        {(profile.wallet?.withdrawableNP || 0).toLocaleString()} NP
-                      </Typography>
-                    </Box>
+
+                    {contributorOnboarding ? (
+                      contributorOnboarding.payoutMode === 'volunteer' ? (
+                        <Alert severity="info" sx={{ borderRadius: '12px' }}>
+                          You are on the <strong>Volunteer / Custom</strong> track, so no bank account is needed right now.
+                        </Alert>
+                      ) : (
+                        <Box sx={{ p: 2.5, borderRadius: '14px', bgcolor: '#ffffff', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: 1.2 }}>
+                          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                              <AccountBalanceIcon sx={{ color: '#059669', fontSize: 20 }} />
+                              <Typography sx={{ fontWeight: 900, fontSize: '0.96rem', color: '#0f172a' }}>
+                                {contributorOnboarding.bankName || 'Bank not added yet'}
+                              </Typography>
+                            </Box>
+                            <Chip
+                              size="small"
+                              label={
+                                contributorOnboarding.status === 'verified'
+                                  ? 'Verified'
+                                  : contributorOnboarding.status === 'submitted'
+                                    ? 'Pending Review'
+                                    : contributorOnboarding.status === 'changes_requested'
+                                      ? 'Fix Needed'
+                                      : 'Not Submitted'
+                              }
+                              sx={{
+                                fontWeight: 800,
+                                bgcolor: STATUS_META[contributorOnboarding.status]?.bgHex,
+                                color: STATUS_META[contributorOnboarding.status]?.hex,
+                              }}
+                            />
+                          </Box>
+
+                          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.5, pt: 0.5 }}>
+                            <Box>
+                              <Typography sx={{ fontSize: '0.7rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>
+                                Account Number (NUBAN)
+                              </Typography>
+                              <Typography sx={{ fontSize: '1.05rem', fontWeight: 900, color: '#0f172a', fontFamily: 'monospace' }}>
+                                {contributorOnboarding.accountNumber || 'Not entered'}
+                              </Typography>
+                            </Box>
+                            <Box>
+                              <Typography sx={{ fontSize: '0.7rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>
+                                Account Holder Name
+                              </Typography>
+                              <Typography sx={{ fontSize: '0.94rem', fontWeight: 800, color: '#0f172a' }}>
+                                {contributorOnboarding.accountHolderName || 'Not entered'}
+                              </Typography>
+                            </Box>
+                          </Box>
+
+                          {contributorOnboarding.payoutRateNote && (
+                            <Typography sx={{ fontSize: '0.78rem', color: '#475569' }}>
+                              Pay plan: <strong>{getPayoutModeLabel(contributorOnboarding.payoutMode)}</strong> ({contributorOnboarding.payoutRateNote})
+                            </Typography>
+                          )}
+                        </Box>
+                      )
+                    ) : (
+                      <Alert severity="info" sx={{ borderRadius: '12px' }}>
+                        No bank account is linked yet. Once an admin invites you as a paid contributor, you can add and verify your Nigerian bank account inside Agreements, ID &amp; Payouts.
+                      </Alert>
+                    )}
+
                     <Button
-                      variant="outlined"
+                      variant="contained"
                       fullWidth
                       startIcon={<AccountBalanceIcon />}
-                      onClick={() => {
-                        setToastMsg('Payout request dispatched to verified Nigerian bank account.');
-                        setActiveModalBlock(null);
+                      onClick={() => setActiveModalBlock('compliance')}
+                      sx={{
+                        borderRadius: '12px',
+                        py: 1.3,
+                        fontWeight: 800,
+                        textTransform: 'none',
+                        bgcolor: '#059669',
+                        '&:hover': { bgcolor: '#047857' },
                       }}
-                      sx={{ borderRadius: '12px', py: 1.3, fontWeight: 800, textTransform: 'none', borderColor: '#cbd5e1', color: '#0f172a' }}
                     >
-                      Withdraw to Bank Account
+                      Manage Bank &amp; Compliance Details
                     </Button>
                   </Box>
                 )}
@@ -2044,8 +2266,12 @@ export default function UserSettingsBackstage({ onClose, initialBlockId }: Props
                             size="small"
                             variant="contained"
                             onClick={() => {
-                              setActiveModalBlock(null);
-                              router.push(q.route);
+                              if ('modalBlock' in q && q.modalBlock) {
+                                setActiveModalBlock(q.modalBlock);
+                              } else {
+                                setActiveModalBlock(null);
+                                router.push(q.route);
+                              }
                             }}
                             sx={{ borderRadius: '10px', bgcolor: '#0f172a', fontWeight: 800, textTransform: 'none', fontSize: '0.8rem', py: 0.8, alignSelf: 'flex-end', px: 2.5 }}
                           >
@@ -2331,6 +2557,14 @@ export default function UserSettingsBackstage({ onClose, initialBlockId }: Props
                   </Box>
                 </Box>
               </Box>
+            )}
+
+            {/* ── BLOCK 7: AGREEMENTS, ID & PAYOUTS ── */}
+            {activeModalBlock === 'compliance' && (
+              <ContributorComplianceBlock
+                initialRecord={contributorOnboarding}
+                onRecordUpdated={(updated) => setContributorOnboarding(updated)}
+              />
             )}
           </Box>
         </Box>

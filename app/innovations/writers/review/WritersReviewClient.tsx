@@ -129,6 +129,20 @@ import {
   type DraftStageInfo,
   type OfficeHourGenderFilter,
 } from '@/lib/writers/draftStages';
+import {
+  inviteContributorFromWritersAdmin,
+  markContributorInviteWaSentAdmin,
+} from '@/lib/actions/contributorOnboarding';
+import {
+  WORK_MODE_OPTIONS,
+  PAYOUT_MODE_OPTIONS,
+  STATUS_META as CONTRIBUTOR_STATUS_META,
+  buildContributorInviteUrl,
+  buildContributorInviteWhatsAppUrl,
+  type ContributorWorkMode,
+  type ContributorPayoutMode,
+  type ContributorOnboardingSummary,
+} from '@/lib/contributors/contributorConstants';
 
 const FONT_DISPLAY = 'var(--font-sora), var(--font-dosis), sans-serif';
 const FONT_BODY = 'var(--font-lexend), var(--font-ysabeau-infant), sans-serif';
@@ -331,6 +345,39 @@ const DURATION_LABELS: Record<string, string> = {
   '4_weeks': '4 Weeks',
   '4_plus_weeks': '4+ Weeks / Staff',
 };
+
+const CONTRIBUTOR_SHORT_LABELS: Record<ContributorOnboardingSummary['status'], string> = {
+  invited: 'Invited',
+  in_progress: 'In Progress',
+  submitted: 'Submitted',
+  changes_requested: 'Fix Requested',
+  verified: 'Verified',
+};
+
+function getContributorChipMeta(onboarding: ContributorOnboardingSummary | null): {
+  label: string;
+  color: string;
+  bg: string;
+  border: string;
+} {
+  if (!onboarding) {
+    return {
+      label: 'Not Invited',
+      color: '#475569',
+      bg: 'rgba(100, 116, 139, 0.09)',
+      border: 'rgba(100, 116, 139, 0.28)',
+    };
+  }
+  const meta = CONTRIBUTOR_STATUS_META[onboarding.status];
+  const shortStatus = CONTRIBUTOR_SHORT_LABELS[onboarding.status] || meta.shortLabel;
+  const modeTag = onboarding.workMode === 'on_site' ? 'On-Site' : 'Remote';
+  return {
+    label: `${shortStatus} · ${modeTag}`,
+    color: meta.hex,
+    bg: meta.bgHex,
+    border: `${meta.hex}45`,
+  };
+}
 
 const PERK_ITEMS: Array<{ key: keyof WriterConfirmedPerks; label: string }> = [
   { key: 'weeklyPayFriday', label: '₦25,000/week — paid weekly after review & verification' },
@@ -735,6 +782,28 @@ export default function WritersReviewClient() {
   const [skipAiFlaggedInBulk, setSkipAiFlaggedInBulk] = useState(true);
   const [proofPreviewFailed, setProofPreviewFailed] = useState<Record<string, boolean>>({});
 
+  // Contributor Account & Onboarding Invite modal state
+  const [contribModalOpen, setContribModalOpen] = useState(false);
+  const [contribTargetApp, setContribTargetApp] = useState<WriterApplicationRecord | null>(null);
+  const [contribFullName, setContribFullName] = useState('');
+  const [contribEmail, setContribEmail] = useState('');
+  const [contribPhone, setContribPhone] = useState('');
+  const [contribWorkMode, setContribWorkMode] = useState<ContributorWorkMode>('remote');
+  const [contribPayoutMode, setContribPayoutMode] = useState<ContributorPayoutMode>('per_deliverable');
+  const [contribRateNote, setContribRateNote] = useState('');
+  const [contribRateNoteCustom, setContribRateNoteCustom] = useState(false);
+  const [contribSaving, setContribSaving] = useState(false);
+  const [contribSavedOnboardingId, setContribSavedOnboardingId] = useState<string | null>(null);
+  const [contribInviteUrl, setContribInviteUrl] = useState('');
+  const [contribWaUrl, setContribWaUrl] = useState('');
+  const [contribCopied, setContribCopied] = useState(false);
+  const [contribEmailSentAt, setContribEmailSentAt] = useState<string | null>(null);
+  const [contribWaSentAt, setContribWaSentAt] = useState<string | null>(null);
+  const [contribFeedback, setContribFeedback] = useState<{
+    type: 'success' | 'info' | 'warning' | 'error';
+    text: string;
+  } | null>(null);
+
   const syncDraftControls = useCallback(
     (app: WriterApplicationRecord | null) => {
       if (!app) return;
@@ -897,6 +966,192 @@ export default function WritersReviewClient() {
     },
     [reviewerName, activeTab, syncDraftControls, fetchProspectsData, fetchAttendancesData]
   );
+
+  const openContributorInviteModal = useCallback((app: WriterApplicationRecord | null) => {
+    setContribFeedback(null);
+    setContribCopied(false);
+    setContribTargetApp(app);
+
+    if (app) {
+      const existing = app.contributorOnboarding;
+      const workMode: ContributorWorkMode = existing?.workMode ?? 'remote';
+      const payoutMode: ContributorPayoutMode = existing?.payoutMode ?? 'per_deliverable';
+      const rateNote = existing?.payoutRateNote ?? '';
+
+      setContribFullName(app.fullName || '');
+      setContribEmail(app.email || '');
+      setContribPhone(app.whatsappPhone || '');
+      setContribWorkMode(workMode);
+      setContribPayoutMode(payoutMode);
+      setContribRateNote(rateNote);
+      setContribRateNoteCustom(Boolean(rateNote));
+
+      if (existing) {
+        const url = buildContributorInviteUrl(existing.inviteToken, existing.email);
+        const wa = buildContributorInviteWhatsAppUrl({
+          whatsappPhone: app.whatsappPhone || '',
+          fullName: app.fullName || '',
+          inviteUrl: url,
+          workMode,
+          payoutMode,
+          payoutRateNote: rateNote || null,
+        });
+        setContribSavedOnboardingId(existing.id);
+        setContribInviteUrl(url);
+        setContribWaUrl(wa);
+        setContribEmailSentAt(existing.inviteEmailSentAt);
+        setContribWaSentAt(existing.inviteWaSentAt);
+      } else {
+        setContribSavedOnboardingId(null);
+        setContribInviteUrl('');
+        setContribWaUrl('');
+        setContribEmailSentAt(null);
+        setContribWaSentAt(null);
+      }
+    } else {
+      setContribFullName('');
+      setContribEmail('');
+      setContribPhone('');
+      setContribWorkMode('remote');
+      setContribPayoutMode('per_deliverable');
+      setContribRateNote('');
+      setContribRateNoteCustom(false);
+      setContribSavedOnboardingId(null);
+      setContribInviteUrl('');
+      setContribWaUrl('');
+      setContribEmailSentAt(null);
+      setContribWaSentAt(null);
+    }
+
+    setContribModalOpen(true);
+  }, []);
+
+  const handleContribWorkModeChange = useCallback(
+    (nextMode: ContributorWorkMode) => {
+      setContribWorkMode(nextMode);
+      if (nextMode === 'on_site' && contribPayoutMode === 'weekly_stipend' && !contribRateNoteCustom) {
+        setContribRateNote('₦25,000/week');
+      }
+    },
+    [contribPayoutMode, contribRateNoteCustom]
+  );
+
+  const handleContribPayoutModeChange = useCallback(
+    (nextPay: ContributorPayoutMode) => {
+      setContribPayoutMode(nextPay);
+      if (contribWorkMode === 'on_site' && nextPay === 'weekly_stipend' && !contribRateNoteCustom) {
+        setContribRateNote('₦25,000/week');
+      } else if (nextPay === 'volunteer' && !contribRateNoteCustom) {
+        setContribRateNote('');
+      }
+    },
+    [contribWorkMode, contribRateNoteCustom]
+  );
+
+  const handleSaveContributorInvite = useCallback(
+    async (sendEmail: boolean) => {
+      if (!unlockedPasscode) return;
+      const cleanName = contribFullName.trim();
+      const cleanEmail = contribEmail.trim().toLowerCase();
+      const cleanPhone = contribPhone.trim();
+
+      if (!contribTargetApp && !cleanName) {
+        setContribFeedback({ type: 'error', text: 'Please enter their full name.' });
+        return;
+      }
+      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        setContribFeedback({ type: 'error', text: 'Please enter a valid email address.' });
+        return;
+      }
+
+      setContribSaving(true);
+      setContribFeedback(null);
+      setContribCopied(false);
+
+      const res = await inviteContributorFromWritersAdmin({
+        passcode: unlockedPasscode,
+        writerApplicationId: contribTargetApp?.id ?? null,
+        fullName: cleanName,
+        email: cleanEmail,
+        whatsappPhone: cleanPhone,
+        workMode: contribWorkMode,
+        payoutMode: contribPayoutMode,
+        payoutRateNote: contribRateNote.trim() || null,
+        sendEmail,
+      });
+
+      setContribSaving(false);
+
+      if (!res.success || !res.record) {
+        setContribFeedback({
+          type: 'error',
+          text: res.error || 'Could not save the contributor invite. Please try again.',
+        });
+        return;
+      }
+
+      setContribSavedOnboardingId(res.record.id);
+      setContribInviteUrl(res.inviteUrl || '');
+      setContribWaUrl(res.whatsappUrl || '');
+      setContribEmailSentAt(res.record.inviteEmailSentAt);
+      setContribWaSentAt(res.record.inviteWaSentAt);
+
+      if (sendEmail && res.emailSent) {
+        setContribFeedback({
+          type: 'success',
+          text: 'Invite saved and email sent. You can also copy the link or send it on WhatsApp below.',
+        });
+      } else if (sendEmail && !res.emailSent) {
+        setContribFeedback({
+          type: 'warning',
+          text: `Invite link saved, but email could not be sent right now (${res.emailError || 'email is not set up'}). Copy the link or send it on WhatsApp below.`,
+        });
+      } else {
+        setContribFeedback({
+          type: 'info',
+          text: 'Invite link saved with no email sent. Copy the link below or open WhatsApp to share it.',
+        });
+      }
+
+      void fetchAdminData(unlockedPasscode, filtersRef.current, false, activeTabRef.current);
+    },
+    [
+      unlockedPasscode,
+      contribFullName,
+      contribEmail,
+      contribPhone,
+      contribTargetApp,
+      contribWorkMode,
+      contribPayoutMode,
+      contribRateNote,
+      fetchAdminData,
+    ]
+  );
+
+  const handleCopyContributorLink = useCallback(async () => {
+    if (!contribInviteUrl) return;
+    try {
+      await navigator.clipboard.writeText(contribInviteUrl);
+      setContribCopied(true);
+      window.setTimeout(() => setContribCopied(false), 2400);
+    } catch {
+      setContribFeedback({
+        type: 'warning',
+        text: 'Could not copy automatically. Please copy the link from the box.',
+      });
+    }
+  }, [contribInviteUrl]);
+
+  const handleOpenContributorWhatsApp = useCallback(async () => {
+    if (!contribWaUrl) return;
+    window.open(contribWaUrl, '_blank', 'noopener,noreferrer');
+    if (!unlockedPasscode || !contribSavedOnboardingId) return;
+    const res = await markContributorInviteWaSentAdmin(unlockedPasscode, contribSavedOnboardingId);
+    if (res.success && res.record) {
+      setContribWaSentAt(res.record.inviteWaSentAt);
+      void fetchAdminData(unlockedPasscode, filtersRef.current, false, activeTabRef.current);
+    }
+  }, [contribWaUrl, unlockedPasscode, contribSavedOnboardingId, fetchAdminData]);
 
   const markWaSent = useCallback(
     (id: string) => {
@@ -2352,6 +2607,24 @@ export default function WritersReviewClient() {
                     }}
                   />
                 )}
+                {app.isCompleted && (() => {
+                  const obMeta = getContributorChipMeta(app.contributorOnboarding);
+                  return (
+                    <Chip
+                      icon={<UserCheck size={13} />}
+                      label={`Onboarding: ${obMeta.label}`}
+                      size="small"
+                      sx={{
+                        fontFamily: FONT_BODY,
+                        fontWeight: 700,
+                        fontSize: '0.72rem',
+                        bgcolor: obMeta.bg,
+                        color: obMeta.color,
+                        border: `1.5px solid ${obMeta.border}`,
+                      }}
+                    />
+                  );
+                })()}
               </Stack>
 
               <Typography
@@ -2500,6 +2773,38 @@ export default function WritersReviewClient() {
                       border: `1.5px solid ${STATUS_META.joined_call.border}`,
                     }}
                   />
+                )}
+
+                {app.isCompleted && (
+                  <Button
+                    type="button"
+                    variant={app.contributorOnboarding ? 'outlined' : 'contained'}
+                    startIcon={<UserPlus size={15} />}
+                    onClick={() => openContributorInviteModal(app)}
+                    sx={{
+                      ...(app.contributorOnboarding
+                        ? {
+                            borderColor: PALETTE.emeraldBorder,
+                            borderWidth: '1.5px',
+                            bgcolor: '#FFFFFF',
+                            color: PALETTE.forest,
+                            '&:hover': { bgcolor: PALETTE.emeraldGlass },
+                          }
+                        : {
+                            bgcolor: PALETTE.forest,
+                            color: '#FFFFFF',
+                            '&:hover': { bgcolor: PALETTE.emerald },
+                          }),
+                      fontFamily: FONT_BODY,
+                      fontWeight: 700,
+                      fontSize: '0.82rem',
+                      textTransform: 'none',
+                      borderRadius: '12px',
+                      px: 1.75,
+                    }}
+                  >
+                    {app.contributorOnboarding ? 'Manage Invite' : 'Account & Onboarding Invite'}
+                  </Button>
                 )}
 
                 {!app.isCompleted && (
@@ -3992,29 +4297,55 @@ export default function WritersReviewClient() {
                               : 'Invite active incomplete drafts to the live Q&A call with their saved resume link. Automatically excludes Archived, Joined Call, and Opted-Out drafts.'}
                           </Typography>
                         </Box>
-                        <Button
-                          type="button"
-                          size="small"
-                          variant="outlined"
-                          startIcon={copiedCheckInLink ? <CheckCircle2 size={14} /> : <Copy size={14} />}
-                          onClick={handleCopyCheckInLink}
-                          sx={{
-                            borderRadius: '11px',
-                            borderColor: copiedCheckInLink ? PALETTE.emerald : PALETTE.emeraldBorder,
-                            borderWidth: '1.5px',
-                            bgcolor: copiedCheckInLink ? PALETTE.emeraldGlass : '#FFFFFF',
-                            color: PALETTE.forest,
-                            fontFamily: FONT_BODY,
-                            fontWeight: 700,
-                            fontSize: '0.78rem',
-                            textTransform: 'none',
-                            whiteSpace: 'nowrap',
-                            px: 1.5,
-                            py: 0.65,
-                          }}
-                        >
-                          {copiedCheckInLink ? 'Check-In Link Copied ✓' : 'Copy Call Check-In Link'}
-                        </Button>
+                        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+                          {activeTab === 'pipeline' && (
+                            <Button
+                              type="button"
+                              size="small"
+                              variant="contained"
+                              startIcon={<UserPlus size={14} />}
+                              onClick={() => openContributorInviteModal(null)}
+                              sx={{
+                                borderRadius: '11px',
+                                bgcolor: PALETTE.forest,
+                                color: '#FFFFFF',
+                                fontFamily: FONT_BODY,
+                                fontWeight: 700,
+                                fontSize: '0.78rem',
+                                textTransform: 'none',
+                                whiteSpace: 'nowrap',
+                                px: 1.5,
+                                py: 0.65,
+                                '&:hover': { bgcolor: PALETTE.emerald },
+                              }}
+                            >
+                              Manual Contributor Invite
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            size="small"
+                            variant="outlined"
+                            startIcon={copiedCheckInLink ? <CheckCircle2 size={14} /> : <Copy size={14} />}
+                            onClick={handleCopyCheckInLink}
+                            sx={{
+                              borderRadius: '11px',
+                              borderColor: copiedCheckInLink ? PALETTE.emerald : PALETTE.emeraldBorder,
+                              borderWidth: '1.5px',
+                              bgcolor: copiedCheckInLink ? PALETTE.emeraldGlass : '#FFFFFF',
+                              color: PALETTE.forest,
+                              fontFamily: FONT_BODY,
+                              fontWeight: 700,
+                              fontSize: '0.78rem',
+                              textTransform: 'none',
+                              whiteSpace: 'nowrap',
+                              px: 1.5,
+                              py: 0.65,
+                            }}
+                          >
+                            {copiedCheckInLink ? 'Check-In Link Copied ✓' : 'Copy Call Check-In Link'}
+                          </Button>
+                        </Stack>
                       </Stack>
 
                       <Grid container spacing={1.5}>
@@ -4856,6 +5187,23 @@ export default function WritersReviewClient() {
                                       }}
                                     />
                                   )}
+                                  {app.isCompleted && (() => {
+                                    const obMeta = getContributorChipMeta(app.contributorOnboarding);
+                                    return (
+                                      <Chip
+                                        label={obMeta.label}
+                                        size="small"
+                                        sx={{
+                                          height: 21,
+                                          fontSize: '0.68rem',
+                                          fontWeight: 700,
+                                          bgcolor: obMeta.bg,
+                                          color: obMeta.color,
+                                          border: `1.5px solid ${obMeta.border}`,
+                                        }}
+                                      />
+                                    );
+                                  })()}
                                 </Stack>
 
                                 {optedOut ? (
@@ -5015,6 +5363,46 @@ export default function WritersReviewClient() {
                                     )}
                                   </Stack>
                                 ) : null}
+                                {app.isCompleted && !optedOut && !archived && (
+                                  <Box sx={{ mt: 0.9 }}>
+                                    <Button
+                                      type="button"
+                                      size="small"
+                                      fullWidth
+                                      variant="outlined"
+                                      startIcon={<UserPlus size={13} />}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openContributorInviteModal(app);
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+                                      }}
+                                      sx={{
+                                        borderColor: app.contributorOnboarding
+                                          ? PALETTE.emeraldBorder
+                                          : PALETTE.glassBorderStrong,
+                                        borderWidth: '1.5px',
+                                        color: app.contributorOnboarding ? PALETTE.forest : PALETTE.ink,
+                                        bgcolor: app.contributorOnboarding
+                                          ? 'rgba(16, 185, 129, 0.05)'
+                                          : '#FFFFFF',
+                                        fontFamily: FONT_BODY,
+                                        fontWeight: 700,
+                                        fontSize: '0.74rem',
+                                        textTransform: 'none',
+                                        borderRadius: '10px',
+                                        py: 0.55,
+                                        '&:hover': {
+                                          bgcolor: PALETTE.emeraldGlass,
+                                          borderColor: PALETTE.emerald,
+                                        },
+                                      }}
+                                    >
+                                      {app.contributorOnboarding ? 'Manage Invite' : 'Account & Onboarding Invite'}
+                                    </Button>
+                                  </Box>
+                                )}
                               </Box>
                             );
                           })}
@@ -6858,6 +7246,435 @@ export default function WritersReviewClient() {
             </>
           );
         })()}
+      </Dialog>
+
+      {/* Contributor Account & Onboarding Invite Dialog */}
+      <Dialog
+        open={contribModalOpen}
+        onClose={() => {
+          if (!contribSaving) setContribModalOpen(false);
+        }}
+        fullWidth
+        maxWidth="sm"
+        slotProps={{
+          backdrop: {
+            sx: {
+              backgroundColor: 'rgba(15, 23, 42, 0.52)',
+              backdropFilter: 'blur(3px)',
+            },
+          },
+          paper: {
+            sx: {
+              borderRadius: '20px',
+              bgcolor: '#FFFFFF',
+              backgroundColor: '#FFFFFF',
+              backgroundImage: 'none',
+              backdropFilter: 'none',
+              opacity: 1,
+              color: PALETTE.ink,
+              border: `1.5px solid ${PALETTE.glassBorder}`,
+              boxShadow: '0 24px 64px rgba(15, 23, 42, 0.24)',
+              overflow: 'hidden',
+            },
+          },
+        }}
+      >
+        <DialogTitle
+          sx={{
+            bgcolor: '#FFFFFF',
+            backgroundImage: 'none',
+            pb: 1.25,
+            borderBottom: `1px solid ${PALETTE.glassBorder}`,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 1.5,
+          }}
+        >
+          <Box>
+            <Typography
+              sx={{
+                fontFamily: FONT_DISPLAY,
+                fontWeight: 800,
+                fontSize: '1.1rem',
+                color: PALETTE.ink,
+              }}
+            >
+              {contribTargetApp
+                ? contribTargetApp.contributorOnboarding
+                  ? 'Manage Contributor Invite'
+                  : 'Account & Onboarding Invite'
+                : 'Manual Contributor Invite'}
+            </Typography>
+            <Typography sx={{ fontSize: '0.82rem', color: PALETTE.inkMuted, mt: 0.25 }}>
+              Pick work mode and pay plan. Share the private link by email or WhatsApp.
+            </Typography>
+          </Box>
+          <IconButton
+            aria-label="Close invite dialog"
+            onClick={() => setContribModalOpen(false)}
+            disabled={contribSaving}
+            sx={{ color: PALETTE.inkSubtle }}
+          >
+            <X size={18} />
+          </IconButton>
+        </DialogTitle>
+
+        <DialogContent sx={{ bgcolor: '#FFFFFF', backgroundImage: 'none', pt: 2.25, pb: 2 }}>
+          <Stack spacing={2}>
+            {contribTargetApp ? (
+              <Box
+                sx={{
+                  p: 1.75,
+                  borderRadius: '14px',
+                  bgcolor: 'rgba(248, 250, 252, 0.95)',
+                  border: `1.5px solid ${PALETTE.glassBorder}`,
+                }}
+              >
+                <Stack
+                  direction="row"
+                  spacing={1}
+                  sx={{ justifyContent: 'space-between', alignItems: 'flex-start', mb: 0.5 }}
+                >
+                  <Typography sx={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: '0.96rem', color: PALETTE.ink }}>
+                    {contribTargetApp.fullName || 'Applicant'}
+                  </Typography>
+                  {(() => {
+                    const obMeta = getContributorChipMeta(contribTargetApp.contributorOnboarding);
+                    return (
+                      <Chip
+                        label={obMeta.label}
+                        size="small"
+                        sx={{
+                          height: 22,
+                          fontSize: '0.7rem',
+                          fontWeight: 700,
+                          bgcolor: obMeta.bg,
+                          color: obMeta.color,
+                          border: `1.5px solid ${obMeta.border}`,
+                        }}
+                      />
+                    );
+                  })()}
+                </Stack>
+                <Typography sx={{ fontSize: '0.82rem', color: PALETTE.inkMuted }}>
+                  Email: {contribTargetApp.email || 'Missing'}
+                </Typography>
+                <Typography sx={{ fontSize: '0.82rem', color: PALETTE.inkMuted }}>
+                  WhatsApp: {contribTargetApp.whatsappPhone || 'Missing'}
+                </Typography>
+                {(!contribTargetApp.fullName?.trim() ||
+                  !contribTargetApp.email?.trim() ||
+                  !contribTargetApp.whatsappPhone?.trim()) && (
+                  <Stack spacing={1.25} sx={{ mt: 1.5 }}>
+                    {!contribTargetApp.fullName?.trim() && (
+                      <TextField
+                        fullWidth
+                        size="small"
+                        label="Full Name"
+                        value={contribFullName}
+                        onChange={(e) => setContribFullName(e.target.value)}
+                        slotProps={{ input: { sx: { borderRadius: '12px', bgcolor: '#FFFFFF', fontSize: '16px' } } }}
+                      />
+                    )}
+                    {!contribTargetApp.email?.trim() && (
+                      <TextField
+                        fullWidth
+                        size="small"
+                        type="email"
+                        label="Email Address"
+                        value={contribEmail}
+                        onChange={(e) => setContribEmail(e.target.value)}
+                        slotProps={{ input: { sx: { borderRadius: '12px', bgcolor: '#FFFFFF', fontSize: '16px' } } }}
+                      />
+                    )}
+                    {!contribTargetApp.whatsappPhone?.trim() && (
+                      <TextField
+                        fullWidth
+                        size="small"
+                        label="WhatsApp Phone"
+                        placeholder="08012345678"
+                        value={contribPhone}
+                        onChange={(e) => setContribPhone(e.target.value)}
+                        slotProps={{ input: { sx: { borderRadius: '12px', bgcolor: '#FFFFFF', fontSize: '16px' } } }}
+                      />
+                    )}
+                  </Stack>
+                )}
+              </Box>
+            ) : (
+              <Stack spacing={1.5}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  required
+                  label="Full Name"
+                  placeholder="Ada Obi"
+                  value={contribFullName}
+                  onChange={(e) => setContribFullName(e.target.value)}
+                  slotProps={{ input: { sx: { borderRadius: '12px', bgcolor: '#FFFFFF', fontSize: '16px' } } }}
+                />
+                <Grid container spacing={1.5}>
+                  <Grid size={{ xs: 12, sm: 6 }}>
+                    <TextField
+                      fullWidth
+                      size="small"
+                      required
+                      type="email"
+                      label="Email Address"
+                      placeholder="ada@example.com"
+                      value={contribEmail}
+                      onChange={(e) => setContribEmail(e.target.value)}
+                      slotProps={{ input: { sx: { borderRadius: '12px', bgcolor: '#FFFFFF', fontSize: '16px' } } }}
+                    />
+                  </Grid>
+                  <Grid size={{ xs: 12, sm: 6 }}>
+                    <TextField
+                      fullWidth
+                      size="small"
+                      label="WhatsApp Phone"
+                      placeholder="08012345678"
+                      value={contribPhone}
+                      onChange={(e) => setContribPhone(e.target.value)}
+                      slotProps={{ input: { sx: { borderRadius: '12px', bgcolor: '#FFFFFF', fontSize: '16px' } } }}
+                    />
+                  </Grid>
+                </Grid>
+              </Stack>
+            )}
+
+            <Box>
+              <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, color: PALETTE.ink, mb: 0.85 }}>
+                Work Mode
+              </Typography>
+              <Grid container spacing={1.25}>
+                {WORK_MODE_OPTIONS.map((opt) => {
+                  const selected = contribWorkMode === opt.value;
+                  return (
+                    <Grid key={opt.value} size={{ xs: 12, sm: 6 }}>
+                      <Box
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handleContribWorkModeChange(opt.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleContribWorkModeChange(opt.value);
+                          }
+                        }}
+                        sx={{
+                          p: 1.5,
+                          borderRadius: '14px',
+                          cursor: 'pointer',
+                          bgcolor: selected ? PALETTE.emeraldGlass : '#FFFFFF',
+                          border: `1.5px solid ${selected ? PALETTE.emerald : PALETTE.glassBorderStrong}`,
+                          transition: 'all 140ms ease',
+                          '&:hover': { borderColor: PALETTE.emerald },
+                        }}
+                      >
+                        <Typography sx={{ fontSize: '0.86rem', fontWeight: 700, color: selected ? PALETTE.forest : PALETTE.ink }}>
+                          {opt.label}
+                        </Typography>
+                        <Typography sx={{ fontSize: '0.76rem', color: PALETTE.inkMuted, mt: 0.3 }}>
+                          {opt.description}
+                        </Typography>
+                      </Box>
+                    </Grid>
+                  );
+                })}
+              </Grid>
+            </Box>
+
+            <TextField
+              select
+              fullWidth
+              size="small"
+              label="Payout Mode"
+              value={contribPayoutMode}
+              onChange={(e) => handleContribPayoutModeChange(e.target.value as ContributorPayoutMode)}
+              slotProps={{ input: { sx: { borderRadius: '12px', bgcolor: '#FFFFFF', fontSize: '16px' } } }}
+            >
+              {PAYOUT_MODE_OPTIONS.map((opt) => (
+                <MenuItem key={opt.value} value={opt.value}>
+                  {opt.label} ({opt.description})
+                </MenuItem>
+              ))}
+            </TextField>
+
+            <TextField
+              fullWidth
+              size="small"
+              label="Rate / Stipend Note"
+              placeholder={
+                contribPayoutMode === 'volunteer'
+                  ? 'Optional note'
+                  : contribWorkMode === 'on_site' && contribPayoutMode === 'weekly_stipend'
+                    ? '₦25,000/week'
+                    : 'e.g. ₦10,000/approved dossier'
+              }
+              helperText={
+                contribWorkMode === 'on_site' && contribPayoutMode === 'weekly_stipend'
+                  ? 'Pre-filled for on-site weekly pay. Edit it if needed.'
+                  : 'Shown in the invite email and WhatsApp message.'
+              }
+              value={contribRateNote}
+              onChange={(e) => {
+                setContribRateNote(e.target.value);
+                setContribRateNoteCustom(e.target.value.trim().length > 0);
+              }}
+              slotProps={{ input: { sx: { borderRadius: '12px', bgcolor: '#FFFFFF', fontSize: '16px' } } }}
+            />
+
+            {contribFeedback && (
+              <Alert
+                severity={contribFeedback.type}
+                onClose={() => setContribFeedback(null)}
+                sx={{ borderRadius: '12px', fontSize: '0.84rem' }}
+              >
+                {contribFeedback.text}
+              </Alert>
+            )}
+
+            {contribInviteUrl && (
+              <Box
+                sx={{
+                  p: 1.75,
+                  borderRadius: '14px',
+                  bgcolor: 'rgba(16, 185, 129, 0.06)',
+                  border: `1.5px solid ${PALETTE.emeraldBorder}`,
+                }}
+              >
+                <Typography sx={{ fontSize: '0.78rem', fontWeight: 700, color: PALETTE.forest, mb: 0.75 }}>
+                  Personal Onboarding Link
+                </Typography>
+                <TextField
+                  fullWidth
+                  size="small"
+                  value={contribInviteUrl}
+                  slotProps={{
+                    input: {
+                      readOnly: true,
+                      sx: { borderRadius: '10px', bgcolor: '#FFFFFF', fontSize: '0.8rem' },
+                    },
+                  }}
+                />
+                <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', mt: 1.25 }}>
+                  <Button
+                    type="button"
+                    size="small"
+                    variant="outlined"
+                    startIcon={contribCopied ? <CheckCircle2 size={14} /> : <Copy size={14} />}
+                    onClick={handleCopyContributorLink}
+                    sx={{
+                      borderRadius: '10px',
+                      borderColor: PALETTE.emeraldBorder,
+                      borderWidth: '1.5px',
+                      bgcolor: contribCopied ? PALETTE.emeraldGlass : '#FFFFFF',
+                      color: PALETTE.forest,
+                      fontWeight: 700,
+                      fontSize: '0.78rem',
+                      textTransform: 'none',
+                    }}
+                  >
+                    {contribCopied ? 'Link Copied' : 'Copy Onboarding Link'}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="small"
+                    variant="contained"
+                    startIcon={<MessageCircle size={14} />}
+                    onClick={handleOpenContributorWhatsApp}
+                    sx={{
+                      borderRadius: '10px',
+                      bgcolor: PALETTE.emerald,
+                      color: '#FFFFFF',
+                      fontWeight: 700,
+                      fontSize: '0.78rem',
+                      textTransform: 'none',
+                      '&:hover': { bgcolor: PALETTE.forest },
+                    }}
+                  >
+                    Open WhatsApp Invite
+                  </Button>
+                </Stack>
+                {(contribEmailSentAt || contribWaSentAt) && (
+                  <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap', mt: 1 }}>
+                    {contribEmailSentAt && (
+                      <Typography sx={{ fontSize: '0.74rem', fontWeight: 600, color: '#1D4ED8' }}>
+                        Email sent: {formatDateTime(contribEmailSentAt)}
+                      </Typography>
+                    )}
+                    {contribWaSentAt && (
+                      <Typography sx={{ fontSize: '0.74rem', fontWeight: 600, color: PALETTE.forest }}>
+                        WhatsApp opened: {formatDateTime(contribWaSentAt)}
+                      </Typography>
+                    )}
+                  </Stack>
+                )}
+              </Box>
+            )}
+          </Stack>
+        </DialogContent>
+
+        <DialogActions
+          sx={{
+            bgcolor: '#FFFFFF',
+            backgroundImage: 'none',
+            px: 3,
+            py: 2,
+            borderTop: `1px solid ${PALETTE.glassBorder}`,
+            flexWrap: 'wrap',
+            gap: 1,
+            justifyContent: 'space-between',
+          }}
+        >
+          <Button
+            type="button"
+            variant="text"
+            disabled={contribSaving}
+            onClick={() => setContribModalOpen(false)}
+            sx={{ fontWeight: 700, color: PALETTE.inkMuted, textTransform: 'none' }}
+          >
+            Close
+          </Button>
+          <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+            <Button
+              type="button"
+              variant="outlined"
+              disabled={contribSaving}
+              onClick={() => void handleSaveContributorInvite(false)}
+              sx={{
+                borderRadius: '12px',
+                borderColor: PALETTE.glassBorderStrong,
+                borderWidth: '1.5px',
+                color: PALETTE.ink,
+                fontWeight: 700,
+                fontSize: '0.82rem',
+                textTransform: 'none',
+              }}
+            >
+              Save Link Only (No Email)
+            </Button>
+            <Button
+              type="button"
+              variant="contained"
+              disabled={contribSaving}
+              startIcon={contribSaving ? <CircularProgress size={14} color="inherit" /> : <Send size={14} />}
+              onClick={() => void handleSaveContributorInvite(true)}
+              sx={{
+                borderRadius: '12px',
+                bgcolor: PALETTE.forest,
+                color: '#FFFFFF',
+                fontWeight: 700,
+                fontSize: '0.82rem',
+                textTransform: 'none',
+                '&:hover': { bgcolor: PALETTE.emerald },
+              }}
+            >
+              {contribSaving ? 'Saving...' : 'Save & Send Email Invite'}
+            </Button>
+          </Stack>
+        </DialogActions>
       </Dialog>
     </Box>
   );
