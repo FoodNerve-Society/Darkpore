@@ -3,6 +3,10 @@
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db/client';
 import { adminAuth } from '@/lib/firebase/admin';
+import {
+  computePublicBookStoryRollup,
+  type PublicBookStoryRollup,
+} from '@/lib/books/storyDeskConstants';
 
 // ============================================================
 // PUBLIC & ADMIN TYPES
@@ -81,6 +85,7 @@ export interface BookOrProjectRecord {
 
 export interface BookOrProjectDetailRecord extends BookOrProjectRecord {
   publicSupporters: PublicSupporterEntry[];
+  storyRollup: PublicBookStoryRollup | null;
 }
 
 export interface CampaignContributionRecord {
@@ -582,9 +587,23 @@ export async function getBookOrProjectBySlugOrId(
       createdAt: c.createdAt.toISOString(),
     }));
 
+  let storyRollup: PublicBookStoryRollup | null = null;
+  if (base.tier === 'book') {
+    const slotRows = await prisma.bookStorySlot.findMany({
+      where: { campaignId: row.id },
+      select: {
+        chapterNumber: true,
+        status: true,
+        continent: true,
+      },
+    });
+    storyRollup = computePublicBookStoryRollup(slotRows);
+  }
+
   return {
     ...base,
     publicSupporters,
+    storyRollup,
   };
 }
 

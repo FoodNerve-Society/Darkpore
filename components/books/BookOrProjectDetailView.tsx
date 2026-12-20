@@ -44,6 +44,7 @@ import {
   type ChapterOrMilestoneEntry,
   type SupportContributionType,
 } from '@/lib/actions/booksAndProjects';
+import type { PublicChapterStoryStats } from '@/lib/books/storyDeskConstants';
 
 // Daylight Editorial Prestige palette tokens
 const PAPER_GROUND = '#FAFBF9';
@@ -292,6 +293,20 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
     [item.chapters],
   );
   const mappedStoriesCount = extractMappedStoriesCount(item);
+  const liveRollup =
+    isBook && item.storyRollup && item.storyRollup.totalSlots > 0 ? item.storyRollup : null;
+  const rollupCaption = liveRollup
+    ? [
+        liveRollup.interviewsCount > 0
+          ? `${liveRollup.interviewsCount} ${liveRollup.interviewsCount === 1 ? 'interview' : 'interviews'} recorded`
+          : '',
+        liveRollup.continentsCount > 0
+          ? `${liveRollup.continentsCount} ${liveRollup.continentsCount === 1 ? 'continent' : 'continents'}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
   const totalPledgesDisplay = Math.max(item.totalPledges, item.backerCount) + localPledgeDelta;
 
   const lifecycleStages = isBook ? BOOK_LIFECYCLE : PROJECT_LIFECYCLE;
@@ -664,22 +679,30 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
               value={String(item.chapters.length)}
               label={isBook ? 'Chapters in ledger' : 'Tracked milestones'}
             />
-            <MetricCell
-              value={
-                mappedStoriesCount !== null
-                  ? String(mappedStoriesCount)
-                  : totalSources > 0
-                    ? String(totalSources)
-                    : String(item.chapters.length)
-              }
-              label={
-                mappedStoriesCount !== null
-                  ? 'Real stories being mapped'
-                  : totalSources > 0
-                    ? 'Primary sources verified'
-                    : 'Core workstreams'
-              }
-            />
+            {liveRollup ? (
+              <MetricCell
+                value={`${liveRollup.mappedCount} / ${liveRollup.totalSlots}`}
+                label="Stories mapped"
+                caption={rollupCaption}
+              />
+            ) : (
+              <MetricCell
+                value={
+                  mappedStoriesCount !== null
+                    ? String(mappedStoriesCount)
+                    : totalSources > 0
+                      ? String(totalSources)
+                      : String(item.chapters.length)
+                }
+                label={
+                  mappedStoriesCount !== null
+                    ? 'Real stories being mapped'
+                    : totalSources > 0
+                      ? 'Primary sources verified'
+                      : 'Core workstreams'
+                }
+              />
+            )}
             <MetricCell
               value={String(activeTeam.length)}
               label={isBook ? 'Active researchers' : 'Active contributors'}
@@ -811,6 +834,13 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
                       key={`${chapter.number}-${chapter.title}`}
                       chapter={chapter}
                       isBook={isBook}
+                      chapterStoryStats={
+                        isBook
+                          ? (item.storyRollup?.byChapter?.find(
+                              (stats) => stats.chapterNumber === chapter.number,
+                            ) ?? null)
+                          : null
+                      }
                       expanded={expandedChapterNum === chapter.number}
                       onToggle={() => toggleChapter(chapter.number)}
                     />
@@ -1479,7 +1509,15 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
   );
 }
 
-function MetricCell({ value, label }: { value: string; label: string }) {
+function MetricCell({
+  value,
+  label,
+  caption,
+}: {
+  value: string;
+  label: string;
+  caption?: string;
+}) {
   return (
     <Box>
       <Typography
@@ -1497,6 +1535,19 @@ function MetricCell({ value, label }: { value: string; label: string }) {
       <Typography sx={{ fontSize: '0.82rem', color: SECONDARY_INK, mt: 0.45 }}>
         {label}
       </Typography>
+      {caption ? (
+        <Typography
+          sx={{
+            fontSize: '0.74rem',
+            color: FOREST_DEEP,
+            mt: 0.25,
+            lineHeight: 1.4,
+            fontVariantNumeric: 'tabular-nums',
+          }}
+        >
+          {caption}
+        </Typography>
+      ) : null}
     </Box>
   );
 }
@@ -1504,11 +1555,13 @@ function MetricCell({ value, label }: { value: string; label: string }) {
 function ChapterLedgerRow({
   chapter,
   isBook,
+  chapterStoryStats,
   expanded,
   onToggle,
 }: {
   chapter: ChapterOrMilestoneEntry;
   isBook: boolean;
+  chapterStoryStats: PublicChapterStoryStats | null;
   expanded: boolean;
   onToggle: () => void;
 }) {
@@ -1519,6 +1572,8 @@ function ChapterLedgerRow({
   );
   const isAdvanced = completedComponents >= Math.ceil(totalComponents * 0.7);
   const formattedNumber = String(chapter.number).padStart(2, '0');
+  const storyStats =
+    isBook && chapterStoryStats && chapterStoryStats.totalSlots > 0 ? chapterStoryStats : null;
 
   return (
     <Box
@@ -1613,6 +1668,19 @@ function ChapterLedgerRow({
                   }}
                 >
                   {completedComponents}/{totalComponents} components ready
+                </Typography>
+              )}
+              {storyStats && storyStats.mappedCount > 0 && (
+                <Typography
+                  component="span"
+                  sx={{
+                    fontSize: '0.76rem',
+                    fontWeight: 600,
+                    color: FOREST_DEEP,
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  {storyStats.mappedCount}/{storyStats.totalSlots} stories
                 </Typography>
               )}
             </Stack>
@@ -1734,6 +1802,39 @@ function ChapterLedgerRow({
                   </span>
                 </Stack>
               )}
+            </Stack>
+          )}
+
+          {/* Spoiler-free story progress (counts only, no names or titles) */}
+          {storyStats && (
+            <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', mb: 2 }}>
+              {[
+                `${storyStats.mappedCount}/${storyStats.totalSlots} stories mapped`,
+                `${storyStats.interviewsCount} ${storyStats.interviewsCount === 1 ? 'interview' : 'interviews'} recorded`,
+                ...(storyStats.continentsCount > 0
+                  ? [
+                      `${storyStats.continentsCount} ${storyStats.continentsCount === 1 ? 'continent' : 'continents'} covered`,
+                    ]
+                  : []),
+              ].map((text) => (
+                <Box
+                  key={text}
+                  component="span"
+                  sx={{
+                    px: 1.15,
+                    py: 0.3,
+                    borderRadius: '999px',
+                    fontSize: '0.76rem',
+                    fontWeight: 600,
+                    bgcolor: FOREST_WASH,
+                    border: `1px solid ${FOREST_BORDER}`,
+                    color: FOREST_DEEP,
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  {text}
+                </Box>
+              ))}
             </Stack>
           )}
 

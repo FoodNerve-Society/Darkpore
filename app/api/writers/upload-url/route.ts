@@ -5,7 +5,11 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import cloudinary from '@/lib/cloudinary';
 import { r2Client } from '@/lib/storage';
 
-type UploadKind = 'video' | 'proof_doc' | 'compliance_doc';
+type UploadKind =
+  | 'video'
+  | 'proof_doc'
+  | 'compliance_doc'
+  | 'guest_interview_media';
 
 const UPLOAD_POLICIES: Record<
   UploadKind,
@@ -44,6 +48,24 @@ const UPLOAD_POLICIES: Record<
       'application/pdf',
     ]),
   },
+  guest_interview_media: {
+    folder: 'books_guest_interviews/media',
+    maxBytes: 100 * 1024 * 1024,
+    maxLabel: '100MB',
+    allowedTypes: new Set([
+      'video/mp4',
+      'video/quicktime',
+      'video/webm',
+      'video/x-m4v',
+      'audio/mpeg',
+      'audio/mp4',
+      'audio/x-m4a',
+      'audio/wav',
+      'audio/webm',
+      'audio/ogg',
+      'application/pdf',
+    ]),
+  },
 };
 
 export async function POST(req: NextRequest) {
@@ -62,9 +84,17 @@ export async function POST(req: NextRequest) {
     const fileSize = Number(body.fileSize);
     const kind = body.kind as UploadKind;
 
-    if (kind !== 'video' && kind !== 'proof_doc' && kind !== 'compliance_doc') {
+    if (
+      kind !== 'video' &&
+      kind !== 'proof_doc' &&
+      kind !== 'compliance_doc' &&
+      kind !== 'guest_interview_media'
+    ) {
       return NextResponse.json(
-        { error: 'Invalid upload kind. Expected "video", "proof_doc", or "compliance_doc".' },
+        {
+          error:
+            'Invalid upload kind. Expected "video", "proof_doc", "compliance_doc", or "guest_interview_media".',
+        },
         { status: 400 }
       );
     }
@@ -115,7 +145,11 @@ export async function POST(req: NextRequest) {
         { folder, timestamp },
         apiSecret
       );
-      const resourceType = kind === 'video' ? 'video' : 'auto';
+      const resourceType =
+        kind === 'video' ||
+        (kind === 'guest_interview_media' && baseContentType !== 'application/pdf')
+          ? 'video'
+          : 'auto';
 
       return NextResponse.json({
         provider: 'cloudinary' as const,

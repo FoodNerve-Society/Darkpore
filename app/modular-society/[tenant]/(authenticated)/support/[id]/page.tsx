@@ -25,6 +25,8 @@ import {
 import { useParams, useRouter } from "next/navigation";
 import { useSociety } from "@/context/SocietyContext";
 import { auth } from "@/lib/firebase/client";
+import { checkBookStoryDeskAccess } from "@/lib/actions/bookStoryDesk";
+import BookStoryDeskPanel from "@/components/books/BookStoryDeskPanel";
 import {
   getBookOrProjectBySlugOrId,
   getCampaignContributionsAdmin,
@@ -464,6 +466,34 @@ export default function CampaignDetailPage() {
 
   const adminUid = profile?.uid ?? user?.uid ?? null;
 
+  // Story Desk access (books only). Admins always have access.
+  const [deskAccessGranted, setDeskAccessGranted] = useState(false);
+  const [activeView, setActiveView] = useState<"overview" | "story_desk">("overview");
+  const isBookCampaign = campaign?.tier === "book";
+
+  useEffect(() => {
+    if (!isBookCampaign || isAdmin) return;
+    let active = true;
+    (async () => {
+      try {
+        const idToken =
+          (await auth.currentUser?.getIdToken()) ??
+          (await user?.getIdToken()) ??
+          null;
+        const res = await checkBookStoryDeskAccess(idToken, adminUid);
+        if (active) setDeskAccessGranted(Boolean(res.hasAccess));
+      } catch {
+        if (active) setDeskAccessGranted(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isBookCampaign, isAdmin, user, adminUid]);
+
+  const canAccessStoryDesk = isBookCampaign && (isAdmin || deskAccessGranted);
+  const showStoryDesk = canAccessStoryDesk && activeView === "story_desk";
+
   const refreshRecord = useCallback(async () => {
     if (!id) return;
     const data = await getBookOrProjectBySlugOrId(id);
@@ -690,7 +720,7 @@ export default function CampaignDetailPage() {
         overflowX: "hidden",
       }}
     >
-      <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 1080, mx: "auto", pb: 8 }}>
+      <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: showStoryDesk ? 1360 : 1080, mx: "auto", pb: 8 }}>
         {/* Back Nav */}
         <Box sx={{ mb: 2 }}>
           <Button
@@ -795,6 +825,59 @@ export default function CampaignDetailPage() {
           </Box>
         </Box>
 
+        {canAccessStoryDesk && (
+          <Box
+            role="tablist"
+            aria-label="Book view"
+            sx={{
+              display: "flex",
+              gap: 0.6,
+              p: 0.6,
+              mb: 3,
+              bgcolor: "#ffffff",
+              border: "1px solid rgba(15,23,42,0.1)",
+              borderRadius: "14px",
+              width: "fit-content",
+              maxWidth: "100%",
+              flexWrap: "wrap",
+            }}
+          >
+            {(
+              [
+                { key: "overview", label: "Book Overview & Pledges" },
+                { key: "story_desk", label: "48-Story & Interview Desk" },
+              ] as const
+            ).map((tab) => {
+              const selected = activeView === tab.key;
+              return (
+                <Button
+                  key={tab.key}
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setActiveView(tab.key)}
+                  sx={{
+                    textTransform: "none",
+                    fontWeight: 800,
+                    fontSize: "0.86rem",
+                    borderRadius: "10px",
+                    px: 2.2,
+                    py: 0.9,
+                    color: selected ? "#ffffff" : SLATE_SECONDARY,
+                    bgcolor: selected ? FOREST : "transparent",
+                    "&:hover": { bgcolor: selected ? FOREST_DEEP : alpha(SLATE_INK, 0.05) },
+                  }}
+                >
+                  {tab.label}
+                </Button>
+              );
+            })}
+          </Box>
+        )}
+
+        {showStoryDesk ? (
+          <BookStoryDeskPanel campaign={campaign} isAdmin={isAdmin} />
+        ) : (
+        <>
         {/* Non-monetary Trust / Stats Strip */}
         <Paper
           elevation={0}
@@ -1524,6 +1607,8 @@ export default function CampaignDetailPage() {
             </Paper>
           </Box>
         </Box>
+        </>
+        )}
       </Box>
 
       {/* Contribute / Reserve Copies Modal */}

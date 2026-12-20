@@ -70,6 +70,7 @@ model User {
   savedItems            SavedItem[]
   jobApplications       JobApplication[]
   contributorOnboarding ContributorOnboarding?
+  assignedStorySlots    BookStorySlot[]        @relation("AssignedBookStorySlots")
 
   @@index([email])
 }
@@ -272,6 +273,7 @@ model Campaign {
   pitch        InitiativePitch? @relation(fields: [initiativeId], references: [id], onDelete: SetNull)
 
   contributions CampaignContribution[]
+  storySlots    BookStorySlot[]
 
   @@index([tier, status])
   @@index([isFeatured, status])
@@ -1244,6 +1246,86 @@ model ContributorOnboarding {
 
   @@index([status, workMode])
   @@index([payoutMode, status])
+}
+
+// ════════════════════════════════════════════════════════
+// BOOK 48-STORY DESK & VIP GUEST INTERVIEW DOSSIER
+// ════════════════════════════════════════════════════════
+
+model BookStorySlot {
+  id                           String    @id @default(cuid())
+  campaignId                   String
+  chapterNumber                Int       // 1..12
+  slotKind                     String    // 'human_story' | 'countercase'
+  slotIndex                    Int       // 1 | 2
+
+  // Assignment & Workflow Status
+  assignedUserId               String?
+  claimedByUserId              String?
+  status                       String    @default("empty") // 'empty' | 'claim_pending' | 'mapping' | 'ready_for_outreach' | 'changes_requested' | 'guest_invited' | 'guest_responded' | 'locked'
+  adminReviewNote              String?
+
+  // Confidential Subject Profile & Vetting (Internal Only)
+  subjectFullName              String    @default("")
+  subjectRoleOrHeadline        String    @default("")
+  isCurrentMinor               Boolean   @default(false)
+  turningPointAge              Int?      // 12..39 kill-switch window
+  continent                    String    @default("") // 'Africa' | 'Europe' | 'North America' | 'South America' | 'Asia' | 'Oceania' | ''
+  country                      String    @default("")
+  killSwitchPassed             Boolean   @default(false)
+  vettingNotes                 String?
+
+  // Private Contact Vault
+  contactEmail                 String    @default("")
+  contactWhatsapp              String    @default("")
+  contactSocialUrl             String    @default("")
+  warmIntroNotes               String?
+
+  // Research Dossier
+  publicFactsJson              String    @default("[]")
+  missingQuestionsJson         String    @default("[]")
+
+  // VIP Guest Token & Outreach (Admin-Gated)
+  guestToken                   String?   @unique
+  editorialWelcomeNote         String?
+  guestLinkUnlockedAt          DateTime?
+  guestInviteEmailSentAt       DateTime?
+  guestInviteWaSentAt          DateTime?
+  guestFirstOpenedAt           DateTime?
+  guestSavedAt                 DateTime?
+  guestSubmittedAt             DateTime?
+
+  // Guest Fact-Checks, Answers, Media & Call Booking
+  factChecksJson               String    @default("{}")
+  writtenAnswersJson           String    @default("{}")
+  mediaResponsesJson           String    @default("[]")
+  callPreferenceChannel        String    @default("") // 'google_meet' | 'zoom' | 'whatsapp_call' | 'phone_call' | ''
+  callPreferredWindow          String    @default("")
+  callTimezone                 String    @default("Africa/Lagos")
+  callBookedAt                 DateTime?
+
+  // 3-Tier Legal Attribution Consent
+  consentVersion               String    @default("2026-12-guest-v1")
+  consentTier                  String    @default("") // 'named_on_record' | 'named_after_quote_review' | 'pseudonym' | ''
+  consentSignedName            String    @default("")
+  consentSignedAt              DateTime?
+  consentSignedIp              String?
+
+  // Post-Interview Inner-Circle Bridge
+  complimentaryCopyRequested   Boolean   @default(false)
+  complimentaryCopyAddress     String    @default("")
+  peerReferralsJson            String    @default("[]")
+  guestSponsoredContributionId String?
+
+  createdAt                    DateTime  @default(now())
+  updatedAt                    DateTime  @updatedAt
+
+  campaign                     Campaign  @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  assignedUser                 User?     @relation("AssignedBookStorySlots", fields: [assignedUserId], references: [id], onDelete: SetNull)
+
+  @@unique([campaignId, chapterNumber, slotKind, slotIndex])
+  @@index([campaignId, status])
+  @@index([assignedUserId, status])
 }
 
 

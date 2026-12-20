@@ -25,7 +25,7 @@ const INK = '#111827';
 const MUTED = '#6B7280';
 const DANGER = '#DC2626';
 const BORDER = 'rgba(17, 24, 39, 0.12)';
-const MAX_RECORD_SECONDS = 75;
+const DEFAULT_MAX_RECORD_SECONDS = 75;
 
 const recPulse = keyframes`
   0%, 100% { opacity: 1; }
@@ -71,6 +71,7 @@ export interface InlineVideoRecorderProps {
     uploadError: string | null;
     onVideoReady: (file: File) => Promise<boolean | void> | boolean | void;
     onClearVideo: () => void;
+    maxRecordSeconds?: number;
 }
 
 type RecorderPhase = 'idle' | 'starting' | 'preview' | 'recording' | 'review';
@@ -84,7 +85,12 @@ export default function InlineVideoRecorder({
     uploadError,
     onVideoReady,
     onClearVideo,
+    maxRecordSeconds = DEFAULT_MAX_RECORD_SECONDS,
 }: InlineVideoRecorderProps) {
+    const effectiveMaxRecordSeconds =
+        Number.isFinite(maxRecordSeconds) && maxRecordSeconds >= 10
+            ? Math.floor(maxRecordSeconds)
+            : DEFAULT_MAX_RECORD_SECONDS;
     const [phase, setPhase] = useState<RecorderPhase>('idle');
     const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
     const [elapsedSec, setElapsedSec] = useState<number>(0);
@@ -277,9 +283,9 @@ export default function InlineVideoRecorder({
 
         const startedAt = Date.now();
         timerRef.current = window.setInterval(() => {
-            const sec = Math.min(MAX_RECORD_SECONDS, Math.floor((Date.now() - startedAt) / 1000));
+            const sec = Math.min(effectiveMaxRecordSeconds, Math.floor((Date.now() - startedAt) / 1000));
             setElapsedSec(sec);
-            if (sec >= MAX_RECORD_SECONDS) {
+            if (sec >= effectiveMaxRecordSeconds) {
                 stopRecording();
             }
         }, 250);
@@ -388,7 +394,9 @@ export default function InlineVideoRecorder({
                             Record directly with your camera
                         </Typography>
                         <Typography sx={{ fontSize: '0.8rem', color: MUTED }}>
-                            Record your 60-second response right here — no need to leave the page.
+                            {effectiveMaxRecordSeconds > DEFAULT_MAX_RECORD_SECONDS
+                                ? `Record up to ${Math.round(effectiveMaxRecordSeconds / 60)} minutes right here without leaving the page.`
+                                : 'Record your 60-second response right here — no need to leave the page.'}
                         </Typography>
                     </Box>
                     <PremiumButton
@@ -480,7 +488,7 @@ export default function InlineVideoRecorder({
                                     }}
                                 />
                                 <Typography sx={{ fontSize: '0.78rem', fontWeight: 700, letterSpacing: '0.02em' }}>
-                                    REC {formatTimer(elapsedSec)} / {formatTimer(MAX_RECORD_SECONDS)}
+                                    REC {formatTimer(elapsedSec)} / {formatTimer(effectiveMaxRecordSeconds)}
                                 </Typography>
                             </Box>
                         )}
