@@ -104,43 +104,43 @@ export const foodTenantConfig: TenantConfig = {
   org: {
     homepage: {
       title: 'FoodNerve Society',
-      heroHeadline: 'Welcome to the FoodNerve Society',
-      heroSubheadline: 'We are the independent food systems community of the Global South, dedicated to advancing knowledge, collaboration, and innovation in food, energy, health and media for the benefit of Humankind.',
-      ctaText: 'Join the Community',
-      aboutLinkText: 'Learn more about our mission',
+      heroHeadline: 'A Fellowship That Does the Work',
+      heroSubheadline: 'FoodNerve Society is a fellowship of researchers, writers, builders, and operators. We write books, answer the Daily Spark, test ideas in the 25-Question Crucible, and publish primary-source field briefs.',
+      ctaText: 'Join the Fellowship',
+      aboutLinkText: 'Read how the fellowship works',
       featuredSlideshow: [
         {
           image: 'https://images.unsplash.com/photo-1556157382-97eda2d62296?q=80&w=800&auto=format&fit=crop',
-          tag: 'Global Network',
-          title: 'New Pioneers 2026',
-          description: 'Over 90 outstanding operators from across the world have this year joined the Society, strengthening the global architecture of our food systems.'
+          tag: 'The Daily Spark',
+          title: 'One Question a Day',
+          description: 'Members answer a fresh question each day. Strong answers grow into teams that can write a book or start a project.'
         },
         {
           image: 'https://images.unsplash.com/photo-1579546929518-9e396f3cc809?q=80&w=800&auto=format&fit=crop',
-          tag: 'Live Event',
-          title: 'The Agritech Summit',
-          description: 'Founders gather to discuss the deployment of robust infrastructure across the Global South.'
+          tag: 'Books & Projects',
+          title: 'The 25-Question Crucible',
+          description: 'Every team answers the same 25 plain questions. Members vote on each one. Strong pitches become real books and projects.'
         }
       ],
     },
     about: {
-      title: 'About FoodNerve',
-      subtitle: 'We are a community-driven organization dedicated to transforming the agricultural landscape in Africa through technology and collaboration.',
+      title: 'About the Fellowship',
+      subtitle: 'We are researchers, writers, builders, and operators from the Global South. We check our facts, share our work, and build things that last.',
       features: [
         {
-          title: 'Innovation Hubs',
-          desc: 'Access state-of-the-art facilities and resources to develop your agritech solutions.'
+          title: 'Books & Projects',
+          desc: 'Teams write books and start projects together. You can back them with time, data, intros, and tools.'
         },
         {
-          title: 'Funding Opportunities',
-          desc: 'Connect with investors and secure funding to scale your impact.'
+          title: 'Daily Spark & Crucible',
+          desc: 'Answer one question each day. Good answers become teams. Teams work through 25 questions and members vote on each.'
         },
         {
-          title: 'Expert Mentorship',
-          desc: 'Learn from industry veterans and navigate the complexities of the agricultural sector.'
+          title: 'Field Briefs & Classes',
+          desc: 'Read primary-source briefs from people on the ground. Learn from members who do the work.'
         }
       ],
-      ctaText: 'Become a Member Today'
+      ctaText: 'Join the Fellowship'
     }
   }
 };

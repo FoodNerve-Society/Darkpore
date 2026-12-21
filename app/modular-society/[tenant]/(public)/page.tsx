@@ -1,5 +1,5 @@
 import React from 'react';
-import { Box, Typography, Button, Container, Grid } from '@mui/material';
+import { Box, Typography, Container } from '@mui/material';
 import Link from 'next/link';
 import { headers } from 'next/headers';
 import { getTenantConfig } from '@/lib/cms';
@@ -9,16 +9,14 @@ import SchoolIcon from '@mui/icons-material/School';
 import AttachMoneyIcon from '@mui/icons-material/AttachMoney';
 import SocietyHero from './components/SocietyHero';
 import SocietyNavigation from './components/SocietyNavigation';
-import SpaIcon from '@mui/icons-material/Spa';
-import MonetizationOnIcon from '@mui/icons-material/MonetizationOn';
 import PublicIcon from '@mui/icons-material/Public';
 const pillars = [
   {
     title: 'Trade',
     icon: HandshakeIcon,
     accent: '#10b981', // Emerald
-    desc: 'Exchange harvest yields, execute bulk inputs, and coordinate supply routing with vetted operators.',
-    stat: '4,892 Tons Traded',
+    desc: 'Trade with operators who have been checked. Swap harvests, inputs, and supply routes.',
+    stat: 'Vetted Exchange',
     link: '/join',
     imageUrl: 'https://images.unsplash.com/photo-1595974482597-4b8da8879bc5?q=80&w=800&auto=format&fit=crop',
   },
@@ -26,17 +24,17 @@ const pillars = [
     title: 'Meet',
     icon: ContactsIcon,
     accent: '#6366f1', // Indigo
-    desc: 'Match with co-founders, connect with local cold-chain riders, and align with regional field agents.',
-    stat: '1,200+ Profiles',
+    desc: 'Answer the Daily Spark each day. Then work through the 25-Question Crucible with your team.',
+    stat: 'Daily Spark & Crucible',
     link: '/join',
-    imageUrl: 'https://images.unsplash.com/photo-1589923188900-85dae4400f7b?q=80&w=800&auto=format&fit=crop',
+    imageUrl: '/images/society/about-hero.png',
   },
   {
     title: 'Learn',
     icon: SchoolIcon,
     accent: '#f59e0b', // Amber
-    desc: 'Study open-source machinery blueprints, regional soil analysis reports, and field operator logs.',
-    stat: '85 Blueprints',
+    desc: 'Read primary-source field briefs. Join classes taught by people who do the work.',
+    stat: 'Field Briefs & Classes',
     link: '/about',
     imageUrl: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?q=80&w=800&auto=format&fit=crop',
   },
@@ -44,15 +42,15 @@ const pillars = [
     title: 'Support',
     icon: AttachMoneyIcon,
     accent: '#ec4899', // Pink
-    desc: 'Donate resources, back FoodNerve initiatives, claim project grants, and scale local innovations.',
-    stat: 'Active Initiatives',
+    desc: 'Back a book or project with your time, data, intros, and tools. Money is not the only way in.',
+    stat: 'Books & Projects',
     link: '/support',
     imageUrl: 'https://images.unsplash.com/photo-1530587191325-3db32d826c18?q=80&w=800&auto=format&fit=crop',
   },
 ];
 
 const partners = [
-  "Global Agritech Partners", "Green Earth Initiative", "Sustainable Soil Consortium", "Future Farm Network", "AgriSupply Co", "Rural Innovators"
+  "Books & Research Desk", "The Daily Spark", "25-Question Crucible", "Writers Residency", "Primary-Source Briefs", "Global South Fellowship"
 ];
 
 export default async function SocietyPublicHomepage() {
@@ -60,7 +58,6 @@ export default async function SocietyPublicHomepage() {
   const tenantId = headersList.get('x-tenant-id') || 'food';
   const tenant = getTenantConfig(tenantId);
   const content = tenant.org.homepage;
-  const slideshow = content.featuredSlideshow || [];
 
   return (
     <Box
@@ -120,102 +117,102 @@ export default async function SocietyPublicHomepage() {
           updates={[
             {
                 id: 'act_1',
-                userName: 'Aisha Ibrahim',
-                avatarUrl: 'https://images.unsplash.com/photo-1531123897727-8f129e1bfa82?q=80&w=200&auto=format&fit=crop',
-                timeAgo: '2m ago',
-                tab: 'TRADE',
-                action: 'listed 500kg of Cassava Tubers',
-                gradient: `linear-gradient(135deg, #10b981 0%, #047857 100%)`, // Emerald
-                icon: HandshakeIcon
-            },
-            {
-                id: 'act_2',
-                userName: 'David Okeke',
-                avatarUrl: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?q=80&w=200&auto=format&fit=crop',
-                timeAgo: '5m ago',
-                tab: 'LEARN',
-                action: 'published "Northern Soil Analysis" blueprint',
-                gradient: `linear-gradient(135deg, #f59e0b 0%, #b45309 100%)`, // Amber
-                icon: SchoolIcon
-            },
-            {
-                id: 'act_3',
-                userName: 'Chioma O.',
+                userName: 'Society member',
                 avatarUrl: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?q=80&w=200&auto=format&fit=crop',
-                timeAgo: '12m ago',
+                timeAgo: 'Today',
                 tab: 'MEET',
-                action: 'responded to the Daily Spark discussion',
-                gradient: `linear-gradient(135deg, #6366f1 0%, #4338ca 100%)`, // Indigo
+                action: 'answered the Daily Spark question',
+                gradient: `linear-gradient(135deg, #6366f1 0%, #4338ca 100%)`,
                 icon: ContactsIcon
             },
             {
-                id: 'act_4',
-                userName: 'FarmTech Solutions',
+                id: 'act_2',
+                userName: 'Crucible team',
+                avatarUrl: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?q=80&w=200&auto=format&fit=crop',
+                timeAgo: 'This week',
+                tab: 'MEET',
+                action: 'voted on a 25-Question Crucible answer',
+                gradient: `linear-gradient(135deg, #6366f1 0%, #4338ca 100%)`,
+                icon: ContactsIcon
+            },
+            {
+                id: 'act_3',
+                userName: 'Books & Projects desk',
                 avatarUrl: 'https://images.unsplash.com/photo-1560250097-0b93528c311a?q=80&w=200&auto=format&fit=crop',
-                timeAgo: '18m ago',
+                timeAgo: 'This week',
                 tab: 'SUPPORT',
-                action: 'donated $500 to the Rural Irrigation Initiative',
-                gradient: `linear-gradient(135deg, #ec4899 0%, #be185d 100%)`, // Pink
+                action: 'opened a research slot for a new book',
+                gradient: `linear-gradient(135deg, #ec4899 0%, #be185d 100%)`,
                 icon: AttachMoneyIcon
             },
             {
+                id: 'act_4',
+                userName: 'Field desk',
+                avatarUrl: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?q=80&w=200&auto=format&fit=crop',
+                timeAgo: 'This week',
+                tab: 'LEARN',
+                action: 'published a primary-source field brief',
+                gradient: `linear-gradient(135deg, #f59e0b 0%, #b45309 100%)`,
+                icon: SchoolIcon
+            },
+            {
                 id: 'act_5',
-                userName: 'Musa Bello',
+                userName: 'New contributor',
                 avatarUrl: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?q=80&w=200&auto=format&fit=crop',
-                timeAgo: '22m ago',
+                timeAgo: 'Today',
                 tab: 'PROFILE',
-                action: 'verified their Pioneer business account',
-                gradient: `linear-gradient(135deg, #0ea5e9 0%, #0369a1 100%)`, // Sky Blue
+                action: 'verified their contributor profile',
+                gradient: `linear-gradient(135deg, #0ea5e9 0%, #0369a1 100%)`,
                 icon: PublicIcon
             },
             {
                 id: 'act_6',
-                userName: 'Grace Nnamdi',
+                userName: 'Writers Residency',
                 avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=200&auto=format&fit=crop',
-                timeAgo: '28m ago',
-                tab: 'TRADE',
-                action: 'purchased 2 tons of Fertilizer',
-                gradient: `linear-gradient(135deg, #10b981 0%, #047857 100%)`, // Emerald
-                icon: HandshakeIcon
-            },
-            {
-                id: 'act_7',
-                userName: 'Dr. Tunde Alabi',
-                avatarUrl: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?q=80&w=200&auto=format&fit=crop',
-                timeAgo: '35m ago',
+                timeAgo: 'This week',
                 tab: 'LEARN',
-                action: 'completed the "Cold Chain Logistics" module',
-                gradient: `linear-gradient(135deg, #f59e0b 0%, #b45309 100%)`, // Amber
+                action: 'shared a draft chapter for review',
+                gradient: `linear-gradient(135deg, #f59e0b 0%, #b45309 100%)`,
                 icon: SchoolIcon
             },
             {
-                id: 'act_8',
-                userName: 'Sarah Adeyemi',
+                id: 'act_7',
+                userName: 'Society member',
                 avatarUrl: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?q=80&w=200&auto=format&fit=crop',
-                timeAgo: '41m ago',
+                timeAgo: 'Today',
                 tab: 'MEET',
-                action: 'upvoted the top Daily Spark response',
-                gradient: `linear-gradient(135deg, #6366f1 0%, #4338ca 100%)`, // Indigo
+                action: 'liked a Daily Spark response',
+                gradient: `linear-gradient(135deg, #6366f1 0%, #4338ca 100%)`,
                 icon: ContactsIcon
             },
             {
+                id: 'act_8',
+                userName: 'Vetted Exchange',
+                avatarUrl: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?q=80&w=200&auto=format&fit=crop',
+                timeAgo: 'This week',
+                tab: 'TRADE',
+                action: 'welcomed a newly vetted operator',
+                gradient: `linear-gradient(135deg, #10b981 0%, #047857 100%)`,
+                icon: HandshakeIcon
+            },
+            {
                 id: 'act_9',
-                userName: 'Global Agritech',
+                userName: 'Project team',
                 avatarUrl: 'https://images.unsplash.com/photo-1556761175-5973dc0f32e7?q=80&w=200&auto=format&fit=crop',
-                timeAgo: '49m ago',
+                timeAgo: 'This week',
                 tab: 'SUPPORT',
-                action: 'launched a new Grant for Solar Machinery',
-                gradient: `linear-gradient(135deg, #ec4899 0%, #be185d 100%)`, // Pink
+                action: 'asked for data and intros, not cash',
+                gradient: `linear-gradient(135deg, #ec4899 0%, #be185d 100%)`,
                 icon: AttachMoneyIcon
             },
             {
                 id: 'act_10',
-                userName: 'Ikenna Okafor',
+                userName: 'Society member',
                 avatarUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?q=80&w=200&auto=format&fit=crop',
-                timeAgo: '1h ago',
+                timeAgo: 'Today',
                 tab: 'PROFILE',
-                action: 'updated their KYC documentation',
-                gradient: `linear-gradient(135deg, #0ea5e9 0%, #0369a1 100%)`, // Sky Blue
+                action: 'added field experience to their profile',
+                gradient: `linear-gradient(135deg, #0ea5e9 0%, #0369a1 100%)`,
                 icon: PublicIcon
             }
           ]} 
@@ -230,13 +227,14 @@ export default async function SocietyPublicHomepage() {
           overflow: 'hidden' 
         }}>
         <Typography variant="overline" sx={{ textAlign: 'center', display: 'block', mb: 3, color: 'rgba(15, 36, 20, 0.5)', fontWeight: 900, letterSpacing: 3 }}>
-          TRUSTED BY PIONEERS ACROSS THE GLOBE
+          FOUR SPACES, ONE FELLOWSHIP
         </Typography>
-        <Box sx={{ display: 'flex', width: '200%', animation: 'scrollMarquee 40s linear infinite' }}>
+        <Box sx={{ display: 'flex', width: 'max-content', alignItems: 'center', animation: 'scrollMarquee 40s linear infinite' }}>
           {[...partners, ...partners].map((partner, idx) => (
             <Typography key={idx} sx={{ 
-                flex: 1, 
-                textAlign: 'center', 
+                flexShrink: 0,
+                whiteSpace: 'nowrap',
+                px: { xs: 3, md: 5 },
                 fontSize: { xs: '1.2rem', md: '1.6rem' }, 
                 fontWeight: 900, 
                 color: 'transparent',
@@ -265,7 +263,7 @@ export default async function SocietyPublicHomepage() {
             The Ecosystem
           </Typography>
           <Typography variant="h6" sx={{ color: 'rgba(15, 36, 20, 0.6)', fontWeight: 400, maxWidth: '600px', mx: 'auto' }}>
-            Four distinct operational pillars designed to propel your agricultural venture into the future.
+            Four living spaces for the fellowship. Trade with vetted peers. Meet and test ideas. Learn from field briefs. Back books and projects.
           </Typography>
         </Box>
 

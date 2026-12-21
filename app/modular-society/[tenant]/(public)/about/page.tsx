@@ -8,8 +8,8 @@ import SouthIcon from '@mui/icons-material/South';
 import ScrollReveal from './ScrollReveal';
 
 const storyImages = [
-  "https://images.unsplash.com/photo-1592982537447-6f2a6a0c5c1b?q=80&w=800&auto=format&fit=crop",
-  "https://images.unsplash.com/photo-1558904541-efa843a96f0f?q=80&w=800&auto=format&fit=crop",
+  "/images/society/about-hero.png",
+  "/images/society/hero.png",
   "https://images.unsplash.com/photo-1605000797499-95a51c5269ae?q=80&w=800&auto=format&fit=crop",
   "https://images.unsplash.com/photo-1530587191325-3db32d826c18?q=80&w=800&auto=format&fit=crop"
 ];
@@ -50,7 +50,7 @@ export default async function AboutPage() {
       <Box sx={{ position: 'relative', pt: { xs: 20, md: 30 }, pb: { xs: 10, md: 15 }, px: 3, textAlign: 'center' }}>
         <Container maxWidth="md">
           <Typography variant="overline" sx={{ fontWeight: 800, letterSpacing: 4, color: '#2e7d32', mb: 3, display: 'block' }}>
-            OUR MANIFESTO
+            WHAT WE STAND FOR
           </Typography>
           <Typography variant="h1" sx={{ fontWeight: 900, mb: 4, letterSpacing: '-0.04em', fontSize: { xs: '3rem', md: '5rem' }, lineHeight: 1 }}>
             {content.title}
@@ -138,10 +138,10 @@ export default async function AboutPage() {
         }} />
         <Container maxWidth="md" sx={{ position: 'relative', zIndex: 1 }}>
           <Typography variant="h2" sx={{ fontWeight: 900, mb: 4, letterSpacing: '-1.5px' }}>
-            Ready to rewrite the future?
+            Ready to do work that lasts?
           </Typography>
           <Typography variant="h6" sx={{ color: 'rgba(255,255,255,0.6)', mb: 8, fontWeight: 400 }}>
-            Step into the arena. Connect, trade, and build alongside the best.
+            Step into the fellowship. Question, verify, and build alongside people who care.
           </Typography>
           <Link href="/join" passHref style={{ textDecoration: 'none' }}>
             <Button variant="contained" size="large" sx={{ 

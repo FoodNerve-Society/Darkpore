@@ -586,6 +586,7 @@ model CommunityCard {
   views    Int @default(0)
 
   hasSpawnedSubgroup Boolean  @default(false)
+  likedByJson        String   @default("[]") // JSON array of user IDs who liked this card
   createdAt          DateTime @default(now())
 
   // Relations
@@ -632,7 +633,11 @@ model CommunityPostBlock {
 
 model SubgroupInitiative {
   id           String @id @default(cuid())
-  sourceCardId String @unique // The viral card that spawned this
+  sourceCardId String? @unique // The viral card that spawned this (null for Admin-created Subgroups)
+  title        String  @default("")
+  summary      String  @default("")
+  proposedTier String  @default("initiative") // 'book' | 'initiative' | 'innovation' | 'venture'
+  createdById  String?
   groupId      String // Inherited community
 
   // 'ideation' -> 'consensus' -> 'review' -> 'graduated' | 'failed'
@@ -640,7 +645,7 @@ model SubgroupInitiative {
   createdAt DateTime @default(now())
 
   // Relations
-  sourceCard   CommunityCard         @relation(fields: [sourceCardId], references: [id], onDelete: Cascade)
+  sourceCard   CommunityCard?        @relation(fields: [sourceCardId], references: [id], onDelete: Cascade)
   participants SubgroupParticipant[]
   followers    SubgroupFollower[]
   questions    ConsensusQuestion[]
@@ -710,6 +715,7 @@ model InitiativePitch {
   initiativeId String @unique
   title        String
   summary      String
+  proposedTier String @default("initiative") // 'book' | 'initiative' | 'innovation' | 'venture'
 
   // 'pending', 'approved', 'rejected'
   status    String   @default("pending")

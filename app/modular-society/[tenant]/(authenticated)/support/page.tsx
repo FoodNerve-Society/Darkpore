@@ -597,18 +597,18 @@ function ProposePathwayModal({
   const steps = [
     {
       num: "1",
-      title: "Share a Daily Spark on Meet",
-      body: "Post your book idea or field problem in Meet so members can react and test it early.",
+      title: "Answer Today's Daily Spark",
+      body: "Post your core take under the Daily Spark in Meet. When 3 members like your card, or an Admin picks it, a Subgroup opens.",
     },
     {
       num: "2",
-      title: "Pass the 25-Question Consensus Crucible",
-      body: "Answer 25 practical questions with peers to prove the work is clear, needed, and doable.",
+      title: "Pass the 25-Question Crucible",
+      body: "Work with your Subgroup to answer 25 plain questions across 5 stages. Each answer passes when over half of active members agree.",
     },
     {
       num: "3",
-      title: "Gatekeeper Approval & Launch",
-      body: "Once approved, the desk publishes it here so everyone can back it with time, data, intros, or copies.",
+      title: "Graduate Through Gatekeepers",
+      body: "Submit your final pitch to the Gatekeeper Queue. Once 2 Rank 4 to 5 members or 1 Admin approve, it launches live in Books & Projects.",
     },
   ];
 
@@ -618,7 +618,22 @@ function ProposePathwayModal({
       onClose={onClose}
       fullWidth
       maxWidth="sm"
-      slotProps={{ paper: { sx: { borderRadius: "20px", bgcolor: "#ffffff" } } }}
+      slotProps={{
+        paper: {
+          sx: {
+            bgcolor: "#FFFFFF",
+            backgroundImage: "none",
+            opacity: 1,
+            borderRadius: 3,
+          },
+        },
+        backdrop: {
+          sx: {
+            backgroundColor: "rgba(15, 23, 42, 0.52)",
+            backdropFilter: "blur(3px)",
+          },
+        },
+      }}
     >
       <DialogTitle
         sx={{
@@ -1288,7 +1303,7 @@ export default function SupportPage() {
           onClose={() => setProposeModalOpen(false)}
           onGoToMeet={() => {
             setProposeModalOpen(false);
-            router.push("/meet");
+            router.push("/meet?tab=crucible");
           }}
         />
       )}

@@ -1,19 +1,17 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Box, Typography, Button, Dialog, DialogContent, Grid, alpha, IconButton, Alert, Chip, CircularProgress, Avatar, Tooltip } from '@mui/material';
+import { Box, Typography, Button, Dialog, alpha, Alert, Chip, CircularProgress, Avatar, Tooltip } from '@mui/material';
 import { motion, AnimatePresence } from 'framer-motion';
 import PremiumCard from '@/components/PremiumCard';
 import PremiumButton from '@/components/PremiumButton';
 import PremiumChip from '@/components/PremiumChip';
 import PremiumTextField from '@/components/PremiumTextField';
 import PremiumAutocomplete from '@/components/PremiumAutocomplete';
-import { UserRole, Challenge } from '@/context/SocietyContext';
 import { auth } from '@/lib/firebase/client';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
 import RadioButtonCheckedIcon from '@mui/icons-material/RadioButtonChecked';
-import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 
 
 interface OnboardingWizardProps {
@@ -24,9 +22,9 @@ interface OnboardingWizardProps {
 
 const FEATURE_OPTIONS: { id: string; title: string; desc: string; icon: string; color: string }[] = [
   { id: 'trade', title: 'Trade', desc: 'Marketplace, commerce, and exchange.', icon: '🤝', color: '#3b82f6' },
-  { id: 'meet', title: 'Meet', desc: 'Connect, network, and chat globally.', icon: '👥', color: '#8b5cf6' },
-  { id: 'learn', title: 'Learn', desc: 'Courses, resources, and knowledge.', icon: '🎓', color: '#10b981' },
-  { id: 'support', title: 'Support', desc: 'Grants, loans, and investments.', icon: '💰', color: '#f59e0b' },
+  { id: 'meet', title: 'Meet', desc: 'Answer the Daily Spark and work through the 25-Question Crucible.', icon: '👥', color: '#8b5cf6' },
+  { id: 'learn', title: 'Learn', desc: 'Read field briefs and book spinoffs from the fellowship.', icon: '🎓', color: '#10b981' },
+  { id: 'support', title: 'Support', desc: 'Back Books & Projects with time, data, intros, and tools.', icon: '💰', color: '#f59e0b' },
   { id: 'updates', title: 'Updates', desc: 'News, feeds, and announcements.', icon: '📰', color: '#ef4444' },
   { id: 'profile', title: 'Profile', desc: 'Personal brand and settings.', icon: '⚙️', color: '#64748b' },
 ];
@@ -51,15 +49,6 @@ export default function OnboardingWizard({ open, onComplete, profile }: Onboardi
 
   const CORE_FEATURES = FEATURE_OPTIONS.filter(f => ['trade', 'meet', 'learn', 'support'].includes(f.id));
 
-  // Pre-fill Step 3 so if the primary feature is a core feature, it gets locked at #1
-  React.useEffect(() => {
-    if (step === 3 && rankedFeatures.length === 0 && selectedPrimaryFeature) {
-      if (['trade', 'meet', 'learn', 'support'].includes(selectedPrimaryFeature)) {
-        setRankedFeatures([selectedPrimaryFeature]);
-      }
-    }
-  }, [step, selectedPrimaryFeature, rankedFeatures.length]);
-
   const addFeatureRank = (id: string) => {
     if (!rankedFeatures.includes(id) && rankedFeatures.length < 4) {
       setRankedFeatures([...rankedFeatures, id]);
@@ -73,8 +62,17 @@ export default function OnboardingWizard({ open, onComplete, profile }: Onboardi
     }
   };
 
-  const [firstName, setFirstName] = useState('');
-  const [lastName, setLastName] = useState('');
+  const resolveInitialNameParts = () => {
+    const initialName = (auth.currentUser?.displayName || profile?.name || '').trim();
+    const parts = initialName ? initialName.split(' ') : [];
+    return {
+      first: parts[0] || '',
+      last: parts.length >= 2 ? parts.slice(1).join(' ') : '',
+    };
+  };
+
+  const [firstName, setFirstName] = useState(() => resolveInitialNameParts().first);
+  const [lastName, setLastName] = useState(() => resolveInitialNameParts().last);
   const [prefixes, setPrefixes] = useState<string[]>([]);
   const [suffixes, setSuffixes] = useState<string[]>([]);
 
@@ -83,22 +81,6 @@ export default function OnboardingWizard({ open, onComplete, profile }: Onboardi
   const TITLES_REQUIRING_VERIFICATION = ['Dr.', 'Prof.', 'Engr.', 'Arch.', 'Pharm.', 'PhD', 'MSc', 'BSc', 'MBA', 'CFA', 'Esq.', 'MD', 'DO', 'CPA'];
 
   const requiresVerification = prefixes.some(p => TITLES_REQUIRING_VERIFICATION.includes(p)) || suffixes.some(s => TITLES_REQUIRING_VERIFICATION.includes(s));
-
-  // Sync displayName when profile is provided or Google Auth is present
-  React.useEffect(() => {
-    const googleName = auth.currentUser?.displayName;
-    const initialName = googleName || profile?.name;
-    
-    if (initialName && !firstName && !lastName) {
-      const parts = initialName.trim().split(' ');
-      if (parts.length === 1) {
-        setFirstName(parts[0]);
-      } else if (parts.length >= 2) {
-        setFirstName(parts[0]);
-        setLastName(parts.slice(1).join(' '));
-      }
-    }
-  }, [profile, firstName, lastName, auth.currentUser]);
 
   const isNameLocked = !!auth.currentUser?.displayName;
   const photoUrl = auth.currentUser?.photoURL;
@@ -171,10 +153,10 @@ export default function OnboardingWizard({ open, onComplete, profile }: Onboardi
         {step === 1 && (
           <Box>
             <Typography variant="h4" sx={{ fontWeight: 900, mb: 1, textAlign: 'center', fontFamily: 'var(--font-dosis)', letterSpacing: '-0.02em', color: 'text.primary' }}>
-              Make the Society Yours
+              Step Into the Fellowship
             </Typography>
             <Typography variant="body1" sx={{ color: 'text.secondary', textAlign: 'center', mb: 6, fontSize: '1.05rem' }}>
-              Tap to select the primary feature you want to experience first.
+              Pick the space you want to start in. You can change it later.
             </Typography>
 
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', md: '1fr 1fr 1fr' }, gap: 2 }}>
@@ -236,7 +218,7 @@ export default function OnboardingWizard({ open, onComplete, profile }: Onboardi
               Your Wahaalas
             </Typography>
             <Typography variant="body1" sx={{ color: 'text.secondary', textAlign: 'center', mb: 4, fontSize: '1.05rem' }}>
-              Select up to 3 major bottlenecks you want to help solve.
+              Pick up to 3 problems you want to help solve with the fellowship.
             </Typography>
 
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2, mb: 6 }}>
@@ -293,7 +275,12 @@ export default function OnboardingWizard({ open, onComplete, profile }: Onboardi
                 baseColor="#10b981" 
                 size="large"
                 disabled={selectedWahaalas.length === 0}
-                onClick={() => setStep(3)}
+                onClick={() => {
+                  if (rankedFeatures.length === 0 && selectedPrimaryFeature && ['trade', 'meet', 'learn', 'support'].includes(selectedPrimaryFeature)) {
+                    setRankedFeatures([selectedPrimaryFeature]);
+                  }
+                  setStep(3);
+                }}
                 endIcon={<ArrowForwardIcon />}
                 sx={{ px: 6, py: 1.5, fontSize: '1.1rem', fontWeight: 800, borderRadius: 100 }}
               >
@@ -310,8 +297,8 @@ export default function OnboardingWizard({ open, onComplete, profile }: Onboardi
             </Typography>
             <Typography variant="body1" sx={{ color: 'text.secondary', textAlign: 'center', mb: 4, fontSize: '1.05rem' }}>
               {selectedPrimaryFeature && ['trade', 'meet', 'learn', 'support'].includes(selectedPrimaryFeature)
-                ? 'Your primary feature is locked at #1. Tap the remaining features to build your list in order of priority.'
-                : 'Tap the features below to build your navigation in order of priority.'}
+                ? 'Your primary feature is locked at #1. Tap the other spaces to add them in the order you want.'
+                : 'Tap the spaces below to set the order you want.'}
             </Typography>
 
             <Alert severity="info" sx={{ mb: 6, borderRadius: 3, maxWidth: 500, mx: 'auto' }}>
@@ -354,7 +341,7 @@ export default function OnboardingWizard({ open, onComplete, profile }: Onboardi
                 {CORE_FEATURES.filter(f => !rankedFeatures.includes(f.id)).length === 0 && (
                   <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
                     <Typography variant="body2" sx={{ color: '#10b981', fontWeight: 700, fontStyle: 'italic' }}>
-                      All features arranged! You're ready.
+                      All features arranged! You&apos;re ready.
                     </Typography>
                   </motion.div>
                 )}
@@ -458,6 +445,11 @@ export default function OnboardingWizard({ open, onComplete, profile }: Onboardi
                   if (profile?.gatekeepers?.hasCompletedProfile) {
                     handleSubmit();
                   } else {
+                    if (!firstName && !lastName) {
+                      const parts = resolveInitialNameParts();
+                      if (parts.first) setFirstName(parts.first);
+                      if (parts.last) setLastName(parts.last);
+                    }
                     setStep(4);
                   }
                 }}
