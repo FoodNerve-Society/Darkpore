@@ -7,7 +7,7 @@ import {
   Box, Typography, TextField, Button, Chip, 
   CircularProgress, alpha, IconButton, Tooltip,
   Dialog, DialogTitle, DialogContent, DialogActions, DialogContentText, Alert,
-  Divider, Avatar, Paper, Autocomplete
+  Divider, Avatar, Paper, Autocomplete, Switch, FormControlLabel, Stack
 } from '@mui/material';
 import {
   Article as ArticleIcon,
@@ -48,6 +48,9 @@ import {
   AutoAwesome as AutoAwesomeIcon,
   InfoOutlined as InfoOutlinedIcon,
   People as PeopleIcon,
+  MenuBook as MenuBookIcon,
+  Public as PublicIcon,
+  Description as DescriptionIcon,
 } from '@mui/icons-material';
 import { keyframes } from '@mui/system';
 import {
@@ -67,7 +70,18 @@ import {
   useSortable
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { createLearnContent, CreateLearnContentPayload, ArticleBlockPayload, findMatchingDraft, getCollaborationDraft } from '@/lib/actions/learn';
+import { createLearnContent, CreateLearnContentPayload, ArticleBlockPayload, findMatchingDraft, getCollaborationDraft, getSelectableBooksAndProjectsForLearn } from '@/lib/actions/learn';
+import {
+  LEARN_SCOPE_OPTIONS,
+  SPINOFF_FORMAT_OPTIONS,
+  isCropFreeTaxonomy,
+  normalizeLearnScope,
+  normalizeSpinoffFormat,
+  getSpinoffFormatLabel,
+  type LearnContentScope,
+  type BookSpinoffFormat,
+  type SelectableBookOrProjectOption,
+} from '@/lib/learn/learnScopeConstants';
 import { useSociety } from '@/context/SocietyContext';
 import PremiumCard from '@/components/PremiumCard';
 import { useParams } from 'next/navigation';
@@ -431,6 +445,11 @@ export default function CreateLearnContentForm({
     targetDate?: string;
     title?: string;
     description?: string;
+    contentScope?: LearnContentScope;
+    campaignId?: string | null;
+    chapterNumber?: number | null;
+    spinoffFormat?: BookSpinoffFormat | null;
+    crossPostToCore?: boolean;
   } | null,
   initialType?: string,
   initialDraftData?: any
@@ -449,7 +468,7 @@ export default function CreateLearnContentForm({
   const { suspendDock } = usePromptAssistant();
 
   // Wizard State
-  const [step, setStep] = useState(1);
+  const [step, setStep] = useState(() => (initialTaxonomy || initialDraftData || initialType ? 3 : 1));
   const [currentSlide, setCurrentSlide] = useState(0);
 
   // Suspend background Ideas Assistant while working inside the Article Canvas (Step 3)
@@ -577,9 +596,9 @@ export default function CreateLearnContentForm({
   }, []);
 
   // Core fields
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [type, setType] = useState<CreateLearnContentPayload['type'] | ''>('');
+  const [title, setTitle] = useState(() => initialDraftData?.title || initialTaxonomy?.title || '');
+  const [description, setDescription] = useState(() => initialDraftData?.description || initialTaxonomy?.description || '');
+  const [type, setType] = useState<CreateLearnContentPayload['type'] | ''>(() => (initialDraftData?.type || initialType || '') as CreateLearnContentPayload['type'] | '');
   
   const activeThemeColor = CONTENT_TYPES.find(c => c.value === type)?.color || ACCENT;
   
@@ -589,13 +608,74 @@ export default function CreateLearnContentForm({
   };
   const [selectedCategory, setSelectedCategory] = useState<string>('');
   const [selectedSubcategory, setSelectedSubcategory] = useState<string>('');
-  const [selectedCommodity, setSelectedCommodity] = useState<string>('Soybeans, Nuts and Meals');
+  const [selectedCommodity, setSelectedCommodity] = useState<string>('');
   const [selectedCommodities, setSelectedCommodities] = useState<string[]>([]);
   const [selectedFormat, setSelectedFormat] = useState<ArticleFormat>('brief');
   const [selectedEra, setSelectedEra] = useState<ArticleEra>('present');
   const [hasLaunchedAssistant, setHasLaunchedAssistant] = useState(false);
-  const [thumbnailUrl, setThumbnailUrl] = useState('');
+  const [thumbnailUrl, setThumbnailUrl] = useState(() => initialDraftData?.thumbnailUrl || '');
   const [articleEditorMode, setArticleEditorMode] = useState<'framework' | 'canvas'>('framework');
+
+  // Primary Home (Scope), Book/Project Link, and Paid Access State
+  const [contentScope, setContentScope] = useState<LearnContentScope>(() =>
+    normalizeLearnScope(initialTaxonomy?.contentScope ?? initialDraftData?.contentScope)
+  );
+  const [campaignId, setCampaignId] = useState<string>(() =>
+    String(initialTaxonomy?.campaignId ?? initialDraftData?.campaignId ?? '')
+  );
+  const [chapterNumber, setChapterNumber] = useState<number | null>(() => {
+    const raw = initialTaxonomy?.chapterNumber ?? initialDraftData?.chapterNumber;
+    if (raw === undefined || raw === null || raw === '') return null;
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) ? parsed : null;
+  });
+  const [spinoffFormat, setSpinoffFormat] = useState<BookSpinoffFormat | null>(() =>
+    normalizeSpinoffFormat(initialTaxonomy?.spinoffFormat ?? initialDraftData?.spinoffFormat)
+  );
+  const [crossPostToCore, setCrossPostToCore] = useState<boolean>(() =>
+    Boolean(initialTaxonomy?.crossPostToCore ?? initialDraftData?.crossPostToCore)
+  );
+  const [isPaid, setIsPaid] = useState<boolean>(() => Boolean(initialDraftData?.isPaid));
+  const [costNP, setCostNP] = useState<string>(() =>
+    initialDraftData?.costNP !== undefined && initialDraftData?.costNP !== null
+      ? String(initialDraftData.costNP)
+      : ''
+  );
+  const [selectableCampaigns, setSelectableCampaigns] = useState<SelectableBookOrProjectOption[]>([]);
+  const [loadingCampaigns, setLoadingCampaigns] = useState<boolean>(true);
+  const [uploadingCover, setUploadingCover] = useState<boolean>(false);
+  const [uploadingMediaAsset, setUploadingMediaAsset] = useState<boolean>(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadSelectableCampaigns() {
+      try {
+        const items = await getSelectableBooksAndProjectsForLearn();
+        if (!cancelled && Array.isArray(items)) {
+          setSelectableCampaigns(items);
+        }
+      } catch (err) {
+        console.error('Failed to load books and projects:', err);
+      } finally {
+        if (!cancelled) {
+          setLoadingCampaigns(false);
+        }
+      }
+    }
+    loadSelectableCampaigns();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const selectedBook = useMemo(
+    () => selectableCampaigns.find((item) => item.id === campaignId) || null,
+    [selectableCampaigns, campaignId]
+  );
+  const cropFree = useMemo(
+    () => isCropFreeTaxonomy({ contentScope, category: selectedCategory }),
+    [contentScope, selectedCategory]
+  );
 
   const { openClipDrawer, getNotesForPair, getNotesForBlock } = useClipNotes();
   const currentPairNotes = useMemo(() => {
@@ -687,11 +767,15 @@ export default function CreateLearnContentForm({
   }, [subcategoriesInSelectedCategory, selectedSubcategory, isSubcategoryMatch]);
 
   const isSubcategoryValid = Boolean(activeSubcategoryObj);
-  const isBlueprintFilled = Boolean(
-    isSubcategoryValid && 
-    selectedFormat && 
-    selectedEra
-  );
+  const isBlueprintFilled = useMemo(() => {
+    if (contentScope === 'book_project') {
+      return Boolean(campaignId && spinoffFormat);
+    }
+    if (contentScope === 'standalone') {
+      return Boolean(selectedFormat);
+    }
+    return Boolean(isSubcategoryValid && selectedFormat && selectedEra);
+  }, [contentScope, campaignId, spinoffFormat, selectedFormat, selectedEra, isSubcategoryValid]);
   const currentBlueprint = useMemo(() => getBlueprint(selectedFormat, selectedEra) || [], [selectedFormat, selectedEra]);
   const activeFormatMeta = FORMAT_CONFIG[selectedFormat] || FORMAT_CONFIG.brief;
   const activeEraMeta = ERA_CONFIG[selectedEra] || ERA_CONFIG.present;
@@ -709,6 +793,23 @@ export default function CreateLearnContentForm({
     prevTaxonomyKeyRef.current = initialTaxonomyKey;
 
     setType((initialType as any) || 'article');
+    const resolvedScope = normalizeLearnScope(initialTaxonomy.contentScope);
+    if (initialTaxonomy.contentScope) {
+      setContentScope(resolvedScope);
+    }
+    if (initialTaxonomy.campaignId !== undefined) {
+      setCampaignId(initialTaxonomy.campaignId || '');
+    }
+    if (initialTaxonomy.chapterNumber !== undefined) {
+      setChapterNumber(initialTaxonomy.chapterNumber ?? null);
+    }
+    if (initialTaxonomy.spinoffFormat !== undefined) {
+      setSpinoffFormat(normalizeSpinoffFormat(initialTaxonomy.spinoffFormat));
+    }
+    if (initialTaxonomy.crossPostToCore !== undefined) {
+      setCrossPostToCore(Boolean(initialTaxonomy.crossPostToCore));
+    }
+
     if (initialTaxonomy.commodity) setSelectedCommodity(initialTaxonomy.commodity);
     if (initialTaxonomy.commodities && Array.isArray(initialTaxonomy.commodities) && initialTaxonomy.commodities.length > 0) {
       setSelectedCommodities(initialTaxonomy.commodities);
@@ -719,33 +820,35 @@ export default function CreateLearnContentForm({
       setSelectedCommodities([initialTaxonomy.commodity]);
     }
 
-    let targetCat = resolveChallenge(initialTaxonomy.category);
-    let finalSubId = '';
+    if (resolvedScope === 'foodnerve_core' || initialTaxonomy.category) {
+      let targetCat = resolveChallenge(initialTaxonomy.category);
+      let finalSubId = '';
 
-    const rawSub = initialTaxonomy.subcategory || (initialTaxonomy as any).subcategoryId;
-    if (rawSub) {
-      // Search in target category first
-      const currentSubs = (targetCat.subcategories || []).map((s: any) => ({ id: s.id, title: s.title, shortName: s.shortName }));
-      const matchInCat = currentSubs.find((s: any) => isSubcategoryMatch(s, rawSub));
-      if (matchInCat) {
-        finalSubId = matchInCat.id;
-      } else {
-        // Search across other challenges if mismatched
-        for (const chal of challenges) {
-          const cSubs = (chal.subcategories || []).map((s: any) => ({ id: s.id, title: s.title, shortName: s.shortName }));
-          const found = cSubs.find((s: any) => isSubcategoryMatch(s, rawSub));
-          if (found) {
-            targetCat = chal;
-            finalSubId = found.id;
-            break;
+      const rawSub = initialTaxonomy.subcategory || (initialTaxonomy as any).subcategoryId;
+      if (rawSub) {
+        // Search in target category first
+        const currentSubs = (targetCat.subcategories || []).map((s: any) => ({ id: s.id, title: s.title, shortName: s.shortName }));
+        const matchInCat = currentSubs.find((s: any) => isSubcategoryMatch(s, rawSub));
+        if (matchInCat) {
+          finalSubId = matchInCat.id;
+        } else {
+          // Search across other challenges if mismatched
+          for (const chal of challenges) {
+            const cSubs = (chal.subcategories || []).map((s: any) => ({ id: s.id, title: s.title, shortName: s.shortName }));
+            const found = cSubs.find((s: any) => isSubcategoryMatch(s, rawSub));
+            if (found) {
+              targetCat = chal;
+              finalSubId = found.id;
+              break;
+            }
           }
+          if (!finalSubId) finalSubId = rawSub;
         }
-        if (!finalSubId) finalSubId = rawSub;
       }
-    }
 
-    setSelectedCategory(targetCat.id);
-    setSelectedSubcategory(finalSubId);
+      setSelectedCategory(targetCat.id);
+      setSelectedSubcategory(finalSubId);
+    }
 
     if (initialTaxonomy.format) {
       const rawFmt = String(initialTaxonomy.format).toLowerCase().trim();
@@ -781,6 +884,44 @@ export default function CreateLearnContentForm({
       setType(initialDraftData.type || (initialType as any) || 'article');
       if (initialDraftData.title) setTitle(initialDraftData.title || '');
       if (initialDraftData.description) setDescription(initialDraftData.description || '');
+      if (initialDraftData.thumbnailUrl) setThumbnailUrl(initialDraftData.thumbnailUrl);
+      if (initialDraftData.contentScope) setContentScope(normalizeLearnScope(initialDraftData.contentScope));
+      if (initialDraftData.campaignId !== undefined) setCampaignId(initialDraftData.campaignId || '');
+      if (initialDraftData.chapterNumber !== undefined) {
+        const parsedChapter = Number(initialDraftData.chapterNumber);
+        setChapterNumber(
+          initialDraftData.chapterNumber !== null && initialDraftData.chapterNumber !== '' && Number.isInteger(parsedChapter)
+            ? parsedChapter
+            : null
+        );
+      }
+      if (initialDraftData.spinoffFormat !== undefined) {
+        setSpinoffFormat(normalizeSpinoffFormat(initialDraftData.spinoffFormat));
+      }
+      if (initialDraftData.crossPostToCore !== undefined) {
+        setCrossPostToCore(Boolean(initialDraftData.crossPostToCore));
+      }
+      if (initialDraftData.isPaid !== undefined) {
+        setIsPaid(Boolean(initialDraftData.isPaid));
+      }
+      if (initialDraftData.costNP !== undefined && initialDraftData.costNP !== null) {
+        setCostNP(String(initialDraftData.costNP));
+      }
+      if (initialDraftData.video?.videoUrl || initialDraftData.videoUrl) {
+        setVideoUrl(initialDraftData.video?.videoUrl || initialDraftData.videoUrl || '');
+      }
+      if (initialDraftData.video?.duration || initialDraftData.class?.totalDuration || initialDraftData.duration) {
+        setDuration(initialDraftData.video?.duration || initialDraftData.class?.totalDuration || initialDraftData.duration || '');
+      }
+      if (initialDraftData.class?.moduleCount || initialDraftData.classModules) {
+        setClassModules(Number(initialDraftData.class?.moduleCount || initialDraftData.classModules) || 1);
+      }
+      if (initialDraftData.report?.pdfUrl || initialDraftData.reportPdfUrl) {
+        setReportPdfUrl(initialDraftData.report?.pdfUrl || initialDraftData.reportPdfUrl || '');
+      }
+      if (initialDraftData.report?.pageCount || initialDraftData.reportPages) {
+        setReportPages(Number(initialDraftData.report?.pageCount || initialDraftData.reportPages) || 1);
+      }
       if (initialDraftData.commodities && Array.isArray(initialDraftData.commodities)) {
         setSelectedCommodities(initialDraftData.commodities);
       }
@@ -849,8 +990,15 @@ export default function CreateLearnContentForm({
             if (commTags.length > 0) {
               setSelectedCommodities(prev => prev.length > 0 ? prev : commTags);
             }
-            if (!initialDraftData.commodity && tags.length > 2) {
-              setSelectedCommodity(tags[tags.length - 1]);
+            if (
+              !initialDraftData.commodity &&
+              commTags.length > 0 &&
+              !isCropFreeTaxonomy({
+                contentScope: initialDraftData.contentScope,
+                category: initialDraftData.category,
+              })
+            ) {
+              setSelectedCommodity(commTags[commTags.length - 1]);
             }
           }
         } catch (e) {}
@@ -938,7 +1086,32 @@ export default function CreateLearnContentForm({
         setType((d.type as any) || 'article');
         if (d.title) setTitle(d.title);
         if (d.description) setDescription(d.description);
-        if (d.commodity) setSelectedCommodity(d.commodity);
+        if (d.thumbnailUrl) setThumbnailUrl(d.thumbnailUrl);
+        if ((d as any).contentScope) setContentScope(normalizeLearnScope((d as any).contentScope));
+        if ((d as any).campaignId !== undefined) setCampaignId((d as any).campaignId || '');
+        if ((d as any).chapterNumber !== undefined) {
+          const parsedCh = Number((d as any).chapterNumber);
+          setChapterNumber((d as any).chapterNumber !== null && Number.isInteger(parsedCh) ? parsedCh : null);
+        }
+        if ((d as any).spinoffFormat !== undefined) setSpinoffFormat(normalizeSpinoffFormat((d as any).spinoffFormat));
+        if ((d as any).crossPostToCore !== undefined) setCrossPostToCore(Boolean((d as any).crossPostToCore));
+        if ((d as any).isPaid !== undefined) setIsPaid(Boolean((d as any).isPaid));
+        if ((d as any).costNP !== undefined && (d as any).costNP !== null) setCostNP(String((d as any).costNP));
+        if ((d as any).video?.videoUrl) setVideoUrl((d as any).video.videoUrl);
+        if ((d as any).video?.duration || (d as any).class?.totalDuration) {
+          setDuration((d as any).video?.duration || (d as any).class?.totalDuration || '');
+        }
+        if ((d as any).class?.moduleCount) setClassModules(Number((d as any).class.moduleCount) || 1);
+        if ((d as any).report?.pdfUrl) setReportPdfUrl((d as any).report.pdfUrl);
+        if ((d as any).report?.pageCount) setReportPages(Number((d as any).report.pageCount) || 1);
+        if (d.targetDate) {
+          try {
+            setTargetDate(toDateTimeLocalValue(new Date(d.targetDate).toISOString()));
+          } catch {}
+        }
+        if (d.commodity && !isCropFreeTaxonomy({ contentScope: (d as any).contentScope, category: d.category })) {
+          setSelectedCommodity(d.commodity);
+        }
         if (d.category) setSelectedCategory(d.category);
         if (d.subcategory) setSelectedSubcategory(d.subcategory);
 
@@ -1460,6 +1633,30 @@ export default function CreateLearnContentForm({
       }
     }
 
+    if (isPublish && contentScope === 'book_project' && !campaignId) {
+      setError('Pick a book or project before publishing.');
+      scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    if (isPublish && type !== 'article' && !finalTitle.trim()) {
+      setError('Add a title before publishing.');
+      scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    if (isPublish && type === 'video' && !videoUrl.trim()) {
+      setError('Add a video link or upload a video file before publishing.');
+      scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    if (isPublish && type === 'report' && !reportPdfUrl.trim()) {
+      setError('Add a PDF link or upload a guide file before publishing.');
+      scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
     if (isPublish && blocks.length > 0) {
       const incompleteBlocks = blocks.filter(b => !isBlockFilled(b));
       if (incompleteBlocks.length > 0) {
@@ -1556,30 +1753,66 @@ export default function CreateLearnContentForm({
         }
       }
 
+      const includeCommodity = !cropFree && selectedCommodity.trim().length > 0;
+      const resolvedBottleneckTags = contentScope === 'foodnerve_core'
+        ? (Array.from(new Set([
+            selectedSubcategory,
+            selectedCategory,
+            ...(includeCommodity ? [selectedCommodity.trim()] : []),
+            ...(includeCommodity ? selectedCommodities : []),
+            ...(includeCommodity && selectedCommodities.length >= commoditiesList.length ? ['all_commodities', 'evergreen'] : []),
+            ...(includeCommodity && findMatchingBasket(selectedCommodities) ? [findMatchingBasket(selectedCommodities)!.id] : []),
+          ])).filter(Boolean) as string[])
+        : [];
+
+      const resolvedCategory =
+        contentScope === 'foodnerve_core'
+          ? selectedCategory
+          : contentScope === 'book_project' && crossPostToCore
+          ? 'people'
+          : undefined;
+      const resolvedSubcategory =
+        contentScope === 'foodnerve_core'
+          ? selectedSubcategory
+          : contentScope === 'book_project' && crossPostToCore
+          ? 'love-and-family'
+          : undefined;
+      const resolvedTimeframe = contentScope === 'foodnerve_core' ? selectedTimeframe : undefined;
+
+      const parsedExplicitTargetDate = effectiveTargetDate ? new Date(effectiveTargetDate) : null;
+      const hasValidExplicitDate = Boolean(parsedExplicitTargetDate && !Number.isNaN(parsedExplicitTargetDate.getTime()));
+      const skipSynthesizedPublishDate =
+        contentScope === 'book_project' && (type === 'article' || type === 'video' || type === 'report' || type === 'class');
+      const resolvedTargetDate = hasValidExplicitDate
+        ? parsedExplicitTargetDate!.toISOString()
+        : (isPublish && !skipSynthesizedPublishDate ? new Date().toISOString() : undefined);
+
+      const parsedCostNP = isPaid && costNP.trim() !== '' ? Number(costNP) : null;
+
       const payload: CreateLearnContentPayload = {
         id: currentDraftId || undefined,
         title: finalTitle.trim() || 'Draft Content',
         slug: generateSlug(finalTitle.trim() || 'Draft Content'),
         description: finalDesc.trim() || 'No description provided.',
         type: type as "article" | "video" | "class" | "livestream" | "report",
-        bottleneckTags: Array.from(new Set([
-          selectedSubcategory,
-          selectedCategory,
-          selectedCommodity,
-          ...selectedCommodities,
-          ...(selectedCommodities.length >= commoditiesList.length ? ['all_commodities', 'evergreen'] : []),
-          ...(findMatchingBasket(selectedCommodities) ? [findMatchingBasket(selectedCommodities)!.id] : [])
-        ])).filter(Boolean) as string[],
-        category: selectedCategory,
-        subcategory: selectedSubcategory,
-        timeframe: selectedTimeframe,
+        bottleneckTags: resolvedBottleneckTags,
+        category: resolvedCategory,
+        subcategory: resolvedSubcategory,
+        timeframe: resolvedTimeframe,
         thumbnailUrl: finalThumbnailUrl,
         authorId: finalAuthorId,
         authorName: finalAuthorName,
         authorAvatarUrl: finalAuthorAvatarUrl,
         organizationId: effectivePostingAs === 'organization' ? effectiveOrgId : null,
         collaborators: collaborators.length > 0 ? collaborators : undefined,
-        commodity: selectedCommodity,
+        commodity: includeCommodity ? selectedCommodity.trim() : undefined,
+        contentScope,
+        campaignId: contentScope === 'book_project' ? (campaignId || null) : null,
+        chapterNumber: contentScope === 'book_project' ? chapterNumber : null,
+        spinoffFormat: contentScope === 'book_project' ? spinoffFormat : null,
+        crossPostToCore: contentScope === 'book_project' ? crossPostToCore : false,
+        isPaid,
+        costNP: parsedCostNP !== null && Number.isFinite(parsedCostNP) ? Math.max(0, Math.floor(parsedCostNP)) : null,
         
         articleBlocks: type === 'article' ? finalBlocks.map((b, idx) => ({
           blockType: b.type,
@@ -1587,14 +1820,14 @@ export default function CreateLearnContentForm({
           content: JSON.stringify(b.content)
         })) : undefined,
         
-        videoUrl: (type === 'video' || type === 'livestream') ? videoUrl : undefined,
+        videoUrl: (type === 'video' || type === 'livestream' || type === 'class') ? (videoUrl.trim() || undefined) : undefined,
         videoDuration: type === 'video' ? duration : undefined,
         livestreamUrl: type === 'livestream' ? videoUrl : undefined,
         classModules: type === 'class' ? classModules : undefined,
         classDuration: type === 'class' ? duration : undefined,
         reportPdfUrl: type === 'report' ? reportPdfUrl : undefined,
         reportPages: type === 'report' ? reportPages : undefined,
-        targetDate: effectiveTargetDate ? new Date(effectiveTargetDate).toISOString() : (isPublish ? new Date().toISOString() : undefined),
+        targetDate: resolvedTargetDate,
       };
 
       const result = await createLearnContent(payload, !isPublish);
@@ -1602,13 +1835,16 @@ export default function CreateLearnContentForm({
         if (isPublish) {
           onSuccess?.();
         } else {
-          setCurrentDraftId(result.id);
+          setCurrentDraftId(result.id ?? null);
           setLastAutosavedAt(new Date());
           if (!isAuto) {
             setSuccessMsg(`Draft saved successfully at ${new Date().toLocaleTimeString()}`);
             scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
           }
         }
+      } else if (!isAuto) {
+        setError((result as { error?: string }).error || 'Could not save this content. Check your fields and try again.');
+        scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       }
     } catch (err: any) {
       if (!isAuto) {
@@ -1736,6 +1972,291 @@ export default function CreateLearnContentForm({
     setArticleEditorMode('canvas');
   };
 
+  const handleCoverImageUpload = async (file: File) => {
+    setUploadingCover(true);
+    try {
+      const res = await uploadFile(file);
+      if (res?.secure_url) {
+        setThumbnailUrl(res.secure_url);
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Cover image upload failed.');
+    } finally {
+      setUploadingCover(false);
+    }
+  };
+
+  const handleMediaFileUpload = async (file: File, target: 'video' | 'report') => {
+    setUploadingMediaAsset(true);
+    try {
+      const res = await uploadFile(file);
+      if (res?.secure_url) {
+        if (target === 'video') {
+          setVideoUrl(res.secure_url);
+        } else {
+          setReportPdfUrl(res.secure_url);
+        }
+      }
+    } catch (err: any) {
+      setError(err?.message || 'File upload failed.');
+    } finally {
+      setUploadingMediaAsset(false);
+    }
+  };
+
+  const renderPrimaryHomePicker = (options?: { showTypeSwitcher?: boolean }) => {
+    const typeChoices: Array<{ key: 'article' | 'video' | 'class' | 'report'; label: string; icon: React.ReactNode }> = [
+      { key: 'article', label: 'Article', icon: <ArticleIcon sx={{ fontSize: 16 }} /> },
+      { key: 'video', label: 'Video', icon: <VideoIcon sx={{ fontSize: 16 }} /> },
+      { key: 'class', label: 'Masterclass', icon: <ClassIcon sx={{ fontSize: 16 }} /> },
+      { key: 'report', label: 'PDF Guide', icon: <ReportIcon sx={{ fontSize: 16 }} /> },
+    ];
+
+    return (
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.25 }}>
+        {options?.showTypeSwitcher && (
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
+            <Typography sx={{ fontSize: '0.78rem', fontWeight: 800, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              Format Type
+            </Typography>
+            <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 1 }}>
+              {typeChoices.map((choice) => {
+                const active = type === choice.key;
+                return (
+                  <Chip
+                    key={choice.key}
+                    icon={choice.icon as React.ReactElement}
+                    label={choice.label}
+                    onClick={() => {
+                      handleTypeSelect(choice.key);
+                      if (choice.key === 'article' && blocks.length === 0) {
+                        setArticleEditorMode('framework');
+                      }
+                    }}
+                    sx={{
+                      fontWeight: 800,
+                      fontSize: '0.78rem',
+                      borderRadius: '10px',
+                      bgcolor: active ? '#15803d' : 'rgba(15, 23, 42, 0.04)',
+                      color: active ? '#ffffff' : '#334155',
+                      border: active ? '1px solid #15803d' : '1px solid rgba(15, 23, 42, 0.08)',
+                      '& .MuiChip-icon': { color: active ? '#ffffff' : '#475569' },
+                      '&:hover': {
+                        bgcolor: active ? '#166534' : 'rgba(15, 23, 42, 0.08)',
+                      },
+                    }}
+                  />
+                );
+              })}
+            </Stack>
+          </Box>
+        )}
+
+        <Box>
+          <Typography sx={{ fontSize: '0.82rem', fontWeight: 900, color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.04em', mb: 1.25 }}>
+            Primary Home
+          </Typography>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' }, gap: 1.5 }}>
+            {LEARN_SCOPE_OPTIONS.map((opt) => {
+              const isSelected = contentScope === opt.value;
+              const accent = opt.value === 'book_project' ? '#15803d' : opt.value === 'standalone' ? '#0f766e' : '#d97706';
+              const iconNode =
+                opt.value === 'book_project' ? (
+                  <MenuBookIcon sx={{ fontSize: 20, color: isSelected ? accent : '#64748b' }} />
+                ) : opt.value === 'standalone' ? (
+                  <DescriptionIcon sx={{ fontSize: 20, color: isSelected ? accent : '#64748b' }} />
+                ) : (
+                  <PublicIcon sx={{ fontSize: 20, color: isSelected ? accent : '#64748b' }} />
+                );
+
+              return (
+                <Paper
+                  key={opt.value}
+                  elevation={0}
+                  onClick={() => {
+                    setContentScope(opt.value);
+                    if (opt.value === 'book_project' && !spinoffFormat) {
+                      const defaultFmt: BookSpinoffFormat =
+                        type === 'video'
+                          ? 'short_form'
+                          : type === 'class'
+                          ? 'masterclass'
+                          : type === 'report'
+                          ? 'guide'
+                          : 'long_form';
+                      setSpinoffFormat(defaultFmt);
+                    }
+                  }}
+                  sx={{
+                    p: 2,
+                    borderRadius: '16px',
+                    cursor: 'pointer',
+                    bgcolor: isSelected ? alpha(accent, 0.08) : '#f8fafc',
+                    border: `1.5px solid ${isSelected ? accent : 'rgba(15, 23, 42, 0.09)'}`,
+                    boxShadow: isSelected ? `0 8px 20px ${alpha(accent, 0.14)}` : 'none',
+                    transition: 'all 0.2s ease',
+                    '&:hover': {
+                      borderColor: accent,
+                      bgcolor: alpha(accent, 0.06),
+                    },
+                  }}
+                >
+                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 0.75 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                      {iconNode}
+                      <Typography sx={{ fontWeight: 900, fontSize: '0.92rem', color: '#0f172a' }}>
+                        {opt.label}
+                      </Typography>
+                    </Box>
+                    {isSelected && <CheckIcon sx={{ fontSize: 18, color: accent }} />}
+                  </Box>
+                  <Typography sx={{ fontSize: '0.78rem', color: '#475569', lineHeight: 1.45, fontWeight: 500 }}>
+                    {opt.description}
+                  </Typography>
+                </Paper>
+              );
+            })}
+          </Box>
+        </Box>
+
+        {contentScope === 'book_project' && (
+          <Paper
+            elevation={0}
+            sx={{
+              p: 2.25,
+              borderRadius: '18px',
+              bgcolor: '#f0fdf4',
+              border: '1.5px solid #bbf7d0',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 2,
+            }}
+          >
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' }, gap: 2 }}>
+              <TextField
+                select
+                fullWidth
+                size="small"
+                label="Book or Project"
+                value={campaignId}
+                onChange={(e) => {
+                  setCampaignId(e.target.value);
+                  setChapterNumber(null);
+                }}
+                helperText={
+                  loadingCampaigns
+                    ? 'Loading books and projects...'
+                    : selectableCampaigns.length === 0
+                    ? 'No books or projects found yet.'
+                    : 'Choose the book or project page for this item.'
+                }
+                sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#ffffff', borderRadius: '12px' } }}
+              >
+                <MenuItem value="">
+                  <em>Select a Book or Project</em>
+                </MenuItem>
+                {selectableCampaigns.map((item) => (
+                  <MenuItem key={item.id} value={item.id}>
+                    {item.title}
+                  </MenuItem>
+                ))}
+              </TextField>
+
+              <TextField
+                select
+                fullWidth
+                size="small"
+                label="Chapter"
+                value={chapterNumber === null ? '' : String(chapterNumber)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setChapterNumber(val === '' ? null : Number(val));
+                }}
+                disabled={!selectedBook}
+                helperText="Link to one chapter or keep for the whole book."
+                sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#ffffff', borderRadius: '12px' } }}
+              >
+                <MenuItem value="">Whole Book / General</MenuItem>
+                {(selectedBook?.chapters || []).map((ch) => (
+                  <MenuItem key={ch.number} value={String(ch.number)}>
+                    Chapter {ch.number}: {ch.title}
+                  </MenuItem>
+                ))}
+              </TextField>
+
+              <TextField
+                select
+                fullWidth
+                size="small"
+                label="Spin-Off Format"
+                value={spinoffFormat || ''}
+                onChange={(e) => {
+                  const nextFmt = normalizeSpinoffFormat(e.target.value);
+                  setSpinoffFormat(nextFmt);
+                }}
+                helperText="Pick how readers will use this material."
+                sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#ffffff', borderRadius: '12px' } }}
+              >
+                {SPINOFF_FORMAT_OPTIONS.map((fmt) => (
+                  <MenuItem key={fmt.value} value={fmt.value}>
+                    {fmt.label}
+                  </MenuItem>
+                ))}
+              </TextField>
+            </Box>
+
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 2, pt: 0.5 }}>
+              <FormControlLabel
+                control={
+                  <Switch
+                    checked={crossPostToCore}
+                    onChange={(e) => setCrossPostToCore(e.target.checked)}
+                    color="success"
+                    size="small"
+                  />
+                }
+                label={
+                  <Typography sx={{ fontSize: '0.82rem', fontWeight: 700, color: '#14532d' }}>
+                    Also cross-post to People &gt; Love &amp; Family
+                  </Typography>
+                }
+              />
+
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+                <FormControlLabel
+                  control={
+                    <Switch
+                      checked={isPaid}
+                      onChange={(e) => setIsPaid(e.target.checked)}
+                      color="warning"
+                      size="small"
+                    />
+                  }
+                  label={
+                    <Typography sx={{ fontSize: '0.82rem', fontWeight: 700, color: '#0f172a' }}>
+                      Members-Only / Paid Access
+                    </Typography>
+                  }
+                />
+                {isPaid && (
+                  <TextField
+                    size="small"
+                    type="number"
+                    label="Cost (NP)"
+                    value={costNP}
+                    onChange={(e) => setCostNP(e.target.value)}
+                    slotProps={{ htmlInput: { min: 0 } }}
+                    sx={{ width: 120, '& .MuiOutlinedInput-root': { bgcolor: '#ffffff', borderRadius: '10px' } }}
+                  />
+                )}
+              </Box>
+            </Box>
+          </Paper>
+        )}
+      </Box>
+    );
+  };
+
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden', position: 'relative' }}>
       <Box ref={scrollContainerRef} sx={{ flex: 1, overflowY: 'auto', px: { xs: 2.5, sm: 3.5 }, pt: 3, pb: { xs: 15, md: 20 }, display: 'flex', flexDirection: 'column', gap: 3.5 }}>
@@ -1801,47 +2322,93 @@ export default function CreateLearnContentForm({
 
                         <Typography sx={{ color: 'rgba(15, 23, 42, 0.3)', fontWeight: 400 }}>/</Typography>
 
-                        {/* Commodity Pill */}
-                        <Tooltip
-                          title={
-                            selectedCommodities.length > 1
-                              ? `Active Focus (${selectedCommodities.length} corridors): ${selectedCommodities.join(', ')}`
-                              : `Active Focus: ${selectedCommodity}`
-                          }
-                          arrow
-                        >
+                        {/* Scope / Commodity Pill */}
+                        {contentScope === 'book_project' ? (
+                          <>
+                            <Chip
+                              label={`📚 ${selectedBook ? selectedBook.title : 'Pick Book or Project'}${chapterNumber ? ` · Ch ${chapterNumber}` : ''}`}
+                              size="small"
+                              sx={{
+                                bgcolor: '#ecfdf5',
+                                color: '#065f46',
+                                fontWeight: 800,
+                                border: '1px solid #6ee7b7',
+                              }}
+                            />
+                            {spinoffFormat && (
+                              <Chip
+                                label={getSpinoffFormatLabel(spinoffFormat)}
+                                size="small"
+                                sx={{ bgcolor: 'rgba(21, 128, 61, 0.1)', color: '#15803d', fontWeight: 700 }}
+                              />
+                            )}
+                            {crossPostToCore && (
+                              <Chip
+                                label="People > Love & Family"
+                                size="small"
+                                sx={{ bgcolor: 'rgba(15, 23, 42, 0.05)', color: '#334155', fontWeight: 700 }}
+                              />
+                            )}
+                          </>
+                        ) : contentScope === 'standalone' ? (
                           <Chip
-                            label={
-                              selectedCommodities.length > 1 && !selectedCommodity.includes('Basket') && !selectedCommodity.includes('National')
-                                ? `🌾 ${selectedCommodities[0]} +${selectedCommodities.length - 1} more`
-                                : `🌾 ${selectedCommodity}`
-                            }
+                            label="Standalone"
                             size="small"
                             sx={{
-                              bgcolor: '#fff',
-                              color: '#0f172a',
+                              bgcolor: '#f0fdfa',
+                              color: '#0f766e',
                               fontWeight: 800,
-                              border: selectedCommodities.length > 1 ? '1px solid rgba(16,185,129,0.5)' : '1px solid rgba(0,0,0,0.08)',
-                              boxShadow: selectedCommodities.length > 1 ? '0 2px 8px rgba(16,185,129,0.15)' : 'none',
-                              cursor: 'pointer'
+                              border: '1px solid #99f6e4',
                             }}
                           />
-                        </Tooltip>
+                        ) : (
+                          <>
+                            {!cropFree && selectedCommodity.trim().length > 0 && (
+                              <Tooltip
+                                title={
+                                  selectedCommodities.length > 1
+                                    ? `Active Focus (${selectedCommodities.length} corridors): ${selectedCommodities.join(', ')}`
+                                    : `Active Focus: ${selectedCommodity}`
+                                }
+                                arrow
+                              >
+                                <Chip
+                                  label={
+                                    selectedCommodities.length > 1 && !selectedCommodity.includes('Basket') && !selectedCommodity.includes('National')
+                                      ? `🌾 ${selectedCommodities[0]} +${selectedCommodities.length - 1} more`
+                                      : `🌾 ${selectedCommodity}`
+                                  }
+                                  size="small"
+                                  sx={{
+                                    bgcolor: '#fff',
+                                    color: '#0f172a',
+                                    fontWeight: 800,
+                                    border: selectedCommodities.length > 1 ? '1px solid rgba(16,185,129,0.5)' : '1px solid rgba(0,0,0,0.08)',
+                                    boxShadow: selectedCommodities.length > 1 ? '0 2px 8px rgba(16,185,129,0.15)' : 'none',
+                                    cursor: 'pointer'
+                                  }}
+                                />
+                              </Tooltip>
+                            )}
 
-                        {/* Category */}
-                        <Chip
-                          label={`💼 ${catName}`}
-                          size="small"
-                          sx={{ bgcolor: 'rgba(0,0,0,0.04)', color: '#334155', fontWeight: 700 }}
-                        />
+                            {/* Category */}
+                            <Chip
+                              label={`💼 ${catName}`}
+                              size="small"
+                              sx={{ bgcolor: 'rgba(0,0,0,0.04)', color: '#334155', fontWeight: 700 }}
+                            />
+                          </>
+                        )}
 
                         {/* Calendar Publish Badge */}
-                        <Chip
-                          icon={<CalendarIcon sx={{ fontSize: 14 }} />}
-                          label={`📅 Publishes ${formattedPublishDate}`}
-                          size="small"
-                          sx={{ bgcolor: alpha(ACCENT, 0.12), color: ACCENT_DARK, fontWeight: 800, border: `1px solid ${alpha(ACCENT, 0.25)}` }}
-                        />
+                        {(contentScope !== 'book_project' || targetDate) && (
+                          <Chip
+                            icon={<CalendarIcon sx={{ fontSize: 14 }} />}
+                            label={`📅 Publishes ${formattedPublishDate}`}
+                            size="small"
+                            sx={{ bgcolor: alpha(ACCENT, 0.12), color: ACCENT_DARK, fontWeight: 800, border: `1px solid ${alpha(ACCENT, 0.25)}` }}
+                          />
+                        )}
                       </Box>
 
                       {/* Right Controls: Autosave, Co-Authors, Mode Switcher */}
@@ -1923,8 +2490,14 @@ export default function CreateLearnContentForm({
                   const formatsList: ArticleFormat[] = ['brief', 'memo', 'playbook', 'comparison', 'culture'];
                   const erasList: ArticleEra[] = ['past', 'present', 'future'];
 
-                  const blueprintFilledCount = (selectedFormat ? 1 : 0) + (selectedEra ? 1 : 0) + (isSubcategoryValid ? 1 : 0);
-                  const isBlueprintFilled = blueprintFilledCount === 3;
+                  const blueprintFilledCount =
+                    contentScope === 'book_project'
+                      ? (campaignId ? 1 : 0) + (spinoffFormat ? 1 : 0)
+                      : contentScope === 'standalone'
+                      ? (selectedFormat ? 1 : 0)
+                      : (selectedFormat ? 1 : 0) + (selectedEra ? 1 : 0) + (isSubcategoryValid ? 1 : 0);
+                  const blueprintTotalRequired =
+                    contentScope === 'book_project' ? 2 : contentScope === 'standalone' ? 1 : 3;
 
                   return (
                     <Box sx={{ mb: 6, animation: 'fadeIn 0.3s ease' }}>
@@ -2019,16 +2592,31 @@ export default function CreateLearnContentForm({
                           </Paper>
                         )}
 
+                        {/* PRIMARY HOME SCOPE PICKER */}
+                        {renderPrimaryHomePicker({ showTypeSwitcher: !currentDraftId })}
+
+                        <Divider sx={{ borderColor: 'rgba(15, 23, 42, 0.08)' }} />
+
                         {/* Top Question & Parameters Status */}
                         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
                           <Box>
                             <Typography variant="h6" sx={{ fontWeight: 900, color: '#0f172a', lineHeight: 1.25, fontSize: { xs: '1.05rem', sm: '1.25rem' }, letterSpacing: '-0.02em' }}>
-                              {isBlueprintFilled
+                              {contentScope === 'book_project'
+                                ? (isBlueprintFilled ? 'Ready to write your book or project article' : 'Pick your book and format above to begin')
+                                : contentScope === 'standalone'
+                                ? 'Pick your article style to start writing'
+                                : isBlueprintFilled
                                 ? 'These are the subcategory and article type you are writing today'
                                 : 'Which subcategory and article type are you writing today?'}
                             </Typography>
                             <Typography sx={{ color: '#64748b', fontSize: '0.84rem', fontWeight: 500, mt: 0.35 }}>
-                              {isBlueprintFilled
+                              {contentScope === 'book_project'
+                                ? (isBlueprintFilled
+                                  ? `Linked to ${selectedBook?.title || 'your book'}${chapterNumber ? ` (Chapter ${chapterNumber})` : ''} as ${getSpinoffFormatLabel(spinoffFormat)}.`
+                                  : 'Choose a book or project and a spin-off format to unlock the writing canvas.')
+                                : contentScope === 'standalone'
+                                ? `Standalone ${activeFormatMeta.label} with no farming tags or crop labels.`
+                                : isBlueprintFilled
                                 ? `Targeting ${(selectedSubObj?.title || 'Selected Subcategory').replace(/\s*\(.*?\)\s*$/, '').trim()} · ${activeEraMeta.label} Horizon (${activeFormatMeta.label})`
                                 : `Select all three parameters below to generate your verified ${currentBlueprint.length}-block SOP framework.`}
                             </Typography>
@@ -2047,7 +2635,7 @@ export default function CreateLearnContentForm({
                               }}
                             />
                             <Chip
-                              label={isBlueprintFilled ? '✓ Blueprint Configured' : `${blueprintFilledCount} / 3 Selected`}
+                              label={isBlueprintFilled ? '✓ Ready to Load' : `${blueprintFilledCount} / ${blueprintTotalRequired} Selected`}
                               size="small"
                               sx={{
                                 bgcolor: isBlueprintFilled ? alpha(activeFormatMeta.color, 0.14) : 'rgba(245, 158, 11, 0.12)',
@@ -2059,11 +2647,42 @@ export default function CreateLearnContentForm({
                                 px: 0.5
                               }}
                             />
+                            {isBlueprintFilled && contentScope !== 'foodnerve_core' && (
+                              <Button
+                                size="small"
+                                variant="contained"
+                                onClick={() => {
+                                  applyFramework(selectedFormat, selectedEra);
+                                  setArticleEditorMode('canvas');
+                                }}
+                                sx={{
+                                  bgcolor: '#15803d',
+                                  color: '#ffffff',
+                                  fontWeight: 800,
+                                  fontSize: '0.78rem',
+                                  textTransform: 'none',
+                                  borderRadius: '10px',
+                                  px: 2,
+                                  '&:hover': { bgcolor: '#166534' },
+                                }}
+                              >
+                                Load This Framework
+                              </Button>
+                            )}
                           </Box>
                         </Box>
 
-                        {/* Three Dropdown Options Grid */}
-                        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' }, gap: 2 }}>
+                        {/* Dropdown Options Grid (Adapts to Primary Home Scope) */}
+                        <Box
+                          sx={{
+                            display: 'grid',
+                            gridTemplateColumns:
+                              contentScope === 'foodnerve_core'
+                                ? { xs: '1fr', md: 'repeat(3, 1fr)' }
+                                : { xs: '1fr', md: 'minmax(0, 360px)' },
+                            gap: 2,
+                          }}
+                        >
                           
                           {/* Dropdown 1: Article Type (Format) */}
                           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
@@ -2103,102 +2722,105 @@ export default function CreateLearnContentForm({
                             />
                           </Box>
 
-                          {/* Dropdown 2: Temporal Horizon & Era */}
-                          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                            <Typography sx={{ fontSize: '0.84rem', fontWeight: 800, color: '#334155', ml: 0.5, display: 'flex', alignItems: 'center', gap: 0.75 }}>
-                              <span>⏳</span> Temporal Era
-                            </Typography>
-                            <PremiumDropdown
-                              fullWidth
-                              colorTheme={activeEraMeta.color || activeFormatMeta.color}
-                              label="Select Temporal Era..."
-                              popoverTitle="Select Temporal Horizon"
-                              popoverSubtitle="Determines narrative arc, historical perspective, and SOP block definitions"
-                              options={[
-                                {
-                                  id: 'past',
-                                  label: 'Past Era (The Autopsy)',
-                                  secondaryLabel: 'Root cause autopsy, historical context & breakdown',
-                                  emoji: '📜',
-                                  tag: 'PAST'
-                                },
-                                {
-                                  id: 'present',
-                                  label: 'Present Era (The Battlefield)',
-                                  secondaryLabel: 'Active operational bottleneck & ground truth',
-                                  emoji: '⚡',
-                                  tag: 'PRESENT'
-                                },
-                                {
-                                  id: 'future',
-                                  label: 'Future Era (The Foresight)',
-                                  secondaryLabel: 'Horizon technologies & 2030 predictions',
-                                  emoji: '🚀',
-                                  tag: 'FUTURE'
-                                }
-                              ]}
-                              value={selectedEra ? {
-                                id: selectedEra,
-                                label: `${activeEraMeta.label} Era`,
-                                secondaryLabel: activeEraMeta.desc || (selectedEra === 'past' ? 'The Autopsy (Historical root cause)' : selectedEra === 'present' ? 'The Battlefield (Active field crisis)' : 'The Foresight (2030 horizon tech)'),
-                                emoji: activeEraMeta.emoji || '⚡',
-                                tag: selectedEra.toUpperCase()
-                              } : null}
-                              onChange={(opt: any) => {
-                                const eraId = (opt?.id || opt) as ArticleEra;
-                                if (eraId) {
-                                  setSelectedEra(eraId);
-                                  setSelectedTimeframe(eraId as any);
-                                }
-                              }}
-                              getOptionId={(opt: any) => opt?.id || opt}
-                              getOptionLabel={(opt: any) => opt?.label || opt}
-                              getOptionSecondary={(opt: any) => opt?.secondaryLabel}
-                              getOptionTag={(opt: any) => opt?.tag}
-                              getOptionEmoji={(opt: any) => opt?.emoji}
-                            />
-                          </Box>
+                          {/* Dropdown 2 & 3: Only for FoodNerve Core */}
+                          {contentScope === 'foodnerve_core' && (
+                            <>
+                              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                                <Typography sx={{ fontSize: '0.84rem', fontWeight: 800, color: '#334155', ml: 0.5, display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                                  <span>⏳</span> Temporal Era
+                                </Typography>
+                                <PremiumDropdown
+                                  fullWidth
+                                  colorTheme={activeEraMeta.color || activeFormatMeta.color}
+                                  label="Select Temporal Era..."
+                                  popoverTitle="Select Temporal Horizon"
+                                  popoverSubtitle="Determines narrative arc, historical perspective, and SOP block definitions"
+                                  options={[
+                                    {
+                                      id: 'past',
+                                      label: 'Past Era (The Autopsy)',
+                                      secondaryLabel: 'Root cause autopsy, historical context & breakdown',
+                                      emoji: '📜',
+                                      tag: 'PAST'
+                                    },
+                                    {
+                                      id: 'present',
+                                      label: 'Present Era (The Battlefield)',
+                                      secondaryLabel: 'Active operational bottleneck & ground truth',
+                                      emoji: '⚡',
+                                      tag: 'PRESENT'
+                                    },
+                                    {
+                                      id: 'future',
+                                      label: 'Future Era (The Foresight)',
+                                      secondaryLabel: 'Horizon technologies & 2030 predictions',
+                                      emoji: '🚀',
+                                      tag: 'FUTURE'
+                                    }
+                                  ]}
+                                  value={selectedEra ? {
+                                    id: selectedEra,
+                                    label: `${activeEraMeta.label} Era`,
+                                    secondaryLabel: activeEraMeta.desc || (selectedEra === 'past' ? 'The Autopsy (Historical root cause)' : selectedEra === 'present' ? 'The Battlefield (Active field crisis)' : 'The Foresight (2030 horizon tech)'),
+                                    emoji: activeEraMeta.emoji || '⚡',
+                                    tag: selectedEra.toUpperCase()
+                                  } : null}
+                                  onChange={(opt: any) => {
+                                    const eraId = (opt?.id || opt) as ArticleEra;
+                                    if (eraId) {
+                                      setSelectedEra(eraId);
+                                      setSelectedTimeframe(eraId as any);
+                                    }
+                                  }}
+                                  getOptionId={(opt: any) => opt?.id || opt}
+                                  getOptionLabel={(opt: any) => opt?.label || opt}
+                                  getOptionSecondary={(opt: any) => opt?.secondaryLabel}
+                                  getOptionTag={(opt: any) => opt?.tag}
+                                  getOptionEmoji={(opt: any) => opt?.emoji}
+                                />
+                              </Box>
 
-                          {/* Dropdown 3: Subcategory Focus */}
-                          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                            <Typography sx={{ fontSize: '0.84rem', fontWeight: 800, color: '#334155', ml: 0.5, display: 'flex', alignItems: 'center', gap: 0.75 }}>
-                              <span>🎯</span> Subcategory Focus
-                            </Typography>
-                            <PremiumDropdown
-                              fullWidth
-                              colorTheme={activeFormatMeta.color}
-                              label="Select Subcategory..."
-                              popoverTitle="Select Subcategory Focus"
-                              popoverSubtitle={`Choose structural focus within ${currentChallenge?.title || 'this category'}`}
-                              options={subcategoriesList.map(sub => {
-                                const rawTitle = sub.title || '';
-                                const bracketMatch = rawTitle.match(/^(.*?)\s*\((.+)\)\s*$/);
-                                const mainTitle = bracketMatch ? bracketMatch[1].trim() : rawTitle.trim();
-                                const bracketDesc = bracketMatch ? bracketMatch[2].trim() : ((sub as any).description || (sub as any).desc || '');
-                                return {
-                                  id: sub.id,
-                                  label: mainTitle,
-                                  secondaryLabel: bracketDesc,
-                                  emoji: '🎯',
-                                  data: sub
-                                };
-                              })}
-                              value={selectedSubObj ? {
-                                id: selectedSubObj.id,
-                                label: (selectedSubObj.title || '').replace(/\s*\(.*?\)\s*$/, '').trim(),
-                                secondaryLabel: (selectedSubObj as any).description || (selectedSubObj as any).desc || '',
-                                emoji: '🎯',
-                              } : null}
-                              onChange={(opt: any) => {
-                                const subId = opt?.id || opt;
-                                setSelectedSubcategory(subId);
-                              }}
-                              getOptionId={(opt: any) => opt?.id || opt}
-                              getOptionLabel={(opt: any) => opt?.label || opt?.title || opt}
-                              getOptionSecondary={(opt: any) => opt?.secondaryLabel || opt?.description || opt?.desc}
-                              getOptionEmoji={(opt: any) => opt?.emoji || '🎯'}
-                            />
-                          </Box>
+                              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                                <Typography sx={{ fontSize: '0.84rem', fontWeight: 800, color: '#334155', ml: 0.5, display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                                  <span>🎯</span> Subcategory Focus
+                                </Typography>
+                                <PremiumDropdown
+                                  fullWidth
+                                  colorTheme={activeFormatMeta.color}
+                                  label="Select Subcategory..."
+                                  popoverTitle="Select Subcategory Focus"
+                                  popoverSubtitle={`Choose structural focus within ${currentChallenge?.title || 'this category'}`}
+                                  options={subcategoriesList.map(sub => {
+                                    const rawTitle = sub.title || '';
+                                    const bracketMatch = rawTitle.match(/^(.*?)\s*\((.+)\)\s*$/);
+                                    const mainTitle = bracketMatch ? bracketMatch[1].trim() : rawTitle.trim();
+                                    const bracketDesc = bracketMatch ? bracketMatch[2].trim() : ((sub as any).description || (sub as any).desc || '');
+                                    return {
+                                      id: sub.id,
+                                      label: mainTitle,
+                                      secondaryLabel: bracketDesc,
+                                      emoji: '🎯',
+                                      data: sub
+                                    };
+                                  })}
+                                  value={selectedSubObj ? {
+                                    id: selectedSubObj.id,
+                                    label: (selectedSubObj.title || '').replace(/\s*\(.*?\)\s*$/, '').trim(),
+                                    secondaryLabel: (selectedSubObj as any).description || (selectedSubObj as any).desc || '',
+                                    emoji: '🎯',
+                                  } : null}
+                                  onChange={(opt: any) => {
+                                    const subId = opt?.id || opt;
+                                    setSelectedSubcategory(subId);
+                                  }}
+                                  getOptionId={(opt: any) => opt?.id || opt}
+                                  getOptionLabel={(opt: any) => opt?.label || opt?.title || opt}
+                                  getOptionSecondary={(opt: any) => opt?.secondaryLabel || opt?.description || opt?.desc}
+                                  getOptionEmoji={(opt: any) => opt?.emoji || '🎯'}
+                                />
+                              </Box>
+                            </>
+                          )}
                         </Box>
                       </Paper>
 
@@ -4141,27 +4763,442 @@ export default function CreateLearnContentForm({
                 )}
               </Box>
             ) : (
-              <Box sx={{ animation: 'fadeIn 0.3s', maxWidth: 600, mx: 'auto', width: '100%', mt: 8, textAlign: 'center' }}>
-                <Paper sx={{ p: 6, borderRadius: '32px', bgcolor: 'rgba(255,255,255,0.7)', border: '1px solid rgba(0,0,0,0.06)', backdropFilter: 'blur(20px)', boxShadow: '0 20px 40px rgba(0,0,0,0.04)' }}>
-                  <Box sx={{ width: 80, height: 80, borderRadius: '24px', bgcolor: 'rgba(0,0,0,0.04)', display: 'flex', alignItems: 'center', justifyContent: 'center', mx: 'auto', mb: 3 }}>
-                    <BuildIcon sx={{ fontSize: 40, color: '#64748b' }} />
+              <Box sx={{ animation: 'fadeIn 0.3s', maxWidth: 880, mx: 'auto', width: '100%', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                {/* Context Header Bar */}
+                <Box
+                  sx={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 1.5,
+                    p: '14px 20px',
+                    borderRadius: '18px',
+                    background: 'linear-gradient(135deg, rgba(15, 23, 42, 0.03) 0%, rgba(15, 23, 42, 0.08) 100%)',
+                    border: '1px solid rgba(15, 23, 42, 0.06)',
+                  }}
+                >
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                    <Box
+                      onClick={() => onCancel?.()}
+                      sx={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 0.5,
+                        px: 1.5,
+                        py: 0.75,
+                        borderRadius: '10px',
+                        cursor: 'pointer',
+                        color: '#0f172a',
+                        bgcolor: 'rgba(255,255,255,0.85)',
+                        boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
+                        '&:hover': { bgcolor: '#fff' },
+                      }}
+                    >
+                      {type === 'video' ? (
+                        <VideoIcon sx={{ fontSize: 18, color: '#ef4444' }} />
+                      ) : type === 'class' ? (
+                        <ClassIcon sx={{ fontSize: 18, color: '#8b5cf6' }} />
+                      ) : (
+                        <ReportIcon sx={{ fontSize: 18, color: '#f59e0b' }} />
+                      )}
+                      <Typography sx={{ fontWeight: 800, fontSize: '0.85rem' }}>Studio</Typography>
+                    </Box>
+
+                    <Typography sx={{ color: 'rgba(15, 23, 42, 0.3)' }}>/</Typography>
+
+                    <Chip
+                      label={type === 'video' ? 'Video' : type === 'class' ? 'Masterclass' : 'PDF Guide'}
+                      size="small"
+                      sx={{ bgcolor: alpha(activeThemeColor, 0.12), color: activeThemeColor, fontWeight: 800 }}
+                    />
+
+                    {contentScope === 'book_project' ? (
+                      <Chip
+                        label={`📚 ${selectedBook ? selectedBook.title : 'Pick Book or Project'}${chapterNumber ? ` · Ch ${chapterNumber}` : ''}`}
+                        size="small"
+                        sx={{ bgcolor: '#ecfdf5', color: '#065f46', fontWeight: 800, border: '1px solid #6ee7b7' }}
+                      />
+                    ) : contentScope === 'standalone' ? (
+                      <Chip
+                        label="Standalone"
+                        size="small"
+                        sx={{ bgcolor: '#f0fdfa', color: '#0f766e', fontWeight: 800, border: '1px solid #99f6e4' }}
+                      />
+                    ) : (
+                      <Chip
+                        label="FoodNerve Core"
+                        size="small"
+                        sx={{ bgcolor: 'rgba(245, 158, 11, 0.12)', color: '#b45309', fontWeight: 800 }}
+                      />
+                    )}
                   </Box>
-                  <Typography variant="h4" sx={{ fontWeight: 900, mb: 1.5, color: '#0f172a', letterSpacing: '-0.02em' }}>
-                    Space Not Yet Built
-                  </Typography>
-                  <Typography sx={{ color: '#475569', mb: 4, fontWeight: 500, fontSize: '1.05rem', maxWidth: 400, mx: 'auto' }}>
-                    The builder for this content type is currently under construction in the FoodNerve ecosystem.
-                  </Typography>
+
                   <Button
-                    variant="contained"
+                    size="small"
                     onClick={() => onCancel?.()}
-                    sx={{
-                      bgcolor: '#0f172a', color: '#fff', px: 4, py: 1.5, borderRadius: '16px', fontWeight: 800,
-                      '&:hover': { bgcolor: '#1e293b', transform: 'translateY(-2px)' }
-                    }}
+                    sx={{ textTransform: 'none', fontWeight: 700, color: '#475569' }}
                   >
-                    Go Back to Studio
+                    Back to Studio
                   </Button>
+                </Box>
+
+                {/* Primary Home Scope Picker Card */}
+                <Paper
+                  elevation={0}
+                  sx={{
+                    p: { xs: 2.5, sm: 3.5 },
+                    borderRadius: '24px',
+                    bgcolor: '#ffffff',
+                    border: '1.5px solid rgba(226, 232, 240, 0.9)',
+                    boxShadow: '0 8px 30px rgba(0,0,0,0.03)',
+                  }}
+                >
+                  {renderPrimaryHomePicker({ showTypeSwitcher: !currentDraftId })}
+                </Paper>
+
+                {/* Core Details Card */}
+                <Paper
+                  elevation={0}
+                  sx={{
+                    p: { xs: 2.5, sm: 3.5 },
+                    borderRadius: '24px',
+                    bgcolor: '#ffffff',
+                    border: '1.5px solid rgba(226, 232, 240, 0.9)',
+                    boxShadow: '0 8px 30px rgba(0,0,0,0.03)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 2.5,
+                  }}
+                >
+                  <Box>
+                    <Typography variant="h6" sx={{ fontWeight: 900, color: '#0f172a', mb: 0.5 }}>
+                      Basic Details
+                    </Typography>
+                    <Typography sx={{ color: '#64748b', fontSize: '0.85rem' }}>
+                      Give this {type === 'video' ? 'video' : type === 'class' ? 'masterclass' : 'guide'} a clear title, short summary, and cover image.
+                    </Typography>
+                  </Box>
+
+                  <TextField
+                    fullWidth
+                    required
+                    label="Title"
+                    placeholder={
+                      type === 'video'
+                        ? 'Example: How to spot fake seed bags in 2 minutes'
+                        : type === 'class'
+                        ? 'Example: Building a strong family food budget'
+                        : 'Example: Step-by-step storage checklist'
+                    }
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    sx={{ '& .MuiOutlinedInput-root': { borderRadius: '14px' } }}
+                  />
+
+                  <TextField
+                    fullWidth
+                    multiline
+                    rows={3}
+                    label="Short Description / Summary"
+                    placeholder="Write a plain 1 to 2 sentence summary so people know what they will learn."
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    sx={{ '& .MuiOutlinedInput-root': { borderRadius: '14px' } }}
+                  />
+
+                  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                    <Typography sx={{ fontSize: '0.84rem', fontWeight: 800, color: '#334155' }}>
+                      Cover Image
+                    </Typography>
+                    <Box sx={{ display: 'flex', gap: 1.5, flexDirection: { xs: 'column', sm: 'row' }, alignItems: { sm: 'center' } }}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        label="Cover Image URL"
+                        placeholder="https://..."
+                        value={thumbnailUrl}
+                        onChange={(e) => setThumbnailUrl(e.target.value)}
+                        sx={{ '& .MuiOutlinedInput-root': { borderRadius: '12px' } }}
+                      />
+                      <Button
+                        component="label"
+                        variant="outlined"
+                        disabled={uploading || uploadingCover}
+                        startIcon={uploadingCover ? <CircularProgress size={16} /> : <UploadIcon />}
+                        sx={{
+                          flexShrink: 0,
+                          borderRadius: '12px',
+                          textTransform: 'none',
+                          fontWeight: 800,
+                          px: 2.5,
+                          height: 40,
+                          borderColor: 'rgba(15, 23, 42, 0.2)',
+                          color: '#0f172a',
+                        }}
+                      >
+                        {uploadingCover ? 'Uploading...' : 'Upload Image'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          hidden
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) {
+                              handleCoverImageUpload(file);
+                            }
+                            e.target.value = '';
+                          }}
+                        />
+                      </Button>
+                    </Box>
+
+                    {thumbnailUrl && (
+                      <Box
+                        sx={{
+                          width: '100%',
+                          maxWidth: 320,
+                          height: 160,
+                          borderRadius: '14px',
+                          overflow: 'hidden',
+                          border: '1px solid rgba(15, 23, 42, 0.1)',
+                          bgcolor: '#f8fafc',
+                        }}
+                      >
+                        <img
+                          src={thumbnailUrl}
+                          alt="Cover preview"
+                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                        />
+                      </Box>
+                    )}
+                  </Box>
+
+                  {contentScope !== 'book_project' && (
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap', pt: 0.5 }}>
+                      <FormControlLabel
+                        control={
+                          <Switch
+                            checked={isPaid}
+                            onChange={(e) => setIsPaid(e.target.checked)}
+                            color="warning"
+                            size="small"
+                          />
+                        }
+                        label={
+                          <Typography sx={{ fontSize: '0.84rem', fontWeight: 700, color: '#0f172a' }}>
+                            Members-Only / Paid Access
+                          </Typography>
+                        }
+                      />
+                      {isPaid && (
+                        <TextField
+                          size="small"
+                          type="number"
+                          label="Cost (NP)"
+                          value={costNP}
+                          onChange={(e) => setCostNP(e.target.value)}
+                          slotProps={{ htmlInput: { min: 0 } }}
+                          sx={{ width: 130, '& .MuiOutlinedInput-root': { borderRadius: '10px' } }}
+                        />
+                      )}
+                    </Box>
+                  )}
+                </Paper>
+
+                {/* Type-Specific Details Card */}
+                <Paper
+                  elevation={0}
+                  sx={{
+                    p: { xs: 2.5, sm: 3.5 },
+                    borderRadius: '24px',
+                    bgcolor: '#ffffff',
+                    border: '1.5px solid rgba(226, 232, 240, 0.9)',
+                    boxShadow: '0 8px 30px rgba(0,0,0,0.03)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 2.5,
+                  }}
+                >
+                  {type === 'video' && (
+                    <>
+                      <Box>
+                        <Typography variant="h6" sx={{ fontWeight: 900, color: '#0f172a', mb: 0.5 }}>
+                          Video Source
+                        </Typography>
+                        <Typography sx={{ color: '#64748b', fontSize: '0.85rem' }}>
+                          Paste a YouTube or Vimeo link, or upload a video file.
+                        </Typography>
+                      </Box>
+
+                      <Box sx={{ display: 'flex', gap: 1.5, flexDirection: { xs: 'column', sm: 'row' }, alignItems: { sm: 'center' } }}>
+                        <TextField
+                          fullWidth
+                          required
+                          label="Video URL"
+                          placeholder="https://youtube.com/watch?v=... or https://vimeo.com/..."
+                          value={videoUrl}
+                          onChange={(e) => setVideoUrl(e.target.value)}
+                          sx={{ '& .MuiOutlinedInput-root': { borderRadius: '14px' } }}
+                        />
+                        <Button
+                          component="label"
+                          variant="outlined"
+                          disabled={uploading || uploadingMediaAsset}
+                          startIcon={uploadingMediaAsset ? <CircularProgress size={16} /> : <UploadIcon />}
+                          sx={{
+                            flexShrink: 0,
+                            borderRadius: '12px',
+                            textTransform: 'none',
+                            fontWeight: 800,
+                            px: 2.5,
+                            height: 54,
+                            borderColor: 'rgba(15, 23, 42, 0.2)',
+                            color: '#0f172a',
+                          }}
+                        >
+                          {uploadingMediaAsset ? 'Uploading...' : 'Upload Video'}
+                          <input
+                            type="file"
+                            accept="video/*"
+                            hidden
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) {
+                                handleMediaFileUpload(file, 'video');
+                              }
+                              e.target.value = '';
+                            }}
+                          />
+                        </Button>
+                      </Box>
+
+                      <TextField
+                        label="Duration"
+                        placeholder="e.g. 2 min or 25 min"
+                        value={duration}
+                        onChange={(e) => setDuration(e.target.value)}
+                        sx={{ maxWidth: 280, '& .MuiOutlinedInput-root': { borderRadius: '14px' } }}
+                      />
+                    </>
+                  )}
+
+                  {type === 'class' && (
+                    <>
+                      <Box>
+                        <Typography variant="h6" sx={{ fontWeight: 900, color: '#0f172a', mb: 0.5 }}>
+                          Masterclass Details
+                        </Typography>
+                        <Typography sx={{ color: '#64748b', fontSize: '0.85rem' }}>
+                          Set how many lessons this class has and when it starts.
+                        </Typography>
+                      </Box>
+
+                      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)' }, gap: 2 }}>
+                        <TextField
+                          fullWidth
+                          type="number"
+                          label="Module Count"
+                          value={classModules}
+                          onChange={(e) => setClassModules(Math.max(1, Number(e.target.value) || 1))}
+                          slotProps={{ htmlInput: { min: 1 } }}
+                          sx={{ '& .MuiOutlinedInput-root': { borderRadius: '14px' } }}
+                        />
+                        <TextField
+                          fullWidth
+                          label="Total Duration"
+                          placeholder="e.g. 90 min or 4 weeks"
+                          value={duration}
+                          onChange={(e) => setDuration(e.target.value)}
+                          sx={{ '& .MuiOutlinedInput-root': { borderRadius: '14px' } }}
+                        />
+                      </Box>
+
+                      <TextField
+                        fullWidth
+                        type="datetime-local"
+                        label="Scheduled Date and Time (Optional)"
+                        value={targetDate}
+                        onChange={(e) => setTargetDate(e.target.value)}
+                        slotProps={{ inputLabel: { shrink: true } }}
+                        helperText="Add a date and time if this Masterclass is a scheduled session so it shows on the Calendar and Today's Events."
+                        sx={{ '& .MuiOutlinedInput-root': { borderRadius: '14px' } }}
+                      />
+
+                      <TextField
+                        fullWidth
+                        label="Intro Video or Lesson URL (Optional)"
+                        placeholder="https://youtube.com/watch?v=... or lesson link"
+                        value={videoUrl}
+                        onChange={(e) => setVideoUrl(e.target.value)}
+                        sx={{ '& .MuiOutlinedInput-root': { borderRadius: '14px' } }}
+                      />
+                    </>
+                  )}
+
+                  {type === 'report' && (
+                    <>
+                      <Box>
+                        <Typography variant="h6" sx={{ fontWeight: 900, color: '#0f172a', mb: 0.5 }}>
+                          PDF Guide File
+                        </Typography>
+                        <Typography sx={{ color: '#64748b', fontSize: '0.85rem' }}>
+                          Paste a PDF link or upload your downloadable guide.
+                        </Typography>
+                      </Box>
+
+                      <Box sx={{ display: 'flex', gap: 1.5, flexDirection: { xs: 'column', sm: 'row' }, alignItems: { sm: 'center' } }}>
+                        <TextField
+                          fullWidth
+                          required
+                          label="PDF Guide URL"
+                          placeholder="https://..."
+                          value={reportPdfUrl}
+                          onChange={(e) => setReportPdfUrl(e.target.value)}
+                          sx={{ '& .MuiOutlinedInput-root': { borderRadius: '14px' } }}
+                        />
+                        <Button
+                          component="label"
+                          variant="outlined"
+                          disabled={uploading || uploadingMediaAsset}
+                          startIcon={uploadingMediaAsset ? <CircularProgress size={16} /> : <UploadIcon />}
+                          sx={{
+                            flexShrink: 0,
+                            borderRadius: '12px',
+                            textTransform: 'none',
+                            fontWeight: 800,
+                            px: 2.5,
+                            height: 54,
+                            borderColor: 'rgba(15, 23, 42, 0.2)',
+                            color: '#0f172a',
+                          }}
+                        >
+                          {uploadingMediaAsset ? 'Uploading...' : 'Upload PDF'}
+                          <input
+                            type="file"
+                            accept="application/pdf"
+                            hidden
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) {
+                                handleMediaFileUpload(file, 'report');
+                              }
+                              e.target.value = '';
+                            }}
+                          />
+                        </Button>
+                      </Box>
+
+                      <TextField
+                        type="number"
+                        label="Page Count"
+                        value={reportPages}
+                        onChange={(e) => setReportPages(Math.max(1, Number(e.target.value) || 1))}
+                        slotProps={{ htmlInput: { min: 1 } }}
+                        sx={{ maxWidth: 220, '& .MuiOutlinedInput-root': { borderRadius: '14px' } }}
+                      />
+                    </>
+                  )}
                 </Paper>
               </Box>
             )}
@@ -4194,27 +5231,29 @@ export default function CreateLearnContentForm({
           ) : (
             /* ═══ STANDARD ACTIONS IN CANVAS MODE ═══ */
             <Box sx={{ display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end', width: '100%' }}>
-              <Button
-                onClick={() => setPreviewOpen(true)}
-                startIcon={<SparkleIcon sx={{ color: '#8b5cf6' }} />}
-                sx={{
-                  borderColor: 'rgba(139,92,246,0.3)',
-                  color: '#64748b',
-                  bgcolor: 'rgba(139,92,246,0.05)',
-                  fontWeight: 800,
-                  borderRadius: '12px',
-                  px: 3,
-                  '&:hover': {
-                    bgcolor: 'rgba(139,92,246,0.1)',
-                    borderColor: '#8b5cf6',
-                    color: '#0f172a',
-                    transform: 'translateY(-2px)'
-                  },
-                  transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
-                }}
-              >
-                Preview
-              </Button>
+              {type === 'article' && (
+                <Button
+                  onClick={() => setPreviewOpen(true)}
+                  startIcon={<SparkleIcon sx={{ color: '#8b5cf6' }} />}
+                  sx={{
+                    borderColor: 'rgba(139,92,246,0.3)',
+                    color: '#64748b',
+                    bgcolor: 'rgba(139,92,246,0.05)',
+                    fontWeight: 800,
+                    borderRadius: '12px',
+                    px: 3,
+                    '&:hover': {
+                      bgcolor: 'rgba(139,92,246,0.1)',
+                      borderColor: '#8b5cf6',
+                      color: '#0f172a',
+                      transform: 'translateY(-2px)'
+                    },
+                    transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
+                  }}
+                >
+                  Preview
+                </Button>
+              )}
               <Button
                 onClick={() => handleSubmit(false)}
                 disabled={loading}
@@ -4247,7 +5286,7 @@ export default function CreateLearnContentForm({
                   fontWeight: 800, 
                   px: 4, 
                   borderRadius: '12px',
-                  opacity: (blocks.length > 0 && !blocks.every(b => isBlockFilled(b))) ? 0.5 : 1
+                  opacity: (type === 'article' && blocks.length > 0 && !blocks.every(b => isBlockFilled(b))) ? 0.5 : 1
                 }}
               >
                 {loading ? 'Publishing...' : 'Publish'}

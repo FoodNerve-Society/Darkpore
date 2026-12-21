@@ -1,11 +1,17 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { Box, Typography, Button, TextField, MenuItem, Select, FormControl, InputLabel, CircularProgress, Chip, IconButton, Alert, Paper, useTheme, useMediaQuery, Dialog, DialogContent, Tooltip, Avatar, Divider, InputBase } from '@mui/material';
-import { ArrowBack as ArrowBackIcon, LiveTv as LiveTvIcon, CheckCircle as CheckCircleIcon, Article as ArticleIcon, AutoAwesome as SparkleIcon, Image as ImageIcon, Check as CheckIcon, Info as InfoIcon, ArrowForward as ArrowForwardIcon, Close as CloseIcon, Bolt as BoltIcon, CalendarMonth as CalendarMonthIcon, Edit as EditIcon, AccessTime as AccessTimeIcon, ConfirmationNumber as TicketIcon, OpenInNew as OpenInNewIcon, PhotoCamera as PhotoCameraIcon, Fullscreen as FullscreenIcon, RestartAlt as RestartAltIcon, Mic as MicIcon, Sensors as SensorsIcon, Palette as PaletteIcon, AccountBalance as CapitalIcon, Landscape as LandIcon, Science as InputsIcon, Shield as SecurityIcon, Inventory as HarvestIcon, Groups as TalentIcon, People as PeopleIcon, PersonAdd as PersonAddIcon, Send as SendIcon, DeleteOutlined as DeleteIcon } from '@mui/icons-material';
+import { Box, Typography, Button, TextField, MenuItem, Select, FormControl, InputLabel, CircularProgress, Chip, IconButton, Alert, Paper, useTheme, useMediaQuery, Dialog, DialogContent, Tooltip, Avatar, Divider, InputBase, Switch, FormControlLabel } from '@mui/material';
+import { ArrowBack as ArrowBackIcon, LiveTv as LiveTvIcon, CheckCircle as CheckCircleIcon, Article as ArticleIcon, AutoAwesome as SparkleIcon, Image as ImageIcon, Check as CheckIcon, Info as InfoIcon, ArrowForward as ArrowForwardIcon, Close as CloseIcon, Bolt as BoltIcon, CalendarMonth as CalendarMonthIcon, Edit as EditIcon, AccessTime as AccessTimeIcon, ConfirmationNumber as TicketIcon, OpenInNew as OpenInNewIcon, PhotoCamera as PhotoCameraIcon, Fullscreen as FullscreenIcon, RestartAlt as RestartAltIcon, Mic as MicIcon, Sensors as SensorsIcon, Palette as PaletteIcon, AccountBalance as CapitalIcon, Landscape as LandIcon, Science as InputsIcon, Shield as SecurityIcon, Inventory as HarvestIcon, Groups as TalentIcon, People as PeopleIcon, PersonAdd as PersonAddIcon, Send as SendIcon, DeleteOutlined as DeleteIcon, MenuBook as MenuBookIcon } from '@mui/icons-material';
 import { useRouter, useParams } from 'next/navigation';
 import { useSociety } from '@/context/SocietyContext';
-import { fetchLivestreamContentPool, createLearnContent, findMatchingLivestreamDraft, CreateLearnContentPayload, ArticleBlockPayload, inviteCoHostAction } from '@/lib/actions/learn';
+import { fetchLivestreamContentPool, createLearnContent, findMatchingLivestreamDraft, CreateLearnContentPayload, ArticleBlockPayload, inviteCoHostAction, getSelectableBooksAndProjectsForLearn } from '@/lib/actions/learn';
+import {
+  LEARN_SCOPE_OPTIONS,
+  normalizeLearnScope,
+  type LearnContentScope,
+  type SelectableBookOrProjectOption,
+} from '@/lib/learn/learnScopeConstants';
 import { CoAuthorModal, CollaboratorItem } from './CoAuthorModal';
 import LivestreamRundownBuilder from './livestream/LivestreamRundownBuilder';
 import { DEF_BLOCK_DEFINITIONS, LIVESTREAM_TYPE_FLOWS } from './livestream/defBlocksConfig';
@@ -559,6 +565,50 @@ export default function CreateLivestreamForm({
   const [subcategory, setSubcategory] = useState(initialDraftData?.subcategory || initialTaxonomy?.subcategory || '');
   const [timeframe, setTimeframe] = useState(initialDraftData?.timeframe || initialTaxonomy?.timeframe || 'present');
 
+  // Optional Book / Project Scope Link
+  const [contentScope, setContentScope] = useState<LearnContentScope>(() =>
+    normalizeLearnScope(initialDraftData?.contentScope ?? initialTaxonomy?.contentScope)
+  );
+  const [campaignId, setCampaignId] = useState<string>(() =>
+    String(initialDraftData?.campaignId ?? initialTaxonomy?.campaignId ?? '')
+  );
+  const [chapterNumber, setChapterNumber] = useState<number | null>(() => {
+    const raw = initialDraftData?.chapterNumber ?? initialTaxonomy?.chapterNumber;
+    if (raw === undefined || raw === null || raw === '') return null;
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) ? parsed : null;
+  });
+  const [crossPostToCore, setCrossPostToCore] = useState<boolean>(() =>
+    Boolean(initialDraftData?.crossPostToCore ?? initialTaxonomy?.crossPostToCore)
+  );
+  const [selectableCampaigns, setSelectableCampaigns] = useState<SelectableBookOrProjectOption[]>([]);
+  const [loadingCampaigns, setLoadingCampaigns] = useState<boolean>(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadSelectableCampaigns() {
+      try {
+        const items = await getSelectableBooksAndProjectsForLearn();
+        if (!cancelled && Array.isArray(items)) {
+          setSelectableCampaigns(items);
+        }
+      } catch (err) {
+        console.error('Failed to load books and projects for livestream:', err);
+      } finally {
+        if (!cancelled) setLoadingCampaigns(false);
+      }
+    }
+    loadSelectableCampaigns();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const selectedBook = useMemo(
+    () => selectableCampaigns.find((item) => item.id === campaignId) || null,
+    [selectableCampaigns, campaignId]
+  );
+
   // Tier 2 Hydration on mount/category change if ingestedBlueprints is empty
   useEffect(() => {
     if (ingestedBlueprints.length === 0 && typeof window !== 'undefined') {
@@ -951,6 +1001,10 @@ export default function CreateLivestreamForm({
       category,
       subcategory,
       timeframe,
+      contentScope,
+      campaignId,
+      chapterNumber,
+      crossPostToCore,
       eventDate,
       streamUrl,
       guestStudioUrl,
@@ -970,7 +1024,7 @@ export default function CreateLivestreamForm({
       }))
     });
   }, [
-    title, description, category, subcategory, timeframe, eventDate,
+    title, description, category, subcategory, timeframe, contentScope, campaignId, chapterNumber, crossPostToCore, eventDate,
     streamUrl, guestStudioUrl, guestMessageText, guestButtonText,
     audienceMessageText, audienceButtonText, appliedBlueprint, ingestedBlueprints, rundownBlocks
   ]);
@@ -1126,6 +1180,11 @@ export default function CreateLivestreamForm({
         targetDate: activeEventDate ? new Date(activeEventDate).toISOString() : new Date().toISOString(),
         livestreamUrl: streamUrl,
         livestreamBlocks: formattedBlocks,
+        contentScope,
+        campaignId: contentScope === 'book_project' ? (campaignId || null) : null,
+        chapterNumber: contentScope === 'book_project' ? chapterNumber : null,
+        spinoffFormat: contentScope === 'book_project' ? 'masterclass' : null,
+        crossPostToCore: contentScope === 'book_project' ? crossPostToCore : false,
       };
 
       const res = await createLearnContent(payload, !isPublish);
@@ -1285,6 +1344,13 @@ export default function CreateLivestreamForm({
     if (draft.category) setCategory(draft.category);
     if (draft.subcategory) setSubcategory(draft.subcategory);
     if (draft.timeframe) setTimeframe(draft.timeframe);
+    if (draft.contentScope) setContentScope(normalizeLearnScope(draft.contentScope));
+    if (draft.campaignId !== undefined) setCampaignId(draft.campaignId || '');
+    if (draft.chapterNumber !== undefined) {
+      const parsedCh = Number(draft.chapterNumber);
+      setChapterNumber(draft.chapterNumber !== null && Number.isInteger(parsedCh) ? parsedCh : null);
+    }
+    if (draft.crossPostToCore !== undefined) setCrossPostToCore(Boolean(draft.crossPostToCore));
     if (draft.thumbnailUrl) setCoverImage(draft.thumbnailUrl);
     if (draft.livestream?.streamUrl || draft.livestreamUrl) {
       setStreamUrl(draft.livestream?.streamUrl || draft.livestreamUrl);
@@ -1977,6 +2043,121 @@ export default function CreateLivestreamForm({
                 </Box>
               </Paper>
             </Box>
+
+            {/* ── OPTIONAL BOOK OR PROJECT LINK PANEL ── */}
+            <Paper
+              elevation={0}
+              sx={{
+                mb: 3,
+                p: { xs: 2, sm: 2.5 },
+                borderRadius: '20px',
+                bgcolor: contentScope === 'book_project' ? '#f0fdf4' : '#f8fafc',
+                border: `1.5px solid ${contentScope === 'book_project' ? '#bbf7d0' : '#e2e8f0'}`,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 2,
+              }}
+            >
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                  <MenuBookIcon sx={{ fontSize: 18, color: contentScope === 'book_project' ? '#15803d' : '#64748b' }} />
+                  <Typography sx={{ fontWeight: 800, fontSize: '0.88rem', color: '#0f172a' }}>
+                    Link to a Book or Project (Optional)
+                  </Typography>
+                </Box>
+
+                <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
+                  {LEARN_SCOPE_OPTIONS.map((opt) => {
+                    const active = contentScope === opt.value;
+                    return (
+                      <Chip
+                        key={opt.value}
+                        label={opt.label}
+                        size="small"
+                        onClick={() => setContentScope(opt.value)}
+                        sx={{
+                          fontWeight: 800,
+                          fontSize: '0.74rem',
+                          borderRadius: '999px',
+                          bgcolor: active ? (opt.value === 'book_project' ? '#15803d' : '#0f172a') : '#ffffff',
+                          color: active ? '#ffffff' : '#475569',
+                          border: `1px solid ${active ? 'transparent' : '#cbd5e1'}`,
+                          '&:hover': {
+                            bgcolor: active ? (opt.value === 'book_project' ? '#166534' : '#1e293b') : '#f1f5f9',
+                          },
+                        }}
+                      />
+                    );
+                  })}
+                </Box>
+              </Box>
+
+              {contentScope === 'book_project' && (
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                  <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.5 }}>
+                    <TextField
+                      select
+                      fullWidth
+                      size="small"
+                      label="Book or Project"
+                      value={campaignId}
+                      onChange={(e) => {
+                        setCampaignId(e.target.value);
+                        setChapterNumber(null);
+                      }}
+                      helperText={loadingCampaigns ? 'Loading books and projects...' : undefined}
+                      sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#ffffff', borderRadius: '12px' } }}
+                    >
+                      <MenuItem value="">
+                        <em>Select a Book or Project</em>
+                      </MenuItem>
+                      {selectableCampaigns.map((item) => (
+                        <MenuItem key={item.id} value={item.id}>
+                          {item.title}
+                        </MenuItem>
+                      ))}
+                    </TextField>
+
+                    <TextField
+                      select
+                      fullWidth
+                      size="small"
+                      label="Chapter (Optional)"
+                      value={chapterNumber === null ? '' : String(chapterNumber)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setChapterNumber(val === '' ? null : Number(val));
+                      }}
+                      disabled={!selectedBook}
+                      sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#ffffff', borderRadius: '12px' } }}
+                    >
+                      <MenuItem value="">Whole Book / General</MenuItem>
+                      {(selectedBook?.chapters || []).map((ch) => (
+                        <MenuItem key={ch.number} value={String(ch.number)}>
+                          Chapter {ch.number}: {ch.title}
+                        </MenuItem>
+                      ))}
+                    </TextField>
+                  </Box>
+
+                  <FormControlLabel
+                    control={
+                      <Switch
+                        checked={crossPostToCore}
+                        onChange={(e) => setCrossPostToCore(e.target.checked)}
+                        color="success"
+                        size="small"
+                      />
+                    }
+                    label={
+                      <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, color: '#14532d' }}>
+                        Also cross-post to People &gt; Love &amp; Family
+                      </Typography>
+                    }
+                  />
+                </Box>
+              )}
+            </Paper>
 
             {/* ── 3D FLIPPABLE BROADCAST TICKET CARD (Front: Authentic Event Ticket with Countdown, Back: Schedule Editor) ── */}
             <Box

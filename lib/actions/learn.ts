@@ -1,11 +1,31 @@
 'use server';
 
+import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db/client';
 import { syncCalendarEvent, removeCalendarEvent } from '@/lib/calendar-sync';
 import { notifySearchEnginesOfContent } from '@/lib/seo/indexnow';
 import { Resend } from 'resend';
+import {
+  isCropFreeTaxonomy,
+  normalizeLearnScope,
+  normalizeSpinoffFormat,
+  shouldSyncLearnCalendarEvent,
+  type BookSpinoffFormat,
+  type LearnContentScope,
+  type SelectableBookOrProjectOption,
+} from '@/lib/learn/learnScopeConstants';
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
+
+function safeRevalidateLearnPaths(paths: string[]) {
+  for (const target of paths) {
+    try {
+      revalidatePath(target);
+    } catch {
+      // Safe no-op when invoked outside a Next.js request context (e.g. standalone scripts)
+    }
+  }
+}
 
 export type ArticleBlockPayload = {
   blockType: string;
@@ -41,6 +61,13 @@ export type CreateLearnContentPayload = {
   reportPages?: number;
   thumbnailUrl?: string;
   targetDate?: string;
+  contentScope?: LearnContentScope;
+  campaignId?: string | null;
+  chapterNumber?: number | null;
+  spinoffFormat?: BookSpinoffFormat | null;
+  crossPostToCore?: boolean;
+  isPaid?: boolean;
+  costNP?: number | null;
   // Nested structure compatibility:
   taxonomy?: {
     category?: string;
@@ -64,13 +91,86 @@ export async function createLearnContent(data: CreateLearnContentPayload, isDraf
   let finalSlug = data.slug.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, '');
 
   const rawData = data as any;
-  const finalCategory = data.category || rawData.taxonomy?.category || null;
-  const finalSubcategory = data.subcategory || rawData.taxonomy?.subcategory || null;
+  const contentScope = normalizeLearnScope(data.contentScope ?? rawData.taxonomy?.contentScope);
+  const rawCampaignId = String(data.campaignId ?? rawData.taxonomy?.campaignId ?? '').trim() || null;
+
+  let finalCampaignId: string | null = null;
+  let linkedCampaignSlug: string | null = null;
+  let finalChapterNumber: number | null = null;
+  let finalSpinoffFormat: BookSpinoffFormat | null = null;
+  let finalCrossPostToCore = false;
+
+  if (contentScope === 'book_project') {
+    if (rawCampaignId) {
+      const campaign = await prisma.campaign.findUnique({
+        where: { id: rawCampaignId },
+        select: { id: true, slug: true },
+      });
+      if (!campaign) {
+        if (!isDraft) {
+          return { success: false, error: 'Please select a valid Book or Project.' };
+        }
+      } else {
+        finalCampaignId = campaign.id;
+        linkedCampaignSlug = campaign.slug || campaign.id;
+      }
+    } else if (!isDraft) {
+      return { success: false, error: 'Please select a valid Book or Project.' };
+    }
+
+    const rawChapter = data.chapterNumber ?? rawData.taxonomy?.chapterNumber;
+    if (rawChapter !== undefined && rawChapter !== null && rawChapter !== '') {
+      const parsedChapter = Number(rawChapter);
+      if (Number.isInteger(parsedChapter) && parsedChapter >= 1 && parsedChapter <= 50) {
+        finalChapterNumber = parsedChapter;
+      } else if (!isDraft) {
+        return { success: false, error: 'Chapter number must be between 1 and 50.' };
+      }
+    }
+
+    finalSpinoffFormat = normalizeSpinoffFormat(
+      data.spinoffFormat ?? rawData.taxonomy?.spinoffFormat,
+    );
+    finalCrossPostToCore = Boolean(
+      data.crossPostToCore ?? rawData.taxonomy?.crossPostToCore,
+    );
+  }
+
+  let finalCategory = data.category || rawData.taxonomy?.category || null;
+  let finalSubcategory = data.subcategory || rawData.taxonomy?.subcategory || null;
+  if (contentScope === 'book_project' && finalCrossPostToCore && !finalCategory) {
+    finalCategory = 'people';
+    finalSubcategory = finalSubcategory || 'love-and-family';
+  }
+
+  const cropFree = isCropFreeTaxonomy({ contentScope, category: finalCategory });
+  const cleanedBottleneckTags = (Array.isArray(data.bottleneckTags) ? data.bottleneckTags : [])
+    .map((tag) => (typeof tag === 'string' ? tag.trim() : ''))
+    .filter((tag) => {
+      if (!tag) return false;
+      if (cropFree && tag.toLowerCase() === 'soybeans, nuts and meals') {
+        return false;
+      }
+      return true;
+    });
+
+  const finalIsPaid = Boolean(data.isPaid);
+  const parsedCostNP =
+    data.costNP !== undefined && data.costNP !== null && String(data.costNP).trim() !== ''
+      ? Math.floor(Number(data.costNP))
+      : null;
+  const finalCostNP =
+    finalIsPaid && parsedCostNP !== null && Number.isFinite(parsedCostNP)
+      ? Math.max(0, parsedCostNP)
+      : null;
+
   const finalTimeframe = data.timeframe || rawData.taxonomy?.timeframe || null;
   const finalThumbnailUrl = data.thumbnailUrl || rawData.thumbnail || rawData.coverImageUrl || null;
   const finalLivestreamUrl = data.livestreamUrl || rawData.livestream?.streamUrl || rawData.livestream?.livestreamUrl || null;
   const rawTargetDate = data.targetDate || rawData.livestream?.scheduledFor || rawData.livestream?.eventDate || rawData.scheduledFor;
-  const finalTargetDate = rawTargetDate ? new Date(rawTargetDate) : null;
+  const parsedTargetDate = rawTargetDate ? new Date(rawTargetDate) : null;
+  const finalTargetDate = parsedTargetDate && !Number.isNaN(parsedTargetDate.getTime()) ? parsedTargetDate : null;
+  const hasExplicitTargetDate = Boolean(finalTargetDate);
   const finalLivestreamBlocks = data.livestreamBlocks || rawData.livestream?.blocks || null;
 
   let targetStatus = isDraft ? 'draft' : 'published';
@@ -117,7 +217,7 @@ export async function createLearnContent(data: CreateLearnContentPayload, isDraf
           description: data.description,
           type: data.type,
           status: targetStatus,
-          bottleneckTags: JSON.stringify(data.bottleneckTags || []),
+          bottleneckTags: JSON.stringify(cleanedBottleneckTags),
           category: finalCategory,
           subcategory: finalSubcategory,
           timeframe: finalTimeframe,
@@ -128,6 +228,13 @@ export async function createLearnContent(data: CreateLearnContentPayload, isDraf
           organizationId: data.organizationId || null,
           collaborators: data.collaborators ? (typeof data.collaborators === 'string' ? data.collaborators : JSON.stringify(data.collaborators)) : undefined,
           targetDate: finalTargetDate,
+          contentScope,
+          campaignId: finalCampaignId,
+          chapterNumber: finalChapterNumber,
+          spinoffFormat: finalSpinoffFormat,
+          crossPostToCore: finalCrossPostToCore,
+          isPaid: finalIsPaid,
+          costNP: finalCostNP,
         },
       });
     } else {
@@ -138,7 +245,7 @@ export async function createLearnContent(data: CreateLearnContentPayload, isDraf
           slug: finalSlug,
           type: data.type,
           status: targetStatus,
-          bottleneckTags: JSON.stringify(data.bottleneckTags || []),
+          bottleneckTags: JSON.stringify(cleanedBottleneckTags),
           category: finalCategory,
           subcategory: finalSubcategory,
           timeframe: finalTimeframe,
@@ -149,6 +256,13 @@ export async function createLearnContent(data: CreateLearnContentPayload, isDraf
           organizationId: data.organizationId || null,
           collaborators: data.collaborators ? (typeof data.collaborators === 'string' ? data.collaborators : JSON.stringify(data.collaborators)) : '[]',
           targetDate: finalTargetDate,
+          contentScope,
+          campaignId: finalCampaignId,
+          chapterNumber: finalChapterNumber,
+          spinoffFormat: finalSpinoffFormat,
+          crossPostToCore: finalCrossPostToCore,
+          isPaid: finalIsPaid,
+          costNP: finalCostNP,
         },
       });
     }
@@ -276,75 +390,86 @@ export async function createLearnContent(data: CreateLearnContentPayload, isDraf
       });
     }
 
-    let orgName: string | undefined;
-    if (result.organizationId) {
-      const org = await prisma.organization.findUnique({
-        where: { id: result.organizationId },
-        select: { name: true }
-      });
-      orgName = org?.name;
-    }
+    const canSyncCalendar = shouldSyncLearnCalendarEvent({
+      contentScope,
+      type: result.type,
+      targetDate: result.targetDate,
+      hasExplicitTargetDate,
+    });
 
-    let dateType: 'START_TIME' | 'PUBLISH_DATE' | 'DATE_RANGE' = 'PUBLISH_DATE';
-    if (result.type === 'livestream' || result.type === 'class') {
-      dateType = 'START_TIME';
-    }
+    if (canSyncCalendar) {
+      let orgName: string | undefined;
+      if (result.organizationId) {
+        const org = await prisma.organization.findUnique({
+          where: { id: result.organizationId },
+          select: { name: true }
+        });
+        orgName = org?.name;
+      }
 
-    const startDate = result.targetDate || result.createdAt;
-    let calculatedEndDate: Date | undefined = undefined;
+      let dateType: 'START_TIME' | 'PUBLISH_DATE' | 'DATE_RANGE' = 'PUBLISH_DATE';
+      if (result.type === 'livestream' || result.type === 'class') {
+        dateType = 'START_TIME';
+      }
 
-    if (result.type === 'livestream' && startDate) {
-      let totalDurationMinutes = 0;
-      if (finalLivestreamBlocks && Array.isArray(finalLivestreamBlocks)) {
-        for (const block of finalLivestreamBlocks) {
-          let dStr = (block as any).durationStr;
-          if (!dStr && block.content) {
-            try {
-              const parsed = typeof block.content === 'string' ? JSON.parse(block.content) : block.content;
-              dStr = parsed?.durationStr;
-            } catch (e) {}
-          }
-          if (dStr && typeof dStr === 'string') {
-            const match = dStr.match(/(\d+)\s*m/i);
-            if (match) {
-              totalDurationMinutes += parseInt(match[1], 10);
+      const startDate = result.targetDate || result.createdAt;
+      let calculatedEndDate: Date | undefined = undefined;
+
+      if (result.type === 'livestream' && startDate) {
+        let totalDurationMinutes = 0;
+        if (finalLivestreamBlocks && Array.isArray(finalLivestreamBlocks)) {
+          for (const block of finalLivestreamBlocks) {
+            let dStr = (block as any).durationStr;
+            if (!dStr && block.content) {
+              try {
+                const parsed = typeof block.content === 'string' ? JSON.parse(block.content) : block.content;
+                dStr = parsed?.durationStr;
+              } catch {}
             }
-          } else {
-            totalDurationMinutes += 2; // Default ~2 mins per slide
+            if (dStr && typeof dStr === 'string') {
+              const match = dStr.match(/(\d+)\s*m/i);
+              if (match) {
+                totalDurationMinutes += parseInt(match[1], 10);
+              }
+            } else {
+              totalDurationMinutes += 2; // Default ~2 mins per slide
+            }
           }
         }
+
+        if (totalDurationMinutes < 15) {
+          totalDurationMinutes = 35; // Standard default broadcast duration
+        }
+
+        calculatedEndDate = new Date(new Date(startDate).getTime() + totalDurationMinutes * 60 * 1000);
       }
 
-      if (totalDurationMinutes < 15) {
-        totalDurationMinutes = 35; // Standard default broadcast duration
-      }
-
-      calculatedEndDate = new Date(new Date(startDate).getTime() + totalDurationMinutes * 60 * 1000);
+      await syncCalendarEvent({
+        sourceType: result.type,
+        sourceId: result.id,
+        slug: result.slug,
+        dateType,
+        title: result.title,
+        date: startDate,
+        endDate: calculatedEndDate,
+        imageUrl: result.thumbnailUrl ?? undefined,
+        category: result.category ?? result.type,
+        organizationName: orgName,
+        status: 'upcoming',
+        tenantId: 'foodnerve',
+        visibility: orgName ? 'organization' : 'society',
+        organizationId: result.organizationId || undefined,
+        userId: result.authorId,
+      });
+    } else {
+      await removeCalendarEvent(result.type, result.id);
     }
-
-    await syncCalendarEvent({
-      sourceType: result.type,
-      sourceId: result.id,
-      slug: result.slug,
-      dateType,
-      title: result.title,
-      date: startDate,
-      endDate: calculatedEndDate,
-      imageUrl: result.thumbnailUrl ?? undefined,
-      category: result.category ?? result.type,
-      organizationName: orgName,
-      status: 'upcoming',
-      tenantId: 'foodnerve',
-      visibility: orgName ? 'organization' : 'society',
-      organizationId: result.organizationId || undefined,
-      userId: result.authorId,
-    });
 
     // Non-blocking instant search push (Bing, Seznam, Yandex, WebSub)
     const contentPaths = [
       result.type === 'livestream'
         ? `/learn/livestream/${result.id}`
-        : `/learn/article/${result.slug}`,
+        : `/learn/${result.type}/${result.slug}`,
     ];
 
     notifySearchEnginesOfContent({
@@ -356,6 +481,27 @@ export async function createLearnContent(data: CreateLearnContentPayload, isDraf
   } else {
     await removeCalendarEvent(result.type, result.id);
   }
+
+  const pathsToRevalidate = [
+    '/books',
+    '/projects',
+    '/learn',
+    '/innovations/books',
+    '/innovations/projects',
+    '/innovations/learn',
+    `/innovations/learn/${result.type}/${result.slug}`,
+    '/modular-society/foodnerve/learn',
+  ];
+  if (linkedCampaignSlug) {
+    pathsToRevalidate.push(`/books/${linkedCampaignSlug}`);
+    pathsToRevalidate.push(`/innovations/books/${linkedCampaignSlug}`);
+    pathsToRevalidate.push(`/projects/${linkedCampaignSlug}`);
+    pathsToRevalidate.push(`/innovations/projects/${linkedCampaignSlug}`);
+  }
+  if (finalCampaignId) {
+    pathsToRevalidate.push(`/modular-society/foodnerve/support/${finalCampaignId}`);
+  }
+  safeRevalidateLearnPaths(pathsToRevalidate);
 
   return { success: true, slug: result.slug, id: result.id };
 }
@@ -385,6 +531,9 @@ export async function getLearnContentBySlug(slug: string) {
       class: true,
       livestream: true,
       report: true,
+      campaign: {
+        select: { id: true, slug: true, title: true, tier: true },
+      },
     }
   });
   return content;
@@ -410,7 +559,7 @@ export async function getUserDrafts(userId: string, userEmail?: string) {
       if (user.firebaseUid) aliases.push(user.firebaseUid);
       if (user.email) aliases.push(user.email);
     }
-  } catch (e) {}
+  } catch {}
 
   aliases = Array.from(new Set(aliases.filter(Boolean)));
 
@@ -437,6 +586,9 @@ export async function getUserDrafts(userId: string, userEmail?: string) {
         }
       },
       report: true,
+      campaign: {
+        select: { id: true, slug: true, title: true, tier: true },
+      },
     }
   });
 }
@@ -461,7 +613,7 @@ export async function getUserPublishedContent(userId: string, userEmail?: string
       if (user.firebaseUid) aliases.push(user.firebaseUid);
       if (user.email) aliases.push(user.email);
     }
-  } catch (e) {}
+  } catch {}
 
   aliases = Array.from(new Set(aliases.filter(Boolean)));
 
@@ -492,6 +644,9 @@ export async function getUserPublishedContent(userId: string, userEmail?: string
       },
       report: true,
       organization: true,
+      campaign: {
+        select: { id: true, slug: true, title: true, tier: true },
+      },
     }
   });
 }
@@ -553,7 +708,64 @@ export async function getLearnContentById(id: string) {
         }
       },
       report: true,
+      campaign: {
+        select: { id: true, slug: true, title: true, tier: true },
+      },
     }
+  });
+}
+
+export async function getSelectableBooksAndProjectsForLearn(): Promise<SelectableBookOrProjectOption[]> {
+  const rows = await prisma.campaign.findMany({
+    select: {
+      id: true,
+      slug: true,
+      title: true,
+      tier: true,
+      isFeatured: true,
+      chaptersJson: true,
+      createdAt: true,
+    },
+    orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
+  });
+
+  const sorted = [...rows].sort((a, b) => {
+    const aIsBook = a.tier.toLowerCase() === 'book' ? 0 : 1;
+    const bIsBook = b.tier.toLowerCase() === 'book' ? 0 : 1;
+    if (aIsBook !== bIsBook) return aIsBook - bIsBook;
+    if (a.isFeatured !== b.isFeatured) return a.isFeatured ? -1 : 1;
+    return b.createdAt.getTime() - a.createdAt.getTime();
+  });
+
+  return sorted.map((row) => {
+    let parsedChapters: Array<{ number: number; title: string }> = [];
+    try {
+      const raw = JSON.parse(row.chaptersJson || '[]');
+      if (Array.isArray(raw)) {
+        parsedChapters = raw
+          .map((item: unknown, idx: number) => {
+            if (!item || typeof item !== 'object') return null;
+            const rec = item as Record<string, unknown>;
+            const title = typeof rec.title === 'string' ? rec.title.trim() : '';
+            if (!title) return null;
+            const rawNum = Number(rec.number);
+            const number = Number.isFinite(rawNum) && rawNum > 0 ? Math.floor(rawNum) : idx + 1;
+            return { number, title };
+          })
+          .filter((c): c is { number: number; title: string } => c !== null)
+          .sort((a, b) => a.number - b.number);
+      }
+    } catch {
+      parsedChapters = [];
+    }
+
+    return {
+      id: row.id,
+      slug: row.slug || row.id,
+      title: row.title,
+      tier: row.tier,
+      chapters: parsedChapters,
+    };
   });
 }
 
@@ -643,7 +855,7 @@ export async function fetchLivestreamContentPool(userId: string, orgId: string |
           if (user.firebaseUid) aliases.push(user.firebaseUid);
           if (user.email) aliases.push(user.email);
         }
-      } catch (e) {}
+      } catch {}
     }
     aliases = Array.from(new Set(aliases.filter(Boolean)));
 
@@ -692,7 +904,7 @@ export async function fetchLivestreamContentPool(userId: string, orgId: string |
                 foundComms = parsed._studioMeta.communications;
               }
             }
-          } catch (e) {}
+          } catch {}
         }
       }
 
@@ -980,7 +1192,7 @@ function hasBlockInformation(blocks?: any[]): boolean {
   return blocks.some(b => {
     let parsed: any = b.content;
     if (typeof parsed === 'string') {
-      try { parsed = JSON.parse(parsed); } catch (e) { return false; }
+      try { parsed = JSON.parse(parsed); } catch { return false; }
     }
     if (!parsed || typeof parsed !== 'object') return false;
     return Object.values(parsed).some((val: any) => {
@@ -1129,7 +1341,7 @@ export async function inviteCoAuthorAction(data: {
         let collabs: any[] = [];
         try {
           collabs = JSON.parse(existing.collaborators || '[]');
-        } catch (e) {
+        } catch {
           collabs = [];
         }
 
@@ -1320,7 +1532,7 @@ export async function inviteCoHostAction(data: {
         let collabs: any[] = [];
         try {
           collabs = JSON.parse(existing.collaborators || '[]');
-        } catch (e) {
+        } catch {
           collabs = [];
         }
 
@@ -1392,7 +1604,7 @@ export async function inviteCoHostAction(data: {
             timeZoneName: 'short',
           });
         }
-      } catch (e) {}
+      } catch {}
     }
 
     if (normEmail) {
@@ -1816,7 +2028,7 @@ export async function findMatchingDraft({
         if (user.firebaseUid) aliases.push(user.firebaseUid);
         if (user.email) aliases.push(user.email);
       }
-    } catch (e) {}
+    } catch {}
 
     aliases = Array.from(new Set(aliases.filter(Boolean)));
 
@@ -1861,7 +2073,7 @@ export async function findMatchingDraft({
         try {
           const tags = JSON.parse(d.bottleneckTags || '[]');
           return Array.isArray(tags) && tags.some((t: string) => t.toLowerCase().trim() === targetComm);
-        } catch (e) {
+        } catch {
           return false;
         }
       });
@@ -1922,7 +2134,7 @@ export async function findMatchingLivestreamDraft({
         if (user.firebaseUid) aliases.push(user.firebaseUid);
         if (user.email) aliases.push(user.email);
       }
-    } catch (e) {}
+    } catch {}
 
     aliases = Array.from(new Set(aliases.filter(Boolean)));
 
@@ -1995,7 +2207,7 @@ export async function findMatchingLivestreamDraft({
               meta = parsed._studioMeta;
               break;
             }
-          } catch (e) {}
+          } catch {}
         }
       }
 
@@ -2068,7 +2280,8 @@ export async function findMatchingLivestreamDraft({
   }
 }
 
-export async function getCollaborationDraft(draftId: string, userId?: string) {
+export async function getCollaborationDraft(draftId: string, _userId?: string) {
+  void _userId;
   try {
     const draft = await prisma.learnContent.findUnique({
       where: { id: draftId },
@@ -2135,7 +2348,7 @@ export async function joinCollaborationDraft(draftId: string, user: { uid: strin
     let collabs: any[] = [];
     try {
       collabs = JSON.parse(draft.collaborators || '[]');
-    } catch (e) {
+    } catch {
       collabs = [];
     }
 

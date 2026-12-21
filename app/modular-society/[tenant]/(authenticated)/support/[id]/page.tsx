@@ -27,6 +27,7 @@ import { useSociety } from "@/context/SocietyContext";
 import { auth } from "@/lib/firebase/client";
 import { checkBookStoryDeskAccess } from "@/lib/actions/bookStoryDesk";
 import BookStoryDeskPanel from "@/components/books/BookStoryDeskPanel";
+import BookSpinoffsShelf from "@/components/books/BookSpinoffsShelf";
 import {
   getBookOrProjectBySlugOrId,
   getCampaignContributionsAdmin,
@@ -1202,6 +1203,21 @@ export default function CampaignDetailPage() {
                 </Box>
               )}
             </Paper>
+
+            {/* Learning Library & Spin-Offs Shelf */}
+            <BookSpinoffsShelf
+              bookId={campaign.id}
+              bookSlug={campaign.slug}
+              bookTitle={campaign.title}
+              isBook={isBook}
+              chapters={campaign.chapters.map((ch) => ({
+                number: ch.number,
+                title: ch.title,
+              }))}
+              materials={campaign.spinoffMaterials || []}
+              mode="society"
+              canPublish={canAccessStoryDesk || isAdmin}
+            />
 
             {/* ADMIN-ONLY INCOMING PLEDGES LEDGER */}
             {isAdmin && (

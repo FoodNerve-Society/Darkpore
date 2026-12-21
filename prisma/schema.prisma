@@ -272,8 +272,9 @@ model Campaign {
   initiativeId String?          @unique
   pitch        InitiativePitch? @relation(fields: [initiativeId], references: [id], onDelete: SetNull)
 
-  contributions CampaignContribution[]
-  storySlots    BookStorySlot[]
+  contributions  CampaignContribution[]
+  storySlots     BookStorySlot[]
+  learnMaterials LearnContent[]
 
   @@index([tier, status])
   @@index([isFeatured, status])
@@ -355,12 +356,18 @@ model LearnContent {
   views           Int       @default(0)
   likes           Int       @default(0)
   targetDate      DateTime? // The hype/deadline date used for Global Alerts
+  contentScope    String    @default("foodnerve_core") // 'foodnerve_core' | 'book_project' | 'standalone'
+  campaignId      String?
+  chapterNumber   Int?
+  spinoffFormat   String? // 'masterclass' | 'documentary' | 'short_form' | 'long_form' | 'guide'
+  crossPostToCore Boolean   @default(false)
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @default(now()) @updatedAt
 
   // Relations
   organizationId String?
   organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  campaign       Campaign?     @relation(fields: [campaignId], references: [id], onDelete: SetNull)
 
   article    LearnArticle?
   video      LearnVideo?
@@ -372,6 +379,8 @@ model LearnContent {
   @@index([organizationId, status])
   @@index([type, status])
   @@index([targetDate])
+  @@index([contentScope, status])
+  @@index([campaignId, status, chapterNumber])
 }
 
 model LearnArticle {

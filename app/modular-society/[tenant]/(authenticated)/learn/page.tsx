@@ -52,6 +52,7 @@ import {
 import { useSociety, type Challenge, RANK_NAMES, type RankLevel } from "@/context/SocietyContext";
 import { getTenantConfig } from "@/lib/cms";
 import { getUserDrafts, deleteLearnContent, getOrgLearnContent, getUserPublishedContent, getCollaborationDraft, joinCollaborationDraft, getLearnContentById } from "@/lib/actions/learn";
+import { normalizeLearnScope, normalizeSpinoffFormat } from "@/lib/learn/learnScopeConstants";
 import FlipContainer from "../components/shared/FlipContainer";
 import CreateLearnContentForm from "../components/forms/CreateLearnContentForm";
 import CreateLivestreamForm from "../components/forms/CreateLivestreamForm";
@@ -71,11 +72,22 @@ const LIVE_RED = "#ef4444";
 // ═══════════════════════════════════════════════════════════
 
 interface ChallengeFilter {
-  key: Challenge | 'all';
+  key: Challenge | 'all' | 'books_projects';
   label: string;
   emoji: string;
   tagMatches: string[];
 }
+
+const AGRICULTURAL_CHALLENGE_KEYS = new Set([
+  'land',
+  'capital',
+  'inputs',
+  'energy',
+  'insecurity',
+  'loss',
+  'post-harvest',
+  'harvest-to-market',
+]);
 
 // Filters will be generated dynamically based on the active tenant
 
@@ -1322,7 +1334,10 @@ export default function LearnPage() {
 
   // Dynamically generate Bottleneck Filters from CMS
   const BOTTLENECK_FILTERS: ChallengeFilter[] = useMemo(() => {
-    const filters: ChallengeFilter[] = [{ key: 'all', label: 'All Content', emoji: '✨', tagMatches: [] }];
+    const filters: ChallengeFilter[] = [
+      { key: 'all', label: 'All Content', emoji: '✨', tagMatches: [] },
+      { key: 'books_projects', label: 'Books & Projects', emoji: '📚', tagMatches: [] },
+    ];
     tenantConfig.com.homepage.challenges.forEach(chal => {
       filters.push({
         key: chal.id as Challenge,
@@ -1399,7 +1414,7 @@ export default function LearnPage() {
   });
   const [totalCount, setTotalCount] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [activeChallenge, setActiveChallenge] = useState<Challenge | 'all'>('all');
+  const [activeChallenge, setActiveChallenge] = useState<Challenge | 'all' | 'books_projects'>('all');
   const [activeArticle, setActiveArticle] = useState<LearnContent | null>(null);
 
   // ADD NEW STATES:
@@ -1478,6 +1493,48 @@ export default function LearnPage() {
     };
   }, [profile?.uid, profile?.displayName, (profile as any)?.email, profile?.organizations, isFlipped, refreshTrigger]);
 
+  const handledCreateQueryRef = useRef<string | null>(null);
+
+  // Open pre-linked composer when arriving from Book / Project pages (?createScope=book_project&campaignId=...)
+  useEffect(() => {
+    const draftIdParam = searchParams?.get('draftId');
+    if (draftIdParam) return;
+
+    const createScopeParam = searchParams?.get('createScope');
+    const campaignIdParam = searchParams?.get('campaignId');
+    const typeParam = searchParams?.get('type');
+    const spinoffFormatParam = searchParams?.get('spinoffFormat');
+
+    if (!createScopeParam && !campaignIdParam) return;
+
+    const querySignature = `${createScopeParam || ''}|${campaignIdParam || ''}|${typeParam || ''}|${spinoffFormatParam || ''}`;
+    if (handledCreateQueryRef.current === querySignature) return;
+    handledCreateQueryRef.current = querySignature;
+
+    const resolvedScope = createScopeParam
+      ? normalizeLearnScope(createScopeParam)
+      : 'book_project';
+    const normalizedType = (typeParam || '').trim().toLowerCase();
+    const resolvedType = ['article', 'video', 'class', 'livestream', 'report'].includes(normalizedType)
+      ? normalizedType
+      : 'article';
+    const resolvedSpinoff =
+      normalizeSpinoffFormat(spinoffFormatParam) ||
+      (resolvedScope === 'book_project' ? 'long_form' : null);
+
+    queueMicrotask(() => {
+      setFastPayload(null);
+      setDraftTaxonomy({
+        contentScope: resolvedScope,
+        campaignId: campaignIdParam || null,
+        spinoffFormat: resolvedSpinoff,
+      });
+      setCreateContentType(resolvedType);
+      setSelectedDraftId('new');
+      setIsFlipped(true);
+    });
+  }, [searchParams]);
+
   // Handle direct collaboration link (e.g., ?draftId=[id]&invite=true)
   useEffect(() => {
     const draftIdParam = searchParams?.get('draftId');
@@ -1552,9 +1609,6 @@ export default function LearnPage() {
   // ═══════════════════════ FILTERED CONTENT ═══════════════════════
   const filteredContentMap = useMemo(() => {
     if (activeChallenge === 'all') return contentMap;
-    const filterConfig = BOTTLENECK_FILTERS.find(f => f.key === activeChallenge);
-    if (!filterConfig) return contentMap;
-    const tagMatches = filterConfig.tagMatches;
 
     const filtered: Record<LearnSwimlane, LearnContent[]> = {
       scheduled: [],
@@ -1565,14 +1619,31 @@ export default function LearnPage() {
       reports: [],
     };
 
+    if (activeChallenge === 'books_projects') {
+      for (const key of Object.keys(contentMap) as LearnSwimlane[]) {
+        filtered[key] = contentMap[key].filter(
+          (item) => item.contentScope === 'book_project'
+        );
+      }
+      return filtered;
+    }
+
+    const filterConfig = BOTTLENECK_FILTERS.find(f => f.key === activeChallenge);
+    if (!filterConfig) return contentMap;
+    const tagMatches = filterConfig.tagMatches;
+    const isAgChallenge = AGRICULTURAL_CHALLENGE_KEYS.has(String(activeChallenge).toLowerCase());
+
     for (const key of Object.keys(contentMap) as LearnSwimlane[]) {
-      filtered[key] = contentMap[key].filter(item =>
-        item.tags.some(tag => tagMatches.includes(tag))
-      );
+      filtered[key] = contentMap[key].filter((item) => {
+        if (isAgChallenge && item.contentScope === 'book_project' && !item.crossPostToCore) {
+          return false;
+        }
+        return item.tags.some(tag => tagMatches.includes(tag));
+      });
     }
 
     return filtered;
-  }, [contentMap, activeChallenge]);
+  }, [contentMap, activeChallenge, BOTTLENECK_FILTERS]);
 
   const filteredTotalCount = useMemo(() => {
     return Object.values(filteredContentMap).reduce((sum, arr) => sum + arr.length, 0);
@@ -2072,7 +2143,9 @@ export default function LearnPage() {
             variant="h6"
             sx={{ fontWeight: 700, color: "rgba(255, 255, 255, 0.7)", mb: 0.5 }}
           >
-            No matches for this challenge
+            {activeChallenge === 'books_projects'
+              ? 'No book or project materials yet'
+              : 'No matches for this challenge'}
           </Typography>
           <Typography
             variant="body2"

@@ -7,6 +7,11 @@ import {
   computePublicBookStoryRollup,
   type PublicBookStoryRollup,
 } from '@/lib/books/storyDeskConstants';
+import {
+  normalizeSpinoffFormat,
+  type LearnContentTypeKey,
+  type PublicBookSpinoffItem,
+} from '@/lib/learn/learnScopeConstants';
 
 // ============================================================
 // PUBLIC & ADMIN TYPES
@@ -86,6 +91,7 @@ export interface BookOrProjectRecord {
 export interface BookOrProjectDetailRecord extends BookOrProjectRecord {
   publicSupporters: PublicSupporterEntry[];
   storyRollup: PublicBookStoryRollup | null;
+  spinoffMaterials: PublicBookSpinoffItem[];
 }
 
 export interface CampaignContributionRecord {
@@ -600,10 +606,68 @@ export async function getBookOrProjectBySlugOrId(
     storyRollup = computePublicBookStoryRollup(slotRows);
   }
 
+  const VALID_SPINOFF_TYPES = new Set<LearnContentTypeKey>([
+    'article',
+    'video',
+    'class',
+    'livestream',
+    'report',
+  ]);
+
+  const rawSpinoffs = await prisma.learnContent.findMany({
+    where: {
+      campaignId: row.id,
+      OR: [
+        { status: 'published' },
+        { type: { in: ['livestream', 'class'] }, status: 'scheduled' },
+      ],
+    },
+    include: {
+      article: { select: { readTime: true } },
+      video: true,
+      class: true,
+      livestream: true,
+      report: true,
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+
+  const spinoffMaterials: PublicBookSpinoffItem[] = rawSpinoffs.map((item) => {
+    const normalizedType: LearnContentTypeKey = VALID_SPINOFF_TYPES.has(
+      item.type as LearnContentTypeKey,
+    )
+      ? (item.type as LearnContentTypeKey)
+      : 'article';
+    const scheduledDate = item.livestream?.scheduledFor ?? item.targetDate ?? null;
+
+    return {
+      id: item.id,
+      slug: item.slug,
+      type: normalizedType,
+      status: item.status,
+      title: item.title,
+      description: item.description,
+      thumbnailUrl: item.thumbnailUrl ?? null,
+      authorName: item.authorName || 'FoodNerve Desk',
+      authorAvatarUrl: item.authorAvatarUrl ?? null,
+      chapterNumber: item.chapterNumber ?? null,
+      spinoffFormat: normalizeSpinoffFormat(item.spinoffFormat),
+      isPaid: Boolean(item.isPaid),
+      costNP: item.costNP ?? null,
+      duration: item.video?.duration ?? item.class?.totalDuration ?? null,
+      readTime: item.article?.readTime ?? null,
+      videoUrl: item.video?.videoUrl ?? item.livestream?.streamUrl ?? null,
+      pdfUrl: item.report?.pdfUrl ?? null,
+      scheduledFor: scheduledDate ? scheduledDate.toISOString() : null,
+      createdAt: item.createdAt.toISOString(),
+    };
+  });
+
   return {
     ...base,
     publicSupporters,
     storyRollup,
+    spinoffMaterials,
   };
 }
 

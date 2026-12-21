@@ -168,8 +168,8 @@ const START_FRESH_OPTIONS: Array<{
     icon: <VideoLibraryIcon sx={{ fontSize: 32 }} />,
     color: "#ef4444",
     grad: "linear-gradient(135deg, #991b1b 0%, #ef4444 100%)",
-    readiness: 'coming_soon',
-    badge: { label: 'COMING SOON', color: 'default' as const }
+    readiness: 'live',
+    badge: { label: 'LIVE', color: 'success' as const }
   },
   {
     type: 'class',
@@ -178,8 +178,8 @@ const START_FRESH_OPTIONS: Array<{
     icon: <SchoolIcon sx={{ fontSize: 32 }} />,
     color: "#8b5cf6",
     grad: "linear-gradient(135deg, #5b21b6 0%, #8b5cf6 100%)",
-    readiness: 'coming_soon',
-    badge: { label: 'COMING SOON', color: 'default' as const }
+    readiness: 'live',
+    badge: { label: 'LIVE', color: 'success' as const }
   }
 ];
 
@@ -963,6 +963,10 @@ export default function CreatorStudioDashboard({
   }, [selectedCommodity, selectedCategory]);
 
   const handleOpenCreator = (type: string) => {
+    if (type === 'video' || type === 'class') {
+      onStartFresh(type, { contentScope: 'foodnerve_core' });
+      return;
+    }
     setExpandedStartType(type);
     setInsights([]);
     setRawPrompts(null);
@@ -1340,20 +1344,90 @@ export default function CreatorStudioDashboard({
               </Stack>
             </Box>
           ) : (
-            <Grid container spacing={{ xs: 2, sm: 3 }} sx={{ mb: 6 }}>
-              {START_FRESH_OPTIONS.map((opt) => (
-                <Grid key={opt.type} size={{ xs: 12, sm: 6, md: 3 }}>
-                  <FreshCard
-                    opt={opt}
-                    onClick={() => {
-                      if (opt.readiness === 'live') {
-                        handleOpenCreator(opt.type);
-                      }
+            <>
+              <Grid container spacing={{ xs: 2, sm: 3 }} sx={{ mb: 3 }}>
+                {START_FRESH_OPTIONS.map((opt) => (
+                  <Grid key={opt.type} size={{ xs: 12, sm: 6, md: 3 }}>
+                    <FreshCard
+                      opt={opt}
+                      onClick={() => {
+                        if (opt.readiness === 'live') {
+                          handleOpenCreator(opt.type);
+                        }
+                      }}
+                    />
+                  </Grid>
+                ))}
+              </Grid>
+
+              <Paper
+                elevation={0}
+                sx={{
+                  mb: 6,
+                  p: { xs: 2.25, sm: 2.75 },
+                  borderRadius: '20px',
+                  background: 'linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 100%)',
+                  border: '1.5px solid #bbf7d0',
+                  display: 'flex',
+                  flexDirection: { xs: 'column', sm: 'row' },
+                  alignItems: { xs: 'flex-start', sm: 'center' },
+                  justifyContent: 'space-between',
+                  gap: 2,
+                }}
+              >
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.75 }}>
+                  <Box
+                    sx={{
+                      width: 46,
+                      height: 46,
+                      borderRadius: '14px',
+                      bgcolor: '#15803d',
+                      color: '#ffffff',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
                     }}
-                  />
-                </Grid>
-              ))}
-            </Grid>
+                  >
+                    <MenuBookIcon sx={{ fontSize: 24 }} />
+                  </Box>
+                  <Box>
+                    <Typography sx={{ fontWeight: 900, fontSize: '1rem', color: '#14532d' }}>
+                      Publish Book or Project Spin-Off
+                    </Typography>
+                    <Typography sx={{ fontSize: '0.84rem', color: '#166534', fontWeight: 500 }}>
+                      Link a story, video clip, masterclass, or PDF guide directly to a book or project page.
+                    </Typography>
+                  </Box>
+                </Box>
+
+                <Button
+                  variant="contained"
+                  onClick={() =>
+                    onStartFresh('article', {
+                      contentScope: 'book_project',
+                      spinoffFormat: 'long_form',
+                    })
+                  }
+                  startIcon={<MenuBookIcon sx={{ fontSize: 18 }} />}
+                  sx={{
+                    bgcolor: '#15803d',
+                    color: '#ffffff',
+                    fontWeight: 800,
+                    fontSize: '0.86rem',
+                    px: 2.75,
+                    py: 1.15,
+                    borderRadius: '14px',
+                    textTransform: 'none',
+                    flexShrink: 0,
+                    boxShadow: '0 8px 20px rgba(21, 128, 61, 0.22)',
+                    '&:hover': { bgcolor: '#166534' },
+                  }}
+                >
+                  Publish Book / Project Spin-Off
+                </Button>
+              </Paper>
+            </>
           )}
         </Box>
 

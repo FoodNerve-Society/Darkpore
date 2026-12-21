@@ -16,22 +16,32 @@ export default async function GlobalLearnHub() {
   try {
     const rawLC = await prisma.learnContent.findMany({
       where: {
-        OR: [
-          { status: 'published' },
-          { type: 'livestream', status: 'scheduled' }
-        ]
+        AND: [
+          {
+            OR: [
+              { status: 'published' },
+              { type: { in: ['livestream', 'class'] }, status: 'scheduled' },
+            ],
+          },
+          {
+            OR: [
+              { contentScope: { not: 'book_project' } },
+              { crossPostToCore: true },
+            ],
+          },
+        ],
       },
       orderBy: { createdAt: 'desc' },
       include: {
         article: {
           include: {
             blocks: {
-              orderBy: { orderIndex: 'asc' }
-            }
-          }
+              orderBy: { orderIndex: 'asc' },
+            },
+          },
         },
         livestream: true,
-      }
+      },
     });
 
     rawMaterials = rawLC.map((lc: any) => {
@@ -43,11 +53,13 @@ export default async function GlobalLearnHub() {
         subcategoryId: lc.subcategory || 'general',
         slug: lc.type === 'livestream' ? lc.id : lc.slug,
         title: lc.title,
-        type: lc.type, 
+        type: lc.type,
         thumbnailUrl: lc.thumbnailUrl || imageBlock?.payload?.url || (lc.type === 'livestream' ? fallbackLivestreamThumb : '/images/default-thumbnail.jpg'),
+        previewText: lc.description || '',
+        isPremium: Boolean(lc.isPaid),
         author: lc.authorName || 'Society Architect',
         dateAdded: lc.createdAt,
-        readTime: lc.type === 'video' || lc.type === 'livestream' ? 'Watch' : '5 min read'
+        readTime: lc.type === 'video' || lc.type === 'livestream' ? 'Watch' : '5 min read',
       };
     });
   } catch (e) {

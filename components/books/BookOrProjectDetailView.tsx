@@ -45,6 +45,7 @@ import {
   type SupportContributionType,
 } from '@/lib/actions/booksAndProjects';
 import type { PublicChapterStoryStats } from '@/lib/books/storyDeskConstants';
+import BookSpinoffsShelf from './BookSpinoffsShelf';
 
 // Daylight Editorial Prestige palette tokens
 const PAPER_GROUND = '#FAFBF9';
@@ -259,6 +260,9 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
   const [expandedChapterNum, setExpandedChapterNum] = useState<number | null>(
     item.chapters[0]?.number ?? null,
   );
+  const [spinoffChapterFilter, setSpinoffChapterFilter] = useState<number | 'all' | 'general'>(
+    'all',
+  );
   const [activeTab, setActiveTab] = useState<SupportContributionType>(availableTypes[0] || 'copies');
 
   // Form state
@@ -290,6 +294,19 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
 
   const totalSources = useMemo(
     () => item.chapters.reduce((sum, ch) => sum + (ch.sourcesCount || 0), 0),
+    [item.chapters],
+  );
+  const spinoffCountByChapter = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const mat of item.spinoffMaterials || []) {
+      if (mat.chapterNumber !== null && mat.chapterNumber !== undefined) {
+        counts.set(mat.chapterNumber, (counts.get(mat.chapterNumber) || 0) + 1);
+      }
+    }
+    return counts;
+  }, [item.spinoffMaterials]);
+  const shelfChapters = useMemo(
+    () => item.chapters.map((ch) => ({ number: ch.number, title: ch.title })),
     [item.chapters],
   );
   const mappedStoriesCount = extractMappedStoriesCount(item);
@@ -841,6 +858,13 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
                             ) ?? null)
                           : null
                       }
+                      chapterSpinoffsCount={spinoffCountByChapter.get(chapter.number) || 0}
+                      onViewChapterMaterials={() => {
+                        setSpinoffChapterFilter(chapter.number);
+                        document
+                          .getElementById('learning-library')
+                          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }}
                       expanded={expandedChapterNum === chapter.number}
                       onToggle={() => toggleChapter(chapter.number)}
                     />
@@ -861,6 +885,21 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
                   </Typography>
                 </Box>
               )}
+            </Box>
+
+            {/* LEARNING LIBRARY & SPIN-OFFS SHELF */}
+            <Box sx={{ mb: 4 }}>
+              <BookSpinoffsShelf
+                bookId={item.id}
+                bookSlug={item.slug}
+                bookTitle={item.title}
+                isBook={isBook}
+                chapters={shelfChapters}
+                materials={item.spinoffMaterials || []}
+                mode="public"
+                selectedChapterFilter={spinoffChapterFilter}
+                onSelectedChapterFilterChange={setSpinoffChapterFilter}
+              />
             </Box>
 
             {/* PUBLIC VERIFIED SUPPORTERS ROLL */}
@@ -1556,12 +1595,16 @@ function ChapterLedgerRow({
   chapter,
   isBook,
   chapterStoryStats,
+  chapterSpinoffsCount,
+  onViewChapterMaterials,
   expanded,
   onToggle,
 }: {
   chapter: ChapterOrMilestoneEntry;
   isBook: boolean;
   chapterStoryStats: PublicChapterStoryStats | null;
+  chapterSpinoffsCount: number;
+  onViewChapterMaterials: () => void;
   expanded: boolean;
   onToggle: () => void;
 }) {
@@ -1836,6 +1879,38 @@ function ChapterLedgerRow({
                 </Box>
               ))}
             </Stack>
+          )}
+
+          {/* Linked chapter learning materials jump pill */}
+          {chapterSpinoffsCount > 0 && (
+            <Box sx={{ mb: 2 }}>
+              <Button
+                type="button"
+                size="small"
+                onClick={onViewChapterMaterials}
+                startIcon={<BookOpen size={14} />}
+                sx={{
+                  px: 1.5,
+                  py: 0.45,
+                  borderRadius: '999px',
+                  bgcolor: FOREST_WASH,
+                  border: `1px solid ${FOREST_BORDER}`,
+                  color: FOREST_DEEP,
+                  fontFamily: SANS_FONT,
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                  textTransform: 'none',
+                  fontVariantNumeric: 'tabular-nums',
+                  '&:hover': {
+                    bgcolor: '#D1FAE5',
+                    borderColor: FOREST,
+                  },
+                }}
+              >
+                {chapterSpinoffsCount}{' '}
+                {chapterSpinoffsCount === 1 ? 'learning material' : 'learning materials'}
+              </Button>
+            </Box>
           )}
 
           {/* Safeguarding notice */}

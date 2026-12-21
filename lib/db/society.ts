@@ -5,6 +5,12 @@ import type {
   ChapterOrMilestoneEntry,
   TeamMemberEntry,
 } from '@/lib/actions/booksAndProjects';
+import {
+  normalizeLearnScope,
+  normalizeSpinoffFormat,
+  type BookSpinoffFormat,
+  type LearnContentScope,
+} from '@/lib/learn/learnScopeConstants';
 
 export type TradeCategory = 'group-buy' | 'flash-sale' | 'swap' | 'need' | 'jobs';
 
@@ -104,6 +110,32 @@ export interface LearnContent {
   wahaalaCategories?: string[];
   collaborators?: any[];
   articleBlocks?: any[];
+  contentScope?: LearnContentScope;
+  campaignId?: string | null;
+  chapterNumber?: number | null;
+  spinoffFormat?: BookSpinoffFormat | null;
+  crossPostToCore?: boolean;
+  campaign?: {
+    id: string;
+    slug: string | null;
+    title: string;
+    tier: string;
+  } | null;
+  video?: {
+    id: string;
+    videoUrl: string;
+    duration: string | null;
+  } | null;
+  class?: {
+    id: string;
+    moduleCount: number;
+    totalDuration: string | null;
+  } | null;
+  report?: {
+    id: string;
+    pdfUrl: string;
+    pageCount: number | null;
+  } | null;
 }
 
 export type CampaignTier = 'book' | 'initiative' | 'innovation' | 'venture';
@@ -238,12 +270,20 @@ export async function getLearnContent(options?: { swimlane?: LearnSwimlane; limi
         : {
             OR: [
               { status: 'published' },
-              { type: 'livestream', status: 'scheduled' }
+              { type: { in: ['livestream', 'class'] }, status: 'scheduled' }
             ]
           }),
       ...(options?.swimlane && options.swimlane !== 'scheduled' ? { type: typeMap[options.swimlane] } : {})
     },
     include: {
+      campaign: {
+        select: {
+          id: true,
+          slug: true,
+          title: true,
+          tier: true,
+        }
+      },
       article: {
         include: {
           blocks: {
@@ -256,13 +296,16 @@ export async function getLearnContent(options?: { swimlane?: LearnSwimlane; limi
           }
         }
       },
+      video: true,
+      class: true,
       livestream: {
         include: {
           blocks: {
             orderBy: { orderIndex: 'asc' }
           }
         }
-      }
+      },
+      report: true,
     },
     orderBy: { createdAt: 'desc' },
     take: options?.limit
@@ -318,6 +361,22 @@ export async function getLearnContent(options?: { swimlane?: LearnSwimlane; limi
       wahaalaCategories: [],
       collaborators,
       thumbnailUrl: r.thumbnailUrl || '',
+      duration: r.video?.duration || r.class?.totalDuration || undefined,
+      readTime: r.article?.readTime || undefined,
+      lessonsCount: r.class?.moduleCount ?? undefined,
+      contentScope: normalizeLearnScope(r.contentScope),
+      campaignId: r.campaignId ?? null,
+      chapterNumber: r.chapterNumber ?? null,
+      spinoffFormat: normalizeSpinoffFormat(r.spinoffFormat),
+      crossPostToCore: Boolean(r.crossPostToCore),
+      campaign: r.campaign
+        ? {
+            id: r.campaign.id,
+            slug: r.campaign.slug ?? null,
+            title: r.campaign.title,
+            tier: r.campaign.tier,
+          }
+        : null,
       articleBlocks: (r.article?.blocks || []).map((b: any) => {
         let parsedContent = {};
         try { parsedContent = typeof b.content === 'string' ? JSON.parse(b.content) : b.content; } catch {}
