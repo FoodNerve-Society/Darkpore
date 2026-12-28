@@ -77,6 +77,7 @@ const TIER_META: Record<BookOrProjectTier, { label: string; color: string }> = {
 };
 
 const STATUS_META: Record<BookOrProjectStatus, { label: string; bg: string; color: string }> = {
+  planning: { label: "In Planning", bg: "#F1F5F9", color: SLATE_SECONDARY },
   active_deployment: { label: "Active", bg: FOREST_WASH, color: FOREST_DEEP },
   funding: { label: "Seeking Support", bg: OCHRE_BG, color: OCHRE_TEXT },
   completed: { label: "Completed", bg: "#E0E7FF", color: "#3730A3" },

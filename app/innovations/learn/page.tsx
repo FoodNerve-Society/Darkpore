@@ -47,19 +47,39 @@ export default async function GlobalLearnHub() {
     rawMaterials = rawLC.map((lc: any) => {
       const imageBlock = lc.article?.blocks?.find((b: any) => b.type === 'image' && b.payload?.url);
       const fallbackLivestreamThumb = 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=1200&q=80';
+      const scheduledDate = lc.livestream?.scheduledFor || lc.targetDate;
+      const formattedSchedule = scheduledDate
+        ? new Date(scheduledDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+        : '';
       return {
         id: lc.id,
         challengeId: lc.challengeId || 'global',
         subcategoryId: lc.subcategory || 'general',
+        categoryLabel: (lc.subcategory || lc.category || 'ARTICLE').toUpperCase(),
+        era: lc.timeframe || 'Present',
         slug: lc.type === 'livestream' ? lc.id : lc.slug,
         title: lc.title,
         type: lc.type,
         thumbnailUrl: lc.thumbnailUrl || imageBlock?.payload?.url || (lc.type === 'livestream' ? fallbackLivestreamThumb : '/images/default-thumbnail.jpg'),
         previewText: lc.description || '',
         isPremium: Boolean(lc.isPaid),
-        author: lc.authorName || 'Society Architect',
-        dateAdded: lc.createdAt,
-        readTime: lc.type === 'video' || lc.type === 'livestream' ? 'Watch' : '5 min read',
+        author: lc.authorName || 'FoodNerve Editorial',
+        authorAvatarUrl: lc.authorAvatarUrl || '',
+        dateAdded: lc.createdAt instanceof Date ? lc.createdAt.toISOString() : String(lc.createdAt || ''),
+        readTime:
+          lc.type === 'livestream'
+            ? formattedSchedule || 'Broadcast'
+            : lc.type === 'video'
+              ? 'Watch video'
+              : lc.article?.readTime || '5 min read',
+        link:
+          lc.type === 'livestream'
+            ? `/learn/livestream/${lc.id}`
+            : lc.type === 'video'
+              ? `/learn/video/${lc.slug || lc.id}`
+              : lc.type === 'class'
+                ? `/learn/class/${lc.slug || lc.id}`
+                : `/learn/article/${lc.slug}`,
       };
     });
   } catch (e) {

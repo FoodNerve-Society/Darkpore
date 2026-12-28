@@ -71,6 +71,8 @@ model User {
   jobApplications       JobApplication[]
   contributorOnboarding ContributorOnboarding?
   assignedStorySlots    BookStorySlot[]        @relation("AssignedBookStorySlots")
+  workLogs              CampaignWorkLog[]
+  campaignMemberships   CampaignMember[]
 
   @@index([email])
 }
@@ -247,9 +249,10 @@ model Campaign {
   imageUrl              String?
   goalAmount            Float    @default(0)
   raisedAmount          Float    @default(0)
-  backerCount           Int      @default(0)
+  backerCount           Int       @default(0)
   deadline              DateTime
-  status                String   @default("active_deployment") // 'funding' | 'active_deployment' | 'completed'
+  launchDate            DateTime?
+  status                String    @default("active_deployment") // 'funding' | 'active_deployment' | 'completed'
   isFeatured            Boolean  @default(false)
   originTag             String?
   tractionMetric        String?
@@ -273,6 +276,8 @@ model Campaign {
   pitch        InitiativePitch? @relation(fields: [initiativeId], references: [id], onDelete: SetNull)
 
   contributions  CampaignContribution[]
+  members        CampaignMember[]
+  workLogs       CampaignWorkLog[]
   storySlots     BookStorySlot[]
   learnMaterials LearnContent[]
 
@@ -299,6 +304,51 @@ model CampaignContribution {
 
   @@index([campaignId, status])
   @@index([contributorEmail])
+}
+
+model CampaignMember {
+  id                  String             @id @default(cuid())
+  campaignId          String
+  campaign            Campaign           @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  userId              String?
+  user                User?              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  group               String // 'co_author' | 'technical' | 'writer'
+  fallbackName        String? // real display name before user links account
+  fallbackAvatarUrl   String? // optional portrait/watercolor before user links account
+  fallbackBio         String? // optional short bio before user links account
+  invitedEmail        String? // private admin-only email for auto-linking on sign-in
+  writerApplicationId String? // optional link to WriterApplication for residency dossier modal
+  writerApplication   WriterApplication? @relation(fields: [writerApplicationId], references: [id], onDelete: SetNull)
+  role                String
+  scope               String?
+  status              String             @default("active") // 'active' | 'alumni'
+  startedAt           DateTime? // exact date this person started working on the book
+  displayOrder        Int                @default(0)
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  @@unique([campaignId, userId])
+  @@index([campaignId, group, displayOrder])
+  @@index([userId])
+  @@index([invitedEmail])
+}
+
+model CampaignWorkLog {
+  id              String   @id @default(cuid())
+  campaignId      String
+  campaign        Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  userId          String?
+  user            User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  authorName      String
+  authorAvatarUrl String?
+  chapterNumber   Int?
+  workType        String // 'research' | 'interview' | 'fact_check' | 'writing' | 'editorial'
+  publicSummary   String
+  imageUrl        String?
+  privateNote     String?
+  createdAt       DateTime @default(now())
+
+  @@index([campaignId, createdAt])
 }
 
 model MarketPrice {
@@ -1109,6 +1159,7 @@ model WriterApplication {
   internalNotes        String?
   referrals             WriterReferral[]
   contributorOnboarding ContributorOnboarding?
+  campaignMembers       CampaignMember[]
   createdAt             DateTime         @default(now())
   updatedAt            DateTime         @updatedAt
   writingExperience    String           @default("")
@@ -1299,6 +1350,10 @@ model BookStorySlot {
   // Research Dossier
   publicFactsJson              String    @default("[]")
   missingQuestionsJson         String    @default("[]")
+  publicPhotoUrl               String?
+  publicResearchSummary        String    @default("")
+  isPublicOnBook               Boolean   @default(false)
+  lastEditedByUserId           String?
 
   // VIP Guest Token & Outreach (Admin-Gated)
   guestToken                   String?   @unique

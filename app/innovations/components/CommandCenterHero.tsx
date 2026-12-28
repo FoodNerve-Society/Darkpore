@@ -1,11 +1,13 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { Box, Typography, Container, Button, IconButton, keyframes, alpha, Dialog, DialogContent, useTheme } from '@mui/material';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { Box, Typography, Container, Button, IconButton, keyframes, alpha, Dialog, DialogContent } from '@mui/material';
 import { motion, AnimatePresence } from 'framer-motion';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos';
+import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
+import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
 import CloseIcon from '@mui/icons-material/Close';
 import WbSunnyIcon from '@mui/icons-material/WbSunny';
@@ -13,6 +15,106 @@ import WbTwilightIcon from '@mui/icons-material/WbTwilight';
 import DarkModeIcon from '@mui/icons-material/DarkMode';
 import Link from 'next/link';
 import EcosystemCalendar from '@/app/components/calendar/EcosystemCalendar';
+import HeroEventCard from './HeroEventCard';
+
+const EDITORIAL_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const PEEL_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
+const SLIDE_DURATION_MS = 5500;
+const CARD_GAP_PX = 48;
+
+const slideProgressKeyframes = keyframes`
+  0% { transform: scaleX(0); }
+  100% { transform: scaleX(1); }
+`;
+
+const shimmerLineKeyframes = keyframes`
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+`;
+
+const getDayKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+const isSameCalendarDay = (a: Date, b: Date) =>
+  a.getFullYear() === b.getFullYear() &&
+  a.getMonth() === b.getMonth() &&
+  a.getDate() === b.getDate();
+
+// Crisp, gentle vertical calendar deck flip (capped tilt so text stays razor-sharp)
+const dayRolodexVariants = {
+  enter: (direction: number) =>
+    direction >= 0
+      ? {
+          y: '88%',
+          scale: 0.94,
+          rotateX: -16,
+          opacity: 0,
+          zIndex: 2,
+          transformOrigin: '50% 50%',
+        }
+      : {
+          y: '-88%',
+          scale: 0.94,
+          rotateX: 16,
+          opacity: 0,
+          zIndex: 2,
+          transformOrigin: '50% 50%',
+        },
+  center: {
+    y: '0%',
+    scale: 1,
+    rotateX: 0,
+    opacity: 1,
+    zIndex: 2,
+    transformOrigin: '50% 50%',
+    transition: {
+      duration: 0.56,
+      ease: EDITORIAL_EASE,
+    },
+  },
+  exit: (direction: number) =>
+    direction >= 0
+      ? {
+          y: '-88%',
+          scale: 0.94,
+          rotateX: 16,
+          opacity: 0,
+          zIndex: 1,
+          transformOrigin: '50% 50%',
+          transition: {
+            duration: 0.52,
+            ease: PEEL_EASE,
+          },
+        }
+      : {
+          y: '88%',
+          scale: 0.94,
+          rotateX: -16,
+          opacity: 0,
+          zIndex: 1,
+          transformOrigin: '50% 50%',
+          transition: {
+            duration: 0.52,
+            ease: PEEL_EASE,
+          },
+        },
+};
+
+const dateTumblerVariants = {
+  enter: (direction: number) => ({
+    y: direction >= 0 ? 16 : -16,
+    opacity: 0,
+  }),
+  center: {
+    y: 0,
+    opacity: 1,
+    transition: { duration: 0.34, ease: EDITORIAL_EASE },
+  },
+  exit: (direction: number) => ({
+    y: direction >= 0 ? -16 : 16,
+    opacity: 0,
+    transition: { duration: 0.22, ease: EDITORIAL_EASE },
+  }),
+};
 
 interface CommandCenterHeroProps {
   globalAlerts?: any[];
@@ -23,6 +125,7 @@ interface CommandCenterHeroProps {
     missions: number;
     users?: number;
   };
+  tenantId?: string;
 }
 
 const flowAnimation = keyframes`
@@ -71,19 +174,39 @@ const iconPulseAnimation = keyframes`
   100% { transform: scale(1); opacity: 0.8; filter: drop-shadow(0 0 2px currentColor); }
 `;
 
-export default function CommandCenterHero({ globalAlerts = [], stats }: CommandCenterHeroProps) {
+export default function CommandCenterHero({ globalAlerts = [], stats, tenantId = 'food' }: CommandCenterHeroProps) {
+  const isEnergy = tenantId === 'energy';
   const CATEGORIES = [
     { id: 'lane-articles', label: 'Articles', icon: '📝', color: '#3b82f6', count: stats?.articles || 0, newCount: stats ? 0 : 0 },
     { id: 'lane-livestreams', label: 'Livestreams', icon: '🎥', color: '#f59e0b', count: stats?.livestreams || 0, newCount: stats ? 0 : 0, isLive: stats?.livestreams ? stats.livestreams > 0 : false },
     { id: 'lane-jobs', label: 'Jobs & Internships', icon: '💼', color: '#10b981', count: stats?.jobs || 0, newCount: stats ? 0 : 0 },
-    { id: 'lane-missions', label: 'Missions', icon: '🎯', color: '#ec4899', count: stats?.missions || 0, newCount: stats ? 0 : 0 },
+    {
+      id: 'lane-missions',
+      label: isEnergy ? 'Missions' : 'Books & Projects',
+      icon: isEnergy ? '🎯' : '📚',
+      color: isEnergy ? '#ec4899' : '#1b5e20',
+      count: stats?.missions || 0,
+      newCount: stats ? 0 : 0,
+    },
   ];
 
-  const [currentSlide, setCurrentSlide] = useState(0);
-  const [currentDate, setCurrentDate] = useState<Date>(new Date());
+  const [slideState, setSlideState] = useState<{ index: number; direction: number; isWrapRoll: boolean }>({
+    index: 0,
+    direction: 1,
+    isWrapRoll: false,
+  });
+  const [isSlidePaused, setIsSlidePaused] = useState(false);
+  const [currentDate, setCurrentDate] = useState<Date>(() => new Date());
+  const [dayDirection, setDayDirection] = useState(1);
+  const [displayedDay, setDisplayedDay] = useState<{ key: string; alerts: any[] }>(() => ({
+    key: getDayKey(new Date()),
+    alerts: globalAlerts || [],
+  }));
+  const [isFetchingDay, setIsFetchingDay] = useState(false);
   const [realHour, setRealHour] = useState<number>(12);
   const [hasMounted, setHasMounted] = useState(false);
   const [typingText, setTypingText] = useState("Welcome,");
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     setRealHour(new Date().getHours());
@@ -94,10 +217,7 @@ export default function CommandCenterHero({ globalAlerts = [], stats }: CommandC
     return () => clearInterval(timer);
   }, []);
 
-  const [dailyAlerts, setDailyAlerts] = useState<any[]>(globalAlerts || []);
-  const [isLoading, setIsLoading] = useState(false);
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
-  const theme = useTheme();
 
   // Parse URL params for calendar on mount
   useEffect(() => {
@@ -120,50 +240,105 @@ export default function CommandCenterHero({ globalAlerts = [], stats }: CommandC
     window.history.pushState(null, '', isLocalInnovations ? '/innovations' : '/');
   };
 
+  const dailyAlerts = displayedDay.alerts;
+
+  const stepDay = useCallback((delta: 1 | -1) => {
+    setDayDirection(delta);
+    setCurrentDate((prev) => {
+      const next = new Date(prev);
+      next.setDate(next.getDate() + delta);
+      return next;
+    });
+  }, []);
+
+  const stepSlide = useCallback(
+    (delta: 1 | -1) => {
+      if (dailyAlerts.length <= 1) return;
+      setSlideState((prev) => {
+        const currentIdx = prev.index % dailyAlerts.length;
+        const nextIdx = (currentIdx + delta + dailyAlerts.length) % dailyAlerts.length;
+        const isWrapRoll =
+          (delta === 1 && currentIdx === dailyAlerts.length - 1) ||
+          (delta === -1 && currentIdx === 0);
+        return { index: nextIdx, direction: delta, isWrapRoll };
+      });
+    },
+    [dailyAlerts.length]
+  );
+
+  const goToSlide = useCallback(
+    (targetIdx: number) => {
+      if (dailyAlerts.length <= 1) return;
+      setSlideState((prev) => {
+        const currentIdx = prev.index % dailyAlerts.length;
+        if (targetIdx === currentIdx) return prev;
+        const isWrapRoll =
+          (currentIdx === dailyAlerts.length - 1 && targetIdx === 0) ||
+          (currentIdx === 0 && targetIdx === dailyAlerts.length - 1);
+        return {
+          index: targetIdx,
+          direction: targetIdx > currentIdx ? 1 : -1,
+          isWrapRoll,
+        };
+      });
+    },
+    [dailyAlerts.length]
+  );
+
   useEffect(() => {
-    let isToday = false;
-    const now = new Date();
-    if (currentDate.getDate() === now.getDate() && currentDate.getMonth() === now.getMonth() && currentDate.getFullYear() === now.getFullYear()) {
-      isToday = true;
-    }
+    const targetKey = getDayKey(currentDate);
+    let isCancelled = false;
 
-    if (isToday && globalAlerts.length > 0) {
-      setDailyAlerts(globalAlerts);
-      setCurrentSlide(0);
-      return;
-    }
+    const loadDay = async () => {
+      if (isSameCalendarDay(currentDate, new Date()) && globalAlerts.length > 0) {
+        if (!isCancelled) {
+          setDisplayedDay({ key: targetKey, alerts: globalAlerts });
+          setSlideState({ index: 0, direction: 1, isWrapRoll: false });
+          setIsFetchingDay(false);
+        }
+        return;
+      }
 
-    const fetchEvents = async () => {
-      setIsLoading(true);
+      setIsFetchingDay(true);
       try {
         const start = new Date(currentDate);
         start.setHours(0, 0, 0, 0);
         const end = new Date(currentDate);
         end.setHours(23, 59, 59, 999);
-        
+
         const res = await fetch(`/api/calendar?startDate=${start.toISOString()}&endDate=${end.toISOString()}&limit=10`);
-        if (res.ok) {
-           const data = await res.json();
-           if (data.events) {
-              const mapped = data.events.map((evt: any) => ({
-                ...evt,
-                categoryLabel: evt.sourceType === 'job' ? 'DEADLINE' : evt.sourceType === 'livestream' ? 'LIVESTREAM' : evt.category?.toUpperCase() || 'EVENT',
-                startDate: evt.date,
-                endDate: evt.endDate,
-                imageUrl: evt.imageUrl || "https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&fit=crop&q=80&w=800",
-              }));
-              setDailyAlerts(mapped);
-              setCurrentSlide(0);
-           }
+        if (res.ok && !isCancelled) {
+          const data = await res.json();
+          const mapped = (data.events || []).map((evt: any) => ({
+            ...evt,
+            categoryLabel: evt.sourceType === 'job' ? 'DEADLINE' : evt.sourceType === 'livestream' ? 'LIVESTREAM' : evt.category?.toUpperCase() || 'EVENT',
+            startDate: evt.date,
+            endDate: evt.endDate,
+            imageUrl: evt.imageUrl || "https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&fit=crop&q=80&w=800",
+          }));
+          setDisplayedDay({ key: targetKey, alerts: mapped });
+          setSlideState({ index: 0, direction: 1, isWrapRoll: false });
+        } else if (!isCancelled) {
+          setDisplayedDay({ key: targetKey, alerts: [] });
+          setSlideState({ index: 0, direction: 1, isWrapRoll: false });
         }
       } catch (e) {
         console.error(e);
+        if (!isCancelled) {
+          setDisplayedDay({ key: targetKey, alerts: [] });
+          setSlideState({ index: 0, direction: 1, isWrapRoll: false });
+        }
       } finally {
-        setIsLoading(false);
+        if (!isCancelled) {
+          setIsFetchingDay(false);
+        }
       }
     };
-    
-    fetchEvents();
+
+    loadDay();
+    return () => {
+      isCancelled = true;
+    };
   }, [currentDate, globalAlerts]);
 
   const getTimeStatus = (alert: any) => {
@@ -188,7 +363,49 @@ export default function CommandCenterHero({ globalAlerts = [], stats }: CommandC
     return null;
   };
 
-  const statusObj = getTimeStatus(dailyAlerts[currentSlide]);
+  // Auto-advance slideshow smoothly while unpaused (rolls around Rolodex barrel at the end)
+  useEffect(() => {
+    if (isSlidePaused || isFetchingDay || dailyAlerts.length <= 1) return;
+    const interval = setInterval(() => {
+      stepSlide(1);
+    }, SLIDE_DURATION_MS);
+    return () => clearInterval(interval);
+  }, [dailyAlerts.length, isFetchingDay, isSlidePaused, displayedDay.key, stepSlide]);
+
+  const activeSlideIndex = dailyAlerts.length > 0 ? slideState.index % dailyAlerts.length : 0;
+  const activeAlert = dailyAlerts[activeSlideIndex];
+  const statusObj = getTimeStatus(activeAlert);
+  const railTransitionDurationMs = slideState.isWrapRoll
+    ? Math.min(1150, 700 + dailyAlerts.length * 85)
+    : 650;
+  const railEasing = slideState.isWrapRoll
+    ? 'cubic-bezier(0.32, 0.72, 0, 1)'
+    : 'cubic-bezier(0.22, 1, 0.36, 1)';
+
+  const handleCardTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length !== 1) return;
+    setIsSlidePaused(true);
+    touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  };
+
+  const handleCardTouchEnd = (e: React.TouchEvent) => {
+    setIsSlidePaused(false);
+    if (!touchStartRef.current || e.changedTouches.length !== 1) return;
+    const dx = e.changedTouches[0].clientX - touchStartRef.current.x;
+    const dy = e.changedTouches[0].clientY - touchStartRef.current.y;
+    touchStartRef.current = null;
+
+    const absX = Math.abs(dx);
+    const absY = Math.abs(dy);
+
+    if (absX > 44 && absX > absY * 1.2 && dailyAlerts.length > 1) {
+      // Horizontal swipe: step within-a-day slides
+      stepSlide(dx < 0 ? 1 : -1);
+    } else if (absY > 48 && absY > absX * 1.25) {
+      // Vertical swipe: peel calendar page up (next day) or pull down (previous day)
+      stepDay(dy < 0 ? 1 : -1);
+    }
+  };
 
   const currentHour = realHour;
   let themeConfig = {
@@ -329,7 +546,7 @@ export default function CommandCenterHero({ globalAlerts = [], stats }: CommandC
   }, [isMorning, isAfternoon, isEvening]);
 
   return (
-    <Box sx={{ minHeight: '80vh', color: '#0f172a', pt: { xs: 12, md: 16 }, pb: 8, position: 'relative', overflow: 'hidden' }}>
+    <Box sx={{ minHeight: '80vh', color: '#0f172a', pt: { xs: 12, md: 16 }, pb: 8, position: 'relative', overflowX: 'clip', overflowY: 'visible' }}>
       {/* Dynamic Ambient Mesh Backgrounds (Crossfading) */}
       
       {/* Morning Background (Amber, Peach, Rose) */}
@@ -386,16 +603,16 @@ export default function CommandCenterHero({ globalAlerts = [], stats }: CommandC
       <Container maxWidth="xl" sx={{ position: 'relative', zIndex: 1 }}>
         
         {/* SPLIT LAYOUT */}
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '8fr 4fr' }, gap: 4, alignItems: 'stretch' }}>
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '8fr 4fr' }, gap: 4, alignItems: 'stretch', width: '100%' }}>
           
           {/* LEFT: Controls & Wide Slideshow */}
-          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3, position: 'relative' }}>
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3, position: 'relative', minWidth: 0, width: '100%', maxWidth: '100%' }}>
             
           {/* Header Area — Greeting Left, Controls Right */}
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 1 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5, px: 1 }}>
             {/* Left: Greeting + Status */}
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, minWidth: 0 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
                 <Box sx={{ 
                   color: themeConfig.iconColor, 
                   display: 'flex', 
@@ -406,7 +623,7 @@ export default function CommandCenterHero({ globalAlerts = [], stats }: CommandC
                 }}>
                   <themeConfig.Icon fontSize="small" />
                 </Box>
-                <Typography sx={{ fontFamily: 'var(--font-dosis)', fontWeight: 700, color: '#0f172a', fontSize: { xs: '1.2rem', md: '1.6rem' }, letterSpacing: '-0.01em', whiteSpace: 'nowrap', display: 'inline-block', minWidth: '200px' }}>
+                <Typography sx={{ fontFamily: 'var(--font-dosis)', fontWeight: 700, color: '#0f172a', fontSize: { xs: '1.2rem', md: '1.6rem' }, letterSpacing: '-0.01em', whiteSpace: 'nowrap', display: 'inline-block', minWidth: { xs: 0, sm: '200px' } }}>
                   {typingText}
                 </Typography>
               </Box>
@@ -438,7 +655,7 @@ export default function CommandCenterHero({ globalAlerts = [], stats }: CommandC
               </AnimatePresence>
             </Box>
 
-            {/* Right: Date Navigation + Calendar */}
+            {/* Right: Vertical Day Switcher (Up = Prev Day, Down = Next Day) + Calendar */}
             <Box sx={{ 
               display: 'flex', alignItems: 'center', gap: 0.5,
               bgcolor: themeConfig.glassBg,
@@ -449,34 +666,51 @@ export default function CommandCenterHero({ globalAlerts = [], stats }: CommandC
               boxShadow: `0 4px 12px ${themeConfig.shadowColor}`
             }}>
               <IconButton 
-                onClick={() => {
-                  const prev = new Date(currentDate);
-                  prev.setDate(prev.getDate() - 1);
-                  setCurrentDate(prev);
-                }}
+                aria-label="Previous day"
+                onClick={() => stepDay(-1)}
                 sx={{ color: '#64748b', '&:hover': { color: '#0f172a', bgcolor: 'rgba(0,0,0,0.04)' }, width: 34, height: 34 }}
               >
-                <ArrowBackIcon sx={{ fontSize: '1rem' }} />
+                <KeyboardArrowUpIcon sx={{ fontSize: '1.2rem' }} />
               </IconButton>
               
-              <Typography sx={{ fontFamily: 'var(--font-ysabeau-infant)', fontWeight: 700, color: '#475569', fontSize: { xs: '0.75rem', sm: '0.85rem' }, letterSpacing: '0.04em', textTransform: 'uppercase', whiteSpace: 'nowrap', mx: 0.5 }}>
-                {currentDate.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
-              </Typography>
+              <Box sx={{ position: 'relative', overflow: 'hidden', height: 22, minWidth: { xs: 108, sm: 122 }, display: 'flex', alignItems: 'center', justifyContent: 'center', mx: 0.25 }}>
+                <AnimatePresence initial={false} mode="popLayout" custom={dayDirection}>
+                  <Typography
+                    component={motion.span}
+                    key={getDayKey(currentDate)}
+                    custom={dayDirection}
+                    variants={dateTumblerVariants}
+                    initial="enter"
+                    animate="center"
+                    exit="exit"
+                    sx={{
+                      fontFamily: 'var(--font-ysabeau-infant)',
+                      fontWeight: 700,
+                      color: '#475569',
+                      fontSize: { xs: '0.75rem', sm: '0.85rem' },
+                      letterSpacing: '0.04em',
+                      textTransform: 'uppercase',
+                      whiteSpace: 'nowrap',
+                      display: 'inline-block',
+                    }}
+                  >
+                    {currentDate.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
+                  </Typography>
+                </AnimatePresence>
+              </Box>
               
               <IconButton 
-                onClick={() => {
-                  const next = new Date(currentDate);
-                  next.setDate(next.getDate() + 1);
-                  setCurrentDate(next);
-                }}
+                aria-label="Next day"
+                onClick={() => stepDay(1)}
                 sx={{ color: '#64748b', '&:hover': { color: '#0f172a', bgcolor: 'rgba(0,0,0,0.04)' }, width: 34, height: 34 }}
               >
-                <ArrowForwardIcon sx={{ fontSize: '1rem' }} />
+                <KeyboardArrowDownIcon sx={{ fontSize: '1.2rem' }} />
               </IconButton>
               
               <Box sx={{ width: '1px', height: 18, bgcolor: 'rgba(0,0,0,0.08)', mx: 0.5 }} />
               
               <IconButton 
+                aria-label="Open full calendar"
                 onClick={openCalendar}
                 sx={{ color: themeConfig.iconColor, '&:hover': { bgcolor: alpha(themeConfig.iconColor, 0.08) }, width: 34, height: 34 }}
               >
@@ -485,143 +719,274 @@ export default function CommandCenterHero({ globalAlerts = [], stats }: CommandC
             </Box>
           </Box>
 
-            <Box sx={{ 
-              position: 'relative', 
-              borderRadius: '28px', 
-              overflow: 'hidden', 
-              bgcolor: themeConfig.glassBg, 
-              backdropFilter: 'blur(24px)',
-              WebkitBackdropFilter: 'blur(24px)',
-              border: `1px solid ${themeConfig.glassBorder}`,
-              minHeight: { xs: '450px', md: '550px' },
-              display: 'flex',
-              flexDirection: 'column',
-              boxShadow: `0 25px 50px -12px ${themeConfig.shadowColor}, 0 0 0 1px rgba(0,0,0,0.02)`,
-              flexGrow: 1,
-              transition: 'all 1s ease'
-            }}>
-            <AnimatePresence mode="wait">
-              <Box 
-                component={motion.div}
-                key={currentDate.toISOString()}
-                initial={{ opacity: 0, scale: 0.98, y: 10 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.98, y: -10 }}
-                transition={{ duration: 0.3 }}
-                sx={{ position: 'relative', flexGrow: 1, overflow: 'hidden' }}
+            {/* Clean Flat-Sliding Independent Card Stage (no fake stack behind, side arrows on left/right) */}
+            <Box
+              onMouseEnter={() => setIsSlidePaused(true)}
+              onMouseLeave={() => setIsSlidePaused(false)}
+              onTouchStart={handleCardTouchStart}
+              onTouchEnd={handleCardTouchEnd}
+              sx={{ 
+                position: 'relative', 
+                width: '100%',
+                minWidth: 0,
+                maxWidth: '100%',
+                display: 'flex',
+                flexDirection: 'column',
+                flexGrow: 1,
+                touchAction: 'none',
+                userSelect: 'none',
+              }}>
+              {/* Open Free-Floating Card Stage (generous bleed padding so shadows fade cleanly to 0 before clip boundary) */}
+              <Box
+                sx={{
+                  position: 'relative',
+                  flexGrow: 1,
+                  width: '100%',
+                  minWidth: 0,
+                  overflowX: 'clip',
+                  overflowY: 'visible',
+                  pt: 3,
+                  pb: 4.5,
+                  mt: -3,
+                  mb: -4.5,
+                  px: { xs: 2.5, md: 4 },
+                  mx: { xs: -2.5, md: -4 },
+                  perspective: '1200px',
+                  boxSizing: 'content-box',
+                }}
               >
-                {isLoading ? (
-                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', flexDirection: 'column', gap: 2 }}>
-                  <Typography sx={{ color: '#64748b', fontWeight: 600 }}>Loading {currentDate.toLocaleDateString()} events...</Typography>
-                </Box>
-              ) : dailyAlerts.length > 0 ? (
-                <Box
-                  component={motion.div}
-                  animate={{ x: `-${(currentSlide * 100) / Math.max(1, dailyAlerts.length)}%` }}
-                  transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
-                  sx={{ 
-                    display: 'flex', 
-                    height: '100%', 
-                    width: `${dailyAlerts.length * 100}%` 
-                  }}
-                >
-                  {dailyAlerts.map((alert, idx) => (
+                {/* Vertical Day Flip Layer */}
+                <Box sx={{ position: 'relative', width: '100%', height: '100%', minHeight: { xs: '400px', md: '455px' }, zIndex: 1, overflow: 'visible' }}>
+                  <AnimatePresence initial={false} mode="popLayout" custom={dayDirection}>
                     <Box
-                      key={idx}
-                      sx={{ 
-                        width: `${100 / dailyAlerts.length}%`, 
-                        height: '100%', 
-                        position: 'relative', 
-                        display: 'flex', 
-                        flexDirection: 'column', 
-                        justifyContent: 'flex-end', 
-                        p: { xs: 3, md: 5 } 
+                      component={motion.div}
+                      key={displayedDay.key}
+                      custom={dayDirection}
+                      variants={dayRolodexVariants}
+                      initial="enter"
+                      animate="center"
+                      exit="exit"
+                      sx={{
+                        position: 'absolute',
+                        inset: 0,
+                        width: '100%',
+                        height: '100%',
+                        backfaceVisibility: 'hidden',
+                        willChange: 'transform, opacity',
                       }}
                     >
-                      {/* Full Width Background Image */}
-                      {alert?.imageUrl ? (
-                        <Box sx={{ position: 'absolute', inset: 0, zIndex: 0 }}>
-                          <Box component="img" src={alert.imageUrl} sx={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                          <Box sx={{ position: 'absolute', inset: 0, background: 'linear-gradient(to top, rgba(15,23,42,0.95) 0%, rgba(15,23,42,0.4) 50%, rgba(15,23,42,0.1) 100%)' }} />
+                      {dailyAlerts.length > 0 ? (
+                        /* Clean Flat Horizontal Rail: flush independent rounded containers with 20px gap; rolls back physically to Card 1 at the end */
+                        <Box
+                          sx={{
+                            display: 'flex',
+                            gap: `${CARD_GAP_PX}px`,
+                            width: '100%',
+                            height: '100%',
+                            transform: `translate3d(calc(-${activeSlideIndex} * (100% + ${CARD_GAP_PX}px)), 0, 0)`,
+                            transition: `transform ${railTransitionDurationMs}ms ${railEasing}`,
+                            willChange: 'transform',
+                          }}
+                        >
+                          {dailyAlerts.map((alertItem, idx) => (
+                            <HeroEventCard
+                              key={alertItem?.id || idx}
+                              alertItem={alertItem}
+                              itemStatus={getTimeStatus(alertItem)}
+                              isFetchingDay={isFetchingDay && idx === activeSlideIndex}
+                            />
+                          ))}
                         </Box>
                       ) : (
-                         <Box sx={{ position: 'absolute', inset: 0, background: 'linear-gradient(135deg, #10b981 0%, #047857 100%)', zIndex: 0 }} />
+                        /* Clean Empty-Day Card Container */
+                        <Box
+                          sx={{
+                            position: 'absolute',
+                            inset: 0,
+                            borderRadius: '28px',
+                            overflow: 'hidden',
+                            border: `1px solid ${themeConfig.glassBorder}`,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            p: 4,
+                            textAlign: 'center',
+                            background: 'linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%)',
+                          }}
+                        >
+                          {isFetchingDay && (
+                            <Box sx={{ position: 'absolute', top: 0, left: 0, right: 0, height: 3, zIndex: 25, overflow: 'hidden', bgcolor: 'rgba(15,23,42,0.06)' }}>
+                              <Box sx={{ width: '35%', height: '100%', bgcolor: themeConfig.iconColor, animation: `${shimmerLineKeyframes} 1.1s infinite linear` }} />
+                            </Box>
+                          )}
+                          <Box sx={{ width: 72, height: 72, borderRadius: '24px', bgcolor: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', mb: 3, boxShadow: '0 15px 35px -5px rgba(0,0,0,0.08), inset 0 1px 0 rgba(255,255,255,1)', border: '1px solid rgba(0,0,0,0.04)', transform: 'rotate(-5deg)' }}>
+                            <CalendarMonthIcon sx={{ fontSize: 36, color: '#94a3b8' }} />
+                          </Box>
+                          <Typography sx={{ fontFamily: 'var(--font-dosis)', color: '#0f172a', fontSize: '1.8rem', fontWeight: 800, mb: 1.5, letterSpacing: '-0.02em' }}>No Scheduled Events</Typography>
+                          <Typography sx={{ fontFamily: 'var(--font-ysabeau-infant)', color: '#64748b', fontSize: '1rem', fontWeight: 700, maxWidth: 300, lineHeight: 1.6 }}>
+                            Get notified on future events{' '}
+                            <Box 
+                              component="span" 
+                              onClick={() => window.dispatchEvent(new Event('open-capture-modal'))}
+                              sx={{ color: themeConfig.iconColor, cursor: 'pointer', textDecoration: 'underline', '&:hover': { opacity: 0.8 } }}
+                            >
+                              here
+                            </Box>
+                            .
+                          </Typography>
+                        </Box>
                       )}
+                    </Box>
+                  </AnimatePresence>
+                </Box>
 
-                      {/* Overlay Content */}
-                      <Box sx={{ position: 'relative', zIndex: 1, maxWidth: { xs: '100%', md: '80%' }, mb: 4 }}>
-                        <Typography variant="h3" sx={{ fontFamily: 'var(--font-dosis)', fontWeight: 800, mb: 3, fontSize: { xs: '2rem', md: '2.8rem' }, lineHeight: 1.1, color: '#ffffff', textShadow: '0 2px 10px rgba(0,0,0,0.5)', letterSpacing: '-0.02em' }}>
-                          {alert?.title}
-                        </Typography>
-                        {alert?.link && (
-                          <Button 
-                            variant="contained" 
-                            component={Link} 
-                            href={alert.link}
-                            endIcon={<ArrowForwardIcon />}
-                            sx={{ 
-                              fontFamily: 'var(--font-quicksand)',
-                              bgcolor: '#ffffff', 
-                              color: '#0f172a', 
-                              fontWeight: 700, 
+                {/* High-Contrast Side Arrows (aligned cleanly to the card's left/right edges inside the bleed wrapper) */}
+                {dailyAlerts.length > 1 && (
+                  <>
+                    <IconButton
+                      aria-label="Previous card"
+                      onClick={() => stepSlide(-1)}
+                      sx={{
+                        position: 'absolute',
+                        left: { xs: 28, md: 44 },
+                        top: 'calc(50% - 6px)',
+                        transform: 'translateY(-50%)',
+                        zIndex: 15,
+                        width: { xs: 36, md: 40 },
+                        height: { xs: 36, md: 40 },
+                        bgcolor: 'rgba(255, 255, 255, 0.94)',
+                        color: '#0f172a',
+                        border: '1px solid rgba(15, 23, 42, 0.1)',
+                        boxShadow: '0 8px 20px rgba(15, 23, 42, 0.14)',
+                        '&:hover': { bgcolor: '#ffffff', transform: 'translateY(-50%) scale(1.06)' },
+                        transition: 'transform 0.2s ease, background-color 0.2s ease',
+                      }}
+                    >
+                      <ArrowBackIcon sx={{ fontSize: { xs: '0.95rem', md: '1.1rem' } }} />
+                    </IconButton>
+                    <IconButton
+                      aria-label="Next card"
+                      onClick={() => stepSlide(1)}
+                      sx={{
+                        position: 'absolute',
+                        right: { xs: 28, md: 44 },
+                        top: 'calc(50% - 6px)',
+                        transform: 'translateY(-50%)',
+                        zIndex: 15,
+                        width: { xs: 36, md: 40 },
+                        height: { xs: 36, md: 40 },
+                        bgcolor: 'rgba(255, 255, 255, 0.94)',
+                        color: '#0f172a',
+                        border: '1px solid rgba(15, 23, 42, 0.1)',
+                        boxShadow: '0 8px 20px rgba(15, 23, 42, 0.14)',
+                        '&:hover': { bgcolor: '#ffffff', transform: 'translateY(-50%) scale(1.06)' },
+                        transition: 'transform 0.2s ease, background-color 0.2s ease',
+                      }}
+                    >
+                      <ArrowForwardIcon sx={{ fontSize: { xs: '0.95rem', md: '1.1rem' } }} />
+                    </IconButton>
+                  </>
+                )}
+              </Box>
+
+              {/* High-Contrast Visible Progress Dots Dock (centered cleanly below the card) */}
+              <Box
+                sx={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  mt: 2,
+                  minHeight: 36,
+                }}
+              >
+                {dailyAlerts.length > 1 ? (
+                  <Box
+                    sx={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 1.75,
+                      px: 2.25,
+                      py: 0.95,
+                      borderRadius: '999px',
+                      bgcolor: 'rgba(255, 255, 255, 0.94)',
+                      border: '1px solid rgba(15, 23, 42, 0.1)',
+                      boxShadow: '0 8px 22px -6px rgba(15, 23, 42, 0.12)',
+                    }}
+                  >
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                      {dailyAlerts.map((alertItem, idx) => {
+                        const isActive = idx === activeSlideIndex;
+                        return (
+                          <Box
+                            key={alertItem?.id || idx}
+                            onClick={() => goToSlide(idx)}
+                            role="button"
+                            aria-label={`Go to card ${idx + 1}`}
+                            sx={{
+                              position: 'relative',
+                              overflow: 'hidden',
+                              width: isActive ? 36 : 9,
+                              height: 8,
                               borderRadius: '999px',
-                              px: 4, py: 1.5,
-                              '&:hover': { bgcolor: '#f1f5f9' }
+                              bgcolor: isActive ? 'rgba(15, 23, 42, 0.16)' : '#94A3B8',
+                              transition: 'width 0.35s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease',
+                              cursor: 'pointer',
+                              '&:hover': { bgcolor: isActive ? 'rgba(15, 23, 42, 0.22)' : '#475569' },
                             }}
                           >
-                            Explore Details
-                          </Button>
-                        )}
-                      </Box>
+                            {isActive && (
+                              <Box
+                                key={`${displayedDay.key}-${activeSlideIndex}`}
+                                sx={{
+                                  position: 'absolute',
+                                  inset: 0,
+                                  bgcolor: '#0F172A',
+                                  transformOrigin: 'left center',
+                                  animation: `${slideProgressKeyframes} ${SLIDE_DURATION_MS}ms linear forwards`,
+                                  animationPlayState: isSlidePaused || isFetchingDay ? 'paused' : 'running',
+                                }}
+                              />
+                            )}
+                          </Box>
+                        );
+                      })}
                     </Box>
-                  ))}
-                </Box>
-              ) : (
-                <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', p: 4, textAlign: 'center', background: 'linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%)' }}>
-                  <Box sx={{ width: 72, height: 72, borderRadius: '24px', bgcolor: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', mb: 3, boxShadow: '0 15px 35px -5px rgba(0,0,0,0.08), inset 0 1px 0 rgba(255,255,255,1)', border: '1px solid rgba(0,0,0,0.04)', transform: 'rotate(-5deg)' }}>
-                    <CalendarMonthIcon sx={{ fontSize: 36, color: '#94a3b8' }} />
-                  </Box>
-                  <Typography sx={{ fontFamily: 'var(--font-dosis)', color: '#0f172a', fontSize: '1.8rem', fontWeight: 800, mb: 1.5, letterSpacing: '-0.02em' }}>No Scheduled Events</Typography>
-                  <Typography sx={{ fontFamily: 'var(--font-ysabeau-infant)', color: '#64748b', fontSize: '1rem', fontWeight: 700, maxWidth: 300, lineHeight: 1.6 }}>
-                    Get notified on future events{' '}
-                    <Box 
-                      component="span" 
-                      onClick={() => window.dispatchEvent(new Event('open-capture-modal'))}
-                      sx={{ color: themeConfig.iconColor, cursor: 'pointer', textDecoration: 'underline', '&:hover': { opacity: 0.8 } }}
+
+                    <Box sx={{ width: '1px', height: 14, bgcolor: 'rgba(15, 23, 42, 0.14)' }} />
+
+                    <Typography
+                      sx={{
+                        fontFamily: 'var(--font-ysabeau-infant)',
+                        fontWeight: 800,
+                        fontSize: '0.78rem',
+                        color: '#0F172A',
+                        fontVariantNumeric: 'tabular-nums',
+                        lineHeight: 1,
+                      }}
                     >
-                      here
-                    </Box>
-                    .
+                      {activeSlideIndex + 1} / {dailyAlerts.length}
+                    </Typography>
+                  </Box>
+                ) : (
+                  <Typography
+                    sx={{
+                      fontFamily: 'var(--font-ysabeau-infant)',
+                      fontWeight: 700,
+                      fontSize: '0.78rem',
+                      color: '#64748b',
+                      letterSpacing: '0.03em',
+                    }}
+                  >
+                    Use ↑ ↓ or swipe vertically to switch days
                   </Typography>
-                </Box>
-              )}
-              
-              {/* Beaded line at bottom */}
-              {dailyAlerts.length > 1 && !isLoading && (
-                <Box sx={{ position: 'absolute', bottom: 20, left: 0, right: 0, display: 'flex', justifyContent: 'center', gap: 1, zIndex: 10 }}>
-                  {dailyAlerts.map((_, idx) => (
-                    <Box 
-                      key={idx} 
-                      onClick={() => setCurrentSlide(idx)}
-                      sx={{ 
-                        width: idx === currentSlide ? 24 : 8, 
-                        height: 4, 
-                        borderRadius: '2px', 
-                        bgcolor: idx === currentSlide ? '#10b981' : 'rgba(255,255,255,0.4)',
-                        transition: 'all 0.3s ease',
-                        cursor: 'pointer'
-                      }} 
-                    />
-                  ))}
-                </Box>
-              )}
+                )}
               </Box>
-            </AnimatePresence>
+            </Box>
           </Box>
-        </Box>
 
         {/* RIGHT: Ecosystem Categories & Quick Actions */}
-          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3, flexShrink: 0, pb: { xs: 2, lg: 0 } }}>
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3, flexShrink: 0, minWidth: 0, width: '100%', pb: { xs: 2, lg: 0 } }}>
             <Box sx={{ 
               display: 'grid', 
               gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: '1fr' }, 

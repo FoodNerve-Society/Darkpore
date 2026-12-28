@@ -9,6 +9,7 @@ import SocietyGatewayCTA from './components/SocietyGatewayCTA';
 import Swimlane from './components/Swimlane';
 import EmailCaptureTrigger from './components/EmailCaptureTrigger';
 import { prisma } from '@/lib/db/client';
+import { isBookEligibleForHeroSlideshow } from '@/components/books/bookStageHelpers';
 
 export default async function InnovationsHomepage() {
   const headersList = await headers();
@@ -111,7 +112,7 @@ export default async function InnovationsHomepage() {
       prisma.learnContent.count({ where: { status: 'published' } }),
       prisma.learnContent.count({ where: { type: 'livestream', status: { in: ['published', 'scheduled'] } } }),
       prisma.tradeListing.count({ where: { category: { in: ['jobs', 'job', 'volunteer', 'internship', 'internships'] }, status: 'active' } }),
-      prisma.campaign.count({ where: { status: { in: ['active_deployment', 'funding', 'published', 'completed'] } } })
+      prisma.campaign.count({ where: { status: { in: ['active_deployment', 'funding', 'published', 'completed', 'planning'] } } })
     ]);
     
     statsObj = { articles: articlesCount, livestreams: livestreamsCount, jobs: jobsCount, missions: missionsCount, users: uCount };
@@ -127,12 +128,62 @@ export default async function InnovationsHomepage() {
   let activeDeployments: any[] = [];
   try {
     const rawCampaigns = await prisma.campaign.findMany({
-      where: { status: { in: ['active_deployment', 'funding', 'published', 'completed'] } },
+      where: { status: { in: ['active_deployment', 'funding', 'published', 'completed', 'planning'] } },
       include: { organizer: true },
       orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
       take: 6
     });
-    
+
+    // Pin active pre-launch / 30-day-post-launch books onto Today's hero slideshow only
+    const eligibleHeroBooks = rawCampaigns.filter(
+      (c: any) =>
+        (c.tier || '').toLowerCase() === 'book' &&
+        isBookEligibleForHeroSlideshow({
+          status: c.status,
+          launchDate: c.launchDate,
+        })
+    );
+
+    if (eligibleHeroBooks.length > 0) {
+      const bookKeys = new Set<string>();
+      for (const b of eligibleHeroBooks) {
+        if (b.id) bookKeys.add(String(b.id).toLowerCase());
+        if (b.slug) bookKeys.add(String(b.slug).toLowerCase());
+      }
+
+      const remainingEvents = marqueeItems.filter((evt: any) => {
+        const evtSourceId = String(evt?.sourceId || '').toLowerCase();
+        const evtSlug = String(evt?.slug || '').toLowerCase();
+        const evtId = String(evt?.id || '').toLowerCase();
+        const evtLinkTail = String(evt?.link || '').split('/').pop()?.toLowerCase() || '';
+        return !(
+          (evtSourceId && bookKeys.has(evtSourceId)) ||
+          (evtSlug && bookKeys.has(evtSlug)) ||
+          (evtId && bookKeys.has(evtId)) ||
+          (evtLinkTail && bookKeys.has(evtLinkTail))
+        );
+      });
+
+      const pinnedHeroBooks = eligibleHeroBooks.map((c: any) => {
+        const slugOrId = c.slug || c.id;
+        return {
+          id: c.id,
+          sourceId: c.id,
+          sourceType: 'campaign',
+          categoryLabel: 'BOOK',
+          slug: slugOrId,
+          link: `/books/${slugOrId}`,
+          title: c.title,
+          imageUrl: c.imageUrl,
+          launchDate: c.launchDate ? new Date(c.launchDate).toISOString() : null,
+          status: c.status,
+          organizationName: c.organizer?.name || 'FoodNerve Press',
+        };
+      });
+
+      marqueeItems = [...pinnedHeroBooks, ...remainingEvents];
+    }
+
     // Map to the ShowcaseCarousel & Swimlane props format
     activeDeployments = rawCampaigns.map((c: any) => {
       const normalizedTier = (c.tier || '').toLowerCase();
@@ -150,6 +201,8 @@ export default async function InnovationsHomepage() {
       return {
         id: c.id,
         slug: slugOrId,
+        status: c.status,
+        launchDate: c.launchDate ? new Date(c.launchDate).toISOString() : null,
         title: c.title,
         description: c.subtitle || c.description,
         imageUrl:
@@ -163,7 +216,10 @@ export default async function InnovationsHomepage() {
           name: c.organizer?.name || 'FoodNerve Desk',
           avatarUrl: c.organizer?.avatarUrl || '/images/default-avatar.png'
         },
-        traction: c.tractionMetric || (isBook ? 'Open Chapter Ledger' : 'Active Project'),
+        traction:
+          c.status === 'planning'
+            ? 'Still in planning'
+            : c.tractionMetric || (isBook ? 'Open Chapter Ledger' : 'Active Project'),
         link: isBook ? `/books/${slugOrId}` : `/projects/${slugOrId}`
       };
     });
@@ -268,6 +324,7 @@ export default async function InnovationsHomepage() {
 
         return {
           id: lc.id,
+          type: lc.type === 'livestream' ? 'Live' : lc.type === 'video' ? 'Video' : 'Article',
           title: lc.title,
           summary: lc.description,
           imageUrl: imgUrl,
@@ -275,7 +332,8 @@ export default async function InnovationsHomepage() {
           authorAvatarUrl: lc.authorAvatarUrl || '/images/default-avatar.png',
           readTime: lc.article?.readTime || '6 min read',
           categoryLabel: (lc.subcategory || lc.category || 'ANALYSIS').toUpperCase(),
-          link: `/learn/article/${lc.slug}`,
+          era: lc.timeframe || 'Present',
+          link: lc.type === 'livestream' ? `/learn/livestream/${lc.id}` : `/learn/article/${lc.slug}`,
           score,
           createdAt: lc.createdAt,
           tags
@@ -302,6 +360,7 @@ export default async function InnovationsHomepage() {
         <CommandCenterHero 
           globalAlerts={marqueeItems}
           stats={statsObj}
+          tenantId={tenantId}
         />
       </Box>
 
@@ -315,14 +374,16 @@ export default async function InnovationsHomepage() {
             items: (editorialTopStories && editorialTopStories.length > 0)
               ? [editorialFeaturedStory, ...editorialTopStories].filter(Boolean).map((s: any) => ({
                   id: s.id,
-                  type: 'Intelligence',
+                  type: s.type || 'Article',
                   title: s.title,
                   thumbnailUrl: s.imageUrl || 'https://images.unsplash.com/photo-1595974482597-4b8da8879bc5?auto=format&fit=crop&q=80&w=1200',
                   link: s.link,
                   authorOrOperator: s.authorName || 'FoodNerve Editorial',
                   authorAvatarUrl: s.authorAvatarUrl,
                   categoryLabel: s.categoryLabel || 'TOP STORY',
+                  era: s.era || 'Present',
                   metaInfo: s.readTime || '5 min read',
+                  dateAdded: s.createdAt,
                   tags: s.tags,
                 }))
               : undefined
@@ -361,6 +422,7 @@ export default async function InnovationsHomepage() {
                 title: i.title,
                 authorOrOperator: i.author,
                 metaInfo: i.readTime,
+                dateAdded: i.dateAdded,
                 thumbnailUrl: i.thumbnailUrl,
                 link: i.link,
                 tags: tags.length > 0 ? tags : ['🌾 System Intelligence', '📊 Field Report', '💡 Architecture'],
@@ -407,6 +469,9 @@ export default async function InnovationsHomepage() {
           if (lane.id === 'lane-missions') {
             const missionItems = activeDeployments.map((dep: any) => ({
               id: dep.id,
+              slug: dep.slug,
+              status: dep.status,
+              launchDate: dep.launchDate,
               type: dep.type || 'Project',
               title: dep.title,
               authorOrOperator: dep.operator?.name || 'FoodNerve Desk',
@@ -417,7 +482,7 @@ export default async function InnovationsHomepage() {
               thumbnailUrl: dep.imageUrl || '/images/writers-workspace.png',
               link: dep.link,
               tags: [
-                dep.traction || 'In Active Research',
+                dep.traction || (dep.status === 'planning' ? 'Still in planning' : 'In Active Research'),
                 dep.type === 'Book' ? 'Explore Chapters & Team' : 'View Project Dossier'
               ]
             }));

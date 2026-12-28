@@ -1,20 +1,24 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Box, Typography, Card, Chip, CardMedia, Avatar, Button, keyframes, CircularProgress } from '@mui/material';
-import PlayCircleFilledIcon from '@mui/icons-material/PlayCircleFilled';
+import React, { useState } from 'react';
+import { Box, Typography, Card, Chip, CardMedia, Avatar, keyframes } from '@mui/material';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
-import WorkOutlinedIcon from '@mui/icons-material/WorkOutlined';
-import LocationOnOutlinedIcon from '@mui/icons-material/LocationOnOutlined';
-import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import AccessTimeOutlinedIcon from '@mui/icons-material/AccessTimeOutlined';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
-import VerifiedIcon from '@mui/icons-material/Verified';
-import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
-import AnalyticsOutlinedIcon from '@mui/icons-material/AnalyticsOutlined';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import { EcosystemItem } from './TabbedHero';
 import { useRouter } from 'next/navigation';
+import {
+  FLAGSHIP_BOOK_SLIDES,
+  resolveBookPresentation,
+  useBookTypewriter,
+} from '@/components/books/useBookTypewriter';
+import { getBookReleaseStage } from '@/components/books/bookStageHelpers';
+
+type BookEcosystemItem = EcosystemItem & {
+  status?: string;
+  launchDate?: string | null;
+};
 
 interface EcosystemCardProps {
   item: EcosystemItem;
@@ -29,63 +33,417 @@ interface EcosystemCardProps {
   onTickerComplete?: () => void;
 }
 
-// Single-pass scroll: content scrolls from 0 to -50% exactly once
-const marqueeOnce = keyframes`
-  0% { transform: translateX(0); }
-  100% { transform: translateX(-50%); }
-`;
-
 const pulseAnimation = keyframes`
   0% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.4); }
   70% { box-shadow: 0 0 0 10px rgba(220, 38, 38, 0); }
   100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0); }
 `;
 
+const bookCursorBlink = keyframes`
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+`;
+
+function CompactProtrudingBookCard({
+  item,
+  onNavigate,
+}: {
+  item: EcosystemItem;
+  onNavigate: () => void;
+}) {
+  const [isHovered, setIsHovered] = useState(false);
+  const bookItem = item as BookEcosystemItem;
+  const shortCoverTitle = String(item.title || 'FoodNerve').split(':')[0].trim();
+  const slugFromLink = String(item.link || '').split('/').pop() || item.slug || '';
+  const presentation = resolveBookPresentation(slugFromLink, item.title, item.thumbnailUrl);
+  const theme = presentation.theme;
+  const bookCoverUrl = presentation.coverUrl;
+  const slides = presentation.slides || FLAGSHIP_BOOK_SLIDES;
+  const isPlanning = bookItem.status === 'planning';
+  const stageInfo = getBookReleaseStage({
+    status: bookItem.status || 'active_deployment',
+    launchDate: bookItem.launchDate ?? null,
+  });
+
+  const { slideIndex, activeSlide, visibleMainText } = useBookTypewriter(slides, isHovered);
+
+  return (
+    <Box
+      onClick={onNavigate}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+      role="link"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onNavigate();
+        }
+      }}
+      aria-label={`Open ${item.title}`}
+      sx={{
+        height: '100%',
+        pt: '64px',
+        display: 'flex',
+        alignItems: 'flex-end',
+        cursor: 'pointer',
+        outline: 'none',
+        '&:focus-visible .mini-flagship-bar': {
+          outline: `2px solid ${theme.accent}`,
+          outlineOffset: 3,
+        },
+      }}
+    >
+      {/* Smaller themed version of the /projects protruding-top card */}
+      <Box
+        className="mini-flagship-bar"
+        sx={{
+          position: 'relative',
+          width: '100%',
+          minHeight: 184,
+          borderRadius: '26px',
+          background: theme.barGradient,
+          border: isHovered ? `1px solid ${theme.hoverBorder}` : `1px solid ${theme.border}`,
+          boxShadow: isHovered
+            ? theme.hoverShadow
+            : '0 14px 30px -14px rgba(15, 23, 42, 0.34)',
+          px: 2.25,
+          py: 2.25,
+          display: 'flex',
+          alignItems: 'flex-end',
+          gap: 2.25,
+          overflow: 'visible',
+          transition: 'border-color 0.25s ease, box-shadow 0.35s ease',
+        }}
+      >
+        <Box
+          aria-hidden="true"
+          sx={{
+            position: 'absolute',
+            inset: 0,
+            borderRadius: 'inherit',
+            overflow: 'hidden',
+            pointerEvents: 'none',
+          }}
+        >
+          <Box
+            sx={{
+              position: 'absolute',
+              inset: 0,
+              background: theme.glowGradient,
+            }}
+          />
+        </Box>
+
+        {/* Mini soft-cover book anchored INSIDE the bottom edge and rising out the top */}
+        <Box
+          sx={{
+            position: 'relative',
+            zIndex: 2,
+            flexShrink: 0,
+            width: 132,
+            height: 176,
+            mt: '-56px',
+            mb: 0,
+            borderRadius: '3px 12px 12px 3px',
+            background: bookCoverUrl ? theme.coverBase : theme.barGradient,
+            border: bookCoverUrl
+              ? '1px solid rgba(255, 245, 232, 0.18)'
+              : '1px solid rgba(255, 255, 255, 0.22)',
+            boxShadow: '0 18px 34px -12px rgba(0, 0, 0, 0.6)',
+            p: 1.4,
+            pl: 2.1,
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between',
+            overflow: 'hidden',
+            transform: isHovered ? 'translateY(-4px)' : 'none',
+            transition: 'transform 0.35s cubic-bezier(0.22, 1, 0.36, 1)',
+          }}
+        >
+          {bookCoverUrl ? (
+            <>
+              <Box
+                component="img"
+                src={bookCoverUrl}
+                alt={shortCoverTitle}
+                sx={{
+                  position: 'absolute',
+                  inset: 0,
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  objectPosition: presentation.coverObjectPosition,
+                  display: 'block',
+                }}
+              />
+              <Box
+                aria-hidden="true"
+                sx={{
+                  position: 'absolute',
+                  inset: 0,
+                  background: theme.coverScrim,
+                }}
+              />
+            </>
+          ) : (
+            <Box
+              aria-hidden="true"
+              sx={{
+                position: 'absolute',
+                inset: 0,
+                background: theme.glowGradient,
+              }}
+            />
+          )}
+          <Box
+            aria-hidden="true"
+            sx={{
+              position: 'absolute',
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: 9,
+              background:
+                'linear-gradient(90deg, rgba(0,0,0,0.42) 0%, rgba(0,0,0,0.16) 75%, rgba(255,255,255,0.08) 100%)',
+              zIndex: 2,
+            }}
+          />
+          <Box
+            aria-hidden="true"
+            sx={{
+              position: 'absolute',
+              left: 9,
+              top: 0,
+              bottom: 0,
+              width: '1px',
+              bgcolor: 'rgba(255,255,255,0.22)',
+              zIndex: 2,
+            }}
+          />
+
+          <Box sx={{ position: 'relative', zIndex: 3 }}>
+            <Typography
+              sx={{
+                fontSize: '0.46rem',
+                fontWeight: 700,
+                letterSpacing: '0.12em',
+                textTransform: 'uppercase',
+                color: theme.accentSoft,
+                mb: 0.35,
+              }}
+            >
+              FoodNerve Press
+            </Typography>
+            <Typography
+              sx={{
+                fontFamily: 'var(--font-source-serif), Georgia, serif',
+                fontSize: '0.88rem',
+                fontWeight: 500,
+                lineHeight: 1.12,
+                letterSpacing: '-0.015em',
+                color: theme.ink,
+                textShadow: '0 1px 10px rgba(0, 0, 0, 0.5)',
+                display: '-webkit-box',
+                WebkitLineClamp: 3,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+              }}
+            >
+              {shortCoverTitle}
+            </Typography>
+          </Box>
+
+          <Typography
+            sx={{
+              position: 'relative',
+              zIndex: 3,
+              fontSize: '0.46rem',
+              fontWeight: 700,
+              letterSpacing: '0.07em',
+              textTransform: 'uppercase',
+              color: isPlanning ? theme.accentSoft : 'rgba(250, 247, 242, 0.84)',
+            }}
+          >
+            {stageInfo.coverFooter}
+          </Typography>
+        </Box>
+
+        {/* Right compact synced typewriter + sub-question + verb pill */}
+        <Box
+          sx={{
+            position: 'relative',
+            zIndex: 2,
+            flex: 1,
+            minWidth: 0,
+            alignSelf: 'center',
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between',
+            gap: 1.25,
+          }}
+        >
+          <Box>
+            {isPlanning && (
+              <Box
+                sx={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 0.65,
+                  mb: 0.65,
+                  px: 1.1,
+                  py: 0.25,
+                  borderRadius: '999px',
+                  border: `1px solid ${theme.border}`,
+                  bgcolor: 'rgba(255, 255, 255, 0.06)',
+                }}
+              >
+                <Box
+                  aria-hidden="true"
+                  sx={{
+                    width: 5,
+                    height: 5,
+                    borderRadius: '50%',
+                    bgcolor: theme.accent,
+                  }}
+                />
+                <Typography
+                  sx={{
+                    fontFamily: 'var(--font-ysabeau-infant)',
+                    fontSize: '0.66rem',
+                    fontWeight: 700,
+                    letterSpacing: '0.06em',
+                    textTransform: 'uppercase',
+                    color: theme.accentSoft,
+                    lineHeight: 1.2,
+                  }}
+                >
+                  Still in planning
+                </Typography>
+              </Box>
+            )}
+            <Typography
+              sx={{
+                fontFamily: 'var(--font-source-serif), Georgia, serif',
+                fontWeight: 500,
+                color: theme.ink,
+                fontSize: { xs: '0.92rem', md: '1.02rem' },
+                lineHeight: 1.24,
+                letterSpacing: '-0.015em',
+                minHeight: { xs: '3.45rem', md: '3.8rem' },
+                mb: 0.6,
+              }}
+            >
+              {visibleMainText}
+              <Box
+                component="span"
+                aria-hidden="true"
+                sx={{
+                  display: 'inline-block',
+                  width: '1.5px',
+                  height: '0.9em',
+                  bgcolor: theme.accent,
+                  ml: '2px',
+                  verticalAlign: '-0.08em',
+                  animation: `${bookCursorBlink} 1s step-end infinite`,
+                }}
+              />
+            </Typography>
+
+            <Box sx={{ minHeight: '2.1rem' }}>
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={`mini-q-${item.id}-${slideIndex}`}
+                  initial={{ opacity: 0, y: 3 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -3 }}
+                  transition={{ duration: 0.24 }}
+                >
+                  <Typography
+                    sx={{
+                      fontFamily: 'var(--font-ysabeau-infant)',
+                      fontSize: '0.78rem',
+                      fontWeight: 600,
+                      lineHeight: 1.35,
+                      color: theme.accentSoft,
+                    }}
+                  >
+                    {activeSlide.question}
+                  </Typography>
+                </motion.div>
+              </AnimatePresence>
+            </Box>
+          </Box>
+
+          <Box
+            component="span"
+            sx={{
+              alignSelf: 'flex-start',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              minWidth: 96,
+              whiteSpace: 'nowrap',
+              px: 2.25,
+              py: 0.65,
+              borderRadius: '999px',
+              bgcolor: isHovered ? theme.accent : theme.ctaBg,
+              color: theme.ctaInk,
+              fontFamily: 'var(--font-quicksand)',
+              fontSize: '0.78rem',
+              fontWeight: 800,
+              transition: 'background-color 0.22s ease',
+            }}
+          >
+            <AnimatePresence mode="wait">
+              <motion.span
+                key={`mini-cta-${item.id}-${slideIndex}`}
+                initial={{ opacity: 0, y: 3 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -3 }}
+                transition={{ duration: 0.2 }}
+                style={{ display: 'inline-block' }}
+              >
+                {activeSlide.cta}
+              </motion.span>
+            </AnimatePresence>
+          </Box>
+        </Box>
+      </Box>
+    </Box>
+  );
+}
+
 export const EcosystemCard: React.FC<EcosystemCardProps> = ({
   item,
   themeColor,
-  hideTags = false,
-  isFirst = false,
-  isLast = false,
-  tickerIndex = 0,
-  activeTickerIndex = -1,
-  variant = 'default',
-  onTickerComplete,
 }) => {
   const router = useRouter();
   const [isHovered, setIsHovered] = useState(false);
 
-  // Each card tracks whether IT is the active sequenced card
-  const isSequencedActive = tickerIndex === activeTickerIndex;
-  // Ticker plays if: this card is the sequenced active card, OR user is hovering this card
-  const shouldPlay = isSequencedActive || isHovered;
-
-  // Key trick: increment to force-remount the animation element, resetting it to position 0
-  const [tickerKey, setTickerKey] = useState(0);
-  useEffect(() => {
-    if (isSequencedActive) {
-      // Reset the animation to the start whenever this card becomes active
-      setTickerKey(prev => prev + 1);
-    }
-  }, [isSequencedActive]);
-
-  // Called when the CSS animation completes its single pass
-  const handleAnimationEnd = useCallback(() => {
-    // Only advance the sequence if this card is the sequenced active one
-    // (not if it was just being hovered)
-    if (isSequencedActive && onTickerComplete) {
-      onTickerComplete();
-    }
-  }, [isSequencedActive, onTickerComplete]);
+  const normalizedType = String(item.type || '').toLowerCase();
 
   const isJobOrOpportunity =
-    item.type === 'Jobs' ||
-    item.type === 'Internships' ||
-    item.type === 'Opportunities' ||
-    item.type === 'Volunteering';
+    normalizedType === 'jobs' ||
+    normalizedType === 'internships' ||
+    normalizedType === 'opportunities' ||
+    normalizedType === 'volunteering';
 
-  const isLivestream = item.type === 'Activities' || item.isLive || item.categoryLabel === 'LIVESTREAM';
-  const isMission = item.type === 'Missions';
+  const isLivestream =
+    normalizedType === 'activities' ||
+    normalizedType === 'live' ||
+    normalizedType === 'video' ||
+    normalizedType === 'livestream' ||
+    Boolean(item.isLive) ||
+    item.categoryLabel === 'LIVESTREAM';
+
+  const isMission =
+    normalizedType === 'missions' ||
+    normalizedType === 'book' ||
+    normalizedType === 'initiative' ||
+    normalizedType === 'innovation' ||
+    normalizedType === 'venture' ||
+    normalizedType === 'project';
 
   // Asymmetric corner radii for swimlane flow: First card super-rounded left, Last card super-rounded right
   const cardBorderRadius = '20px'; // Standardized smooth radii
@@ -105,88 +463,8 @@ export const EcosystemCard: React.FC<EcosystemCardProps> = ({
     return 'upcoming';
   }, [item.metaInfo]);
 
-  const autoPills = React.useMemo(() => {
-    const defaultColors = [
-      { bg: '#f0fdf4', color: '#166534', border: '#bbf7d0' },
-      { bg: '#eff6ff', color: '#1e40af', border: '#bfdbfe' },
-      { bg: '#fdf2f8', color: '#be185d', border: '#fbcfe8' },
-      { bg: '#fef3c7', color: '#b45309', border: '#fde68a' },
-    ];
-    if (isJobOrOpportunity) {
-      return [
-        { icon: '📍', text: item.locationOrSalary || 'Remote', ...defaultColors[0] },
-        { icon: '💰', text: item.metaInfo || 'Actively Hiring', ...defaultColors[1] },
-        { icon: '→', text: 'Apply before deadline', ...defaultColors[3] }
-      ];
-    }
-    if (isLivestream) {
-      return [
-        { icon: liveStatus === 'live' ? '🔴' : '🗓️', text: liveStatus === 'live' ? 'LIVE NOW' : 'UPCOMING', ...defaultColors[3] },
-        { icon: '🎙️', text: `With ${item.authorOrOperator}`, ...defaultColors[1] },
-        { icon: '→', text: liveStatus === 'live' ? 'Join Broadcast' : 'Set Reminder', ...defaultColors[2] }
-      ];
-    }
-    if (isMission) {
-      return [
-        { icon: '🤝', text: `Partner: ${item.organizationName || 'FoodNerve'}`, ...defaultColors[0] },
-        { icon: '📈', text: `${item.progress || 0}% Funded`, ...defaultColors[1] },
-        { icon: '→', text: 'View Mission Impact', ...defaultColors[2] }
-      ];
-    }
-    if (item.tags && item.tags.length > 0) {
-      return item.tags.map((tag, idx) => ({
-        icon: '🏷️',
-        text: tag,
-        ...defaultColors[idx % defaultColors.length]
-      }));
-    }
-    return [
-      { icon: '⏱️', text: item.metaInfo || '5 min read', ...defaultColors[1] },
-      { icon: '🔥', text: 'Trending Analysis', ...defaultColors[3] },
-      { icon: '→', text: 'Read full analysis', ...defaultColors[0] }
-    ];
-  }, [isJobOrOpportunity, isLivestream, isMission, item, liveStatus]);
-
-  const renderTickerTape = () => (
-    <Box sx={{ overflow: 'hidden', width: '100%', position: 'relative', mb: 1.5, height: 26, flexShrink: 0 }}>
-      <Box
-        sx={{
-          display: 'flex',
-          gap: '12px',
-          width: '100%',
-          overflow: 'hidden'
-        }}
-      >
-        {autoPills.map((p, idx) => (
-          <Box
-            key={idx}
-            sx={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 0.5,
-              bgcolor: p.bg,
-              color: p.color,
-              border: `1px solid ${p.border}`,
-              px: 1.2,
-              py: 0.4,
-              borderRadius: '6px',
-              fontSize: '0.68rem',
-              fontWeight: 700,
-              whiteSpace: 'nowrap',
-              flexShrink: 0,
-              lineHeight: 1,
-            }}
-          >
-            <Box component="span" sx={{ fontSize: '0.75rem' }}>{p.icon}</Box>
-            {p.text}
-          </Box>
-        ))}
-      </Box>
-    </Box>
-  );
-
   // ════════════════════════════════════════════════════════════════════════
-  // 1. EXECUTIVE PLACEMENT DOSSIER (Jobs, Internships, Opportunities)
+  // 1. CLEAN SWISS OPPORTUNITY CARD (Jobs, Internships, Opportunities)
   // ════════════════════════════════════════════════════════════════════════
   if (isJobOrOpportunity) {
     return (
@@ -197,205 +475,223 @@ export const EcosystemCard: React.FC<EcosystemCardProps> = ({
         onMouseLeave={() => setIsHovered(false)}
         sx={{
           height: '100%',
+          minHeight: 280,
           bgcolor: '#ffffff',
           border: '1px solid #e2e8f0',
-          borderRadius: cardBorderRadius,
-          boxShadow: isHovered ? `0 20px 40px -8px ${careerColor}30, 0 0 0 1px ${careerColor}40` : '0 4px 20px -4px rgba(0,0,0,0.05), 0 0 0 1px rgba(0,0,0,0.05)',
-          transform: isHovered ? 'translateY(-6px)' : 'none',
-          transition: 'all 0.4s cubic-bezier(0.4, 0, 0.2, 1)',
+          borderRadius: '22px',
+          boxShadow: isHovered ? '0 18px 36px -12px rgba(15, 23, 42, 0.14)' : '0 4px 16px -6px rgba(15, 23, 42, 0.05)',
+          transform: isHovered ? 'translateY(-4px)' : 'none',
+          transition: 'transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.32s ease, border-color 0.25s ease',
           cursor: 'pointer',
-          p: { xs: 2.5, sm: 3 },
+          p: 3,
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'space-between',
-          position: 'relative',
-          overflow: 'hidden',
-          mt: 1.5,
-          background: `linear-gradient(135deg, #ffffff 10%, ${careerColor}15 100%)`,
+          '&:hover': { borderColor: `${careerColor}55` },
         }}
       >
         <Box>
-          {/* Organization Avatar & Category Chip */}
-          <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', mb: 3 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2.5 }}>
             {(item.companyLogo || item.authorAvatarUrl) ? (
-              <Box
-                sx={{
-                  p: 0.6,
-                  borderRadius: "12px",
-                  bgcolor: "#f1f5f9",
-                  border: "1px solid #e2e8f0",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  flexShrink: 0,
-                }}
-              >
-                <Box
-                  component="img"
-                  src={item.companyLogo || item.authorAvatarUrl}
-                  alt={item.authorOrOperator}
-                  sx={{
-                    maxHeight: 34,
-                    maxWidth: 80,
-                    objectFit: "contain",
-                    display: "block",
-                  }}
-                />
+              <Box sx={{ width: 38, height: 38, borderRadius: '10px', bgcolor: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', p: 0.5 }}>
+                <Box component="img" src={item.companyLogo || item.authorAvatarUrl} alt={item.authorOrOperator} sx={{ maxHeight: 28, maxWidth: 28, objectFit: 'contain', display: 'block' }} />
               </Box>
             ) : (
-              <Avatar
-                sx={{ width: 40, height: 40, bgcolor: `${careerColor}15`, color: careerColor, fontWeight: 900, borderRadius: "10px" }}
-              >
+              <Avatar sx={{ width: 38, height: 38, bgcolor: '#f1f5f9', color: careerColor, fontWeight: 800, borderRadius: '10px', fontSize: '0.95rem' }}>
                 {item.authorOrOperator.charAt(0)}
               </Avatar>
             )}
-            
-            <Chip
-              label={item.type?.toUpperCase()}
-              size="small"
+
+            <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
+              <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: careerColor }} />
+              <Typography sx={{ fontFamily: 'var(--font-ysabeau-infant)', fontWeight: 700, fontSize: '0.72rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: careerColor }}>
+                {item.type}
+              </Typography>
+            </Box>
+          </Box>
+
+          <Typography sx={{ fontFamily: 'var(--font-ysabeau-infant)', fontSize: '0.82rem', color: '#64748b', fontWeight: 600, mb: 0.5 }}>
+            {item.authorOrOperator}
+          </Typography>
+          <Typography
+            variant="h6"
+            sx={{
+              fontFamily: 'var(--font-dosis)',
+              fontWeight: 700,
+              color: '#0f172a',
+              lineHeight: 1.22,
+              fontSize: '1.22rem',
+              letterSpacing: '-0.015em',
+              mb: 1.75,
+              display: '-webkit-box',
+              WebkitLineClamp: 2,
+              WebkitBoxOrient: 'vertical',
+              overflow: 'hidden',
+            }}
+          >
+            {item.title}
+          </Typography>
+
+          <Typography sx={{ fontFamily: 'var(--font-ysabeau-infant)', fontSize: '0.84rem', fontWeight: 600, color: '#475569' }}>
+            {[item.locationOrSalary, item.metaInfo || 'Actively Hiring'].filter(Boolean).join(' · ')}
+          </Typography>
+        </Box>
+
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderTop: '1px solid #f1f5f9', pt: 2, mt: 2.5 }}>
+          <Typography sx={{ fontFamily: 'var(--font-ysabeau-infant)', fontWeight: 700, fontSize: '0.85rem', color: '#0f172a' }}>
+            View role
+          </Typography>
+          <ArrowForwardIcon sx={{ fontSize: 17, color: careerColor, transform: isHovered ? 'translateX(4px)' : 'none', transition: 'transform 0.25s ease' }} />
+        </Box>
+      </Card>
+    );
+  }
+
+  // ════════════════════════════════════════════════════════════════════════
+  // 1.5 PROTRUDING SOFT-COVER BOOK & PROJECT CARD (Books & Projects Lane)
+  // ════════════════════════════════════════════════════════════════════════
+  if (isMission) {
+    const isBook = String(item.type || '').toLowerCase() === 'book';
+    if (isBook) {
+      return (
+        <CompactProtrudingBookCard
+          item={item}
+          onNavigate={() => router.push(item.link || '/projects')}
+        />
+      );
+    }
+
+    return (
+      <Card
+        variant="outlined"
+        onClick={() => router.push(item.link || '/projects')}
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => setIsHovered(false)}
+        sx={{
+          position: 'relative',
+          height: '100%',
+          minHeight: 248,
+          bgcolor: '#FAFBF9',
+          border: '1px solid #E2E8F0',
+          borderRadius: '22px',
+          boxShadow: isHovered
+            ? '0 20px 40px -16px rgba(4, 55, 42, 0.16)'
+            : '0 6px 20px -10px rgba(15, 23, 42, 0.06)',
+          transform: isHovered ? 'translateY(-4px)' : 'none',
+          transition:
+            'transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.35s ease, border-color 0.25s ease',
+          cursor: 'pointer',
+          p: 2.75,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 2.5,
+          overflow: 'hidden',
+          '&:hover': { borderColor: '#CBD5E1' },
+        }}
+      >
+        <Box sx={{ width: 112, height: 158, borderRadius: '14px', overflow: 'hidden', flexShrink: 0, bgcolor: '#064E3B', boxShadow: '0 10px 22px -8px rgba(4, 55, 42, 0.28)' }}>
+          <CardMedia component="img" image={item.thumbnailUrl} alt={item.title} sx={{ width: '100%', height: '100%', objectFit: 'cover', transform: isHovered ? 'scale(1.05)' : 'none', transition: 'transform 0.4s ease' }} />
+        </Box>
+
+        <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', height: '100%' }}>
+          <Box>
+            <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, mb: 1 }}>
+              <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#1B5E20' }} />
+              <Typography
+                sx={{
+                  fontFamily: 'var(--font-ysabeau-infant)',
+                  fontWeight: 700,
+                  fontSize: '0.72rem',
+                  letterSpacing: '0.07em',
+                  textTransform: 'uppercase',
+                  color: '#064E3B',
+                }}
+              >
+                {item.type || 'Project'}
+              </Typography>
+            </Box>
+
+            <Typography
+              variant="h6"
               sx={{
-                bgcolor: `${careerColor}15`,
-                color: careerColor,
-                fontWeight: 900,
-                fontSize: '0.65rem',
-                height: 24,
-                borderRadius: '6px',
-                letterSpacing: '0.05em',
-                boxShadow: `inset 0 0 0 1px ${careerColor}30`,
+                fontFamily: 'var(--font-source-serif), Georgia, serif',
+                fontWeight: 500,
+                color: '#0F172A',
+                lineHeight: 1.24,
+                letterSpacing: '-0.015em',
+                fontSize: '1.16rem',
+                mb: 0.9,
+                display: '-webkit-box',
+                WebkitLineClamp: 3,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+              }}
+            >
+              {item.title}
+            </Typography>
+
+            <Typography
+              sx={{
+                fontFamily: 'var(--font-ysabeau-infant)',
+                fontSize: '0.82rem',
+                lineHeight: 1.45,
+                color: '#475569',
+                fontWeight: 600,
+                display: '-webkit-box',
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+              }}
+            >
+              {item.metaInfo || 'Open Chapter Ledger'}
+            </Typography>
+          </Box>
+
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              pt: 1.5,
+              mt: 1.75,
+              borderTop: '1px solid #E2E8F0',
+            }}
+          >
+            <Typography
+              sx={{
+                fontFamily: 'var(--font-ysabeau-infant)',
+                fontWeight: 700,
+                fontSize: '0.82rem',
+                color: '#064E3B',
+              }}
+            >
+              View project
+            </Typography>
+            <ArrowForwardIcon
+              sx={{
+                fontSize: 16,
+                color: '#064E3B',
+                transform: isHovered ? 'translateX(4px)' : 'none',
+                transition: 'transform 0.25s ease',
               }}
             />
           </Box>
-          
-          <Box sx={{ mb: 3, flex: 1 }}>
-            <Typography sx={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 700, mb: 0.5, letterSpacing: '0.02em' }}>
-              {item.authorOrOperator}
-            </Typography>
-            <Typography variant="h6" sx={{ fontWeight: 900, color: '#0f172a', lineHeight: 1.25, fontSize: { xs: '1.1rem', sm: '1.25rem' }, mb: 2, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-              {item.title}
-            </Typography>
-
-            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-               {item.locationOrSalary && (
-                 <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, bgcolor: '#ffffff', border: '1px solid #e2e8f0', px: 1.5, py: 0.5, borderRadius: '8px', color: '#475569', fontSize: '0.75rem', fontWeight: 700 }}>
-                   <LocationOnOutlinedIcon sx={{ fontSize: 14, color: careerColor }} /> {item.locationOrSalary}
-                 </Box>
-               )}
-               <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, bgcolor: '#ffffff', border: '1px solid #e2e8f0', px: 1.5, py: 0.5, borderRadius: '8px', color: '#475569', fontSize: '0.75rem', fontWeight: 700 }}>
-                 <AccessTimeOutlinedIcon sx={{ fontSize: 14, color: careerColor }} /> {item.metaInfo || 'Actively Hiring'}
-               </Box>
-            </Box>
-          </Box>
-        </Box>
-
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderTop: '1px dashed #cbd5e1', pt: 2.5, mt: 'auto' }}>
-          <Typography sx={{ fontWeight: 800, fontSize: '0.85rem', color: careerColor }}>
-            View Details
-          </Typography>
-          <Box sx={{ width: 32, height: 32, borderRadius: '50%', bgcolor: `${careerColor}15`, display: 'flex', alignItems: 'center', justifyContent: 'center', color: careerColor, transition: 'all 0.3s', '.MuiCard-root:hover &': { bgcolor: careerColor, color: '#fff', transform: 'translateX(4px)' } }}>
-            <ArrowForwardIcon sx={{ fontSize: 16 }} />
-          </Box>
         </Box>
       </Card>
     );
   }
 
   // ════════════════════════════════════════════════════════════════════════
-  // 1.5 MISSIONS DOSSIER
-  // ════════════════════════════════════════════════════════════════════════
-  if (isMission) {
-    return (
-      <Card
-        variant="outlined"
-        onClick={() => router.push(item.link || '#')}
-        onMouseEnter={() => setIsHovered(true)}
-        onMouseLeave={() => setIsHovered(false)}
-        sx={{
-          height: '100%',
-          bgcolor: '#0f172a',
-          border: '1px solid #334155',
-          borderRadius: cardBorderRadius,
-          boxShadow: isHovered ? `0 20px 45px -6px rgba(236, 72, 153, 0.25)` : '0 6px 24px -4px rgba(0,0,0,0.5)',
-          transform: isHovered ? 'translateY(-4px)' : 'none',
-          transition: 'all 0.35s cubic-bezier(0.4, 0, 0.2, 1)',
-          cursor: 'pointer',
-          p: 0,
-          display: 'flex',
-          flexDirection: 'column',
-          position: 'relative',
-          overflow: 'hidden',
-          mt: 1.5,
-        }}
-      >
-        <Box sx={{ position: 'relative', height: 160, overflow: 'hidden' }}>
-          <CardMedia
-            component="img"
-            image={item.thumbnailUrl}
-            alt={item.title}
-            sx={{ width: '100%', height: '100%', objectFit: 'cover', transform: isHovered ? 'scale(1.05)' : 'none', transition: 'transform 0.4s ease' }}
-          />
-          <Box sx={{ position: 'absolute', inset: 0, background: 'linear-gradient(to top, #0f172a, transparent)' }} />
-          <Chip
-            label={item.metaInfo?.toUpperCase() || 'MISSION'}
-            size="small"
-            sx={{ position: 'absolute', top: 16, right: 16, bgcolor: 'rgba(236, 72, 153, 0.9)', color: '#fff', fontWeight: 900, fontSize: '0.65rem', borderRadius: '8px' }}
-          />
-        </Box>
-        <Box sx={{ p: { xs: 2.5, sm: 3 }, flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-          <Box>
-            <Typography variant="h6" sx={{ fontWeight: 900, color: '#fff', lineHeight: 1.25, fontSize: { xs: '1.05rem', sm: '1.15rem' }, mb: 1, letterSpacing: '-0.01em' }}>
-              {item.title}
-            </Typography>
-            <Typography sx={{ fontSize: '0.8rem', color: '#94a3b8', fontWeight: 600, mb: 3 }}>
-              Led by: <Box component="span" sx={{ color: '#ec4899' }}>{item.authorOrOperator}</Box>
-            </Typography>
-          </Box>
-          <Box>
-            <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
-              <Typography sx={{ fontSize: '0.75rem', fontWeight: 700, color: '#e2e8f0' }}>Progress</Typography>
-              <Typography sx={{ fontSize: '0.75rem', fontWeight: 900, color: '#ec4899' }}>{item.progress || 0}%</Typography>
-            </Box>
-            <Box sx={{ width: '100%', height: 6, bgcolor: '#334155', borderRadius: 3, overflow: 'hidden' }}>
-              <Box sx={{ width: `${item.progress || 0}%`, height: '100%', bgcolor: '#ec4899', borderRadius: 3 }} />
-            </Box>
-          </Box>
-        </Box>
-      </Card>
-    );
-  }
-
-  // ════════════════════════════════════════════════════════════════════════
-  // 2. LIVE SUMMIT / BROADCAST EXPERIENCE CARD (Livestreams)
+  // 2. STUDIO BROADCAST MONITOR CARD (Livestreams & Videos Lane)
   // ════════════════════════════════════════════════════════════════════════
   if (isLivestream) {
-    const getLiveBadgeProps = () => {
-      if (liveStatus === 'live') {
-        return { 
-          label: 'LIVE', 
-          color: '#ef4444', 
-          pulse: true, 
-          iconNode: <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#ef4444', mr: 0.75, animation: `${pulseAnimation} 1.5s infinite` }} /> 
-        };
-      }
-      if (liveStatus === 'upcoming') {
-        return { 
-          label: 'UPCOMING', 
-          color: '#ffffff', 
-          pulse: false, 
-          iconNode: <Box sx={{ display: 'flex', gap: 0.3, mr: 0.75, alignItems: 'center' }}>
-            {[0, 1, 2].map((i) => (
-              <Box key={i} sx={{ width: 3, height: 3, borderRadius: '50%', bgcolor: '#fff', animation: `${pulseAnimation} 1.5s infinite`, animationDelay: `${i * 0.2}s` }} />
-            ))}
-          </Box>
-        };
-      }
-      return { 
-        label: 'WATCH', 
-        color: '#ffffff', 
-        pulse: false, 
-        iconNode: <PlayArrowIcon sx={{ fontSize: '1rem', mr: 0.25, color: '#fff' }} /> 
-      };
-    };
-    const badgeProps = getLiveBadgeProps();
+    const isLiveNow = liveStatus === 'live';
+    const isUpcoming = liveStatus === 'upcoming';
+    const accentDot = isLiveNow ? '#EF4444' : isUpcoming ? '#F59E0B' : '#38BDF8';
+    const statusLabel = isLiveNow ? 'ON AIR' : isUpcoming ? 'UPCOMING' : 'WATCH';
+    const cleanSchedule = String(item.metaInfo || 'Broadcast Session')
+      .replace(/^UPCOMING\s*[•·-]\s*/i, '')
+      .trim();
 
     return (
       <Card
@@ -405,47 +701,34 @@ export const EcosystemCard: React.FC<EcosystemCardProps> = ({
         onMouseLeave={() => setIsHovered(false)}
         sx={{
           height: '100%',
-          minHeight: { xs: 360, sm: 420 },
-          bgcolor: '#000000',
-          border: badgeProps?.pulse ? '1px solid rgba(239,68,68,0.6)' : '1px solid #1e293b',
-          borderRadius: cardBorderRadius,
-          boxShadow: badgeProps?.pulse 
-            ? (isHovered ? '0 0 50px rgba(239,68,68,0.6)' : '0 0 30px rgba(239,68,68,0.3)')
-            : (isHovered ? '0 20px 45px -6px rgba(0,0,0,0.6)' : '0 6px 24px -4px rgba(0,0,0,0.4)'),
+          bgcolor: '#0D1017',
+          border: '1px solid rgba(255, 255, 255, 0.1)',
+          borderRadius: '24px',
+          boxShadow: isHovered
+            ? '0 24px 48px -14px rgba(9, 13, 22, 0.44)'
+            : '0 10px 26px -10px rgba(9, 13, 22, 0.24)',
           transform: isHovered ? 'translateY(-4px)' : 'none',
-          transition: 'all 0.4s cubic-bezier(0.4, 0, 0.2, 1)',
+          transition: 'transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.35s ease, border-color 0.25s ease',
           cursor: 'pointer',
-          position: 'relative',
           overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column',
-          p: 0,
+          p: 1.5,
+          '&:hover': { borderColor: 'rgba(255, 255, 255, 0.2)' },
         }}
       >
-        {/* MINIMALIST TOP-LEFT TAG OVERLAY */}
-        {badgeProps && (
-          <Box
-            sx={{
-              position: 'absolute',
-              top: 16,
-              left: 16,
-              zIndex: 25,
-              display: 'flex',
-              alignItems: 'center',
-              bgcolor: 'rgba(0,0,0,0.5)',
-              px: 1.5, py: 0.5, borderRadius: '8px',
-              backdropFilter: 'blur(8px)',
-            }}
-          >
-            {badgeProps.iconNode}
-            <Typography sx={{ color: badgeProps.color, fontWeight: 900, fontSize: '0.7rem', letterSpacing: '0.08em' }}>
-              {badgeProps.label}
-            </Typography>
-          </Box>
-        )}
-
-        {/* Split Layout: Image 16:9 Top, Content Bottom */}
-        <Box sx={{ position: 'relative', height: 'auto', aspectRatio: '16/9', overflow: 'hidden', flexShrink: 0 }}>
+        {/* Framed Studio Monitor Screen (inset 16:9 screen so it looks like a real display) */}
+        <Box
+          sx={{
+            position: 'relative',
+            aspectRatio: '16/9',
+            borderRadius: '16px',
+            overflow: 'hidden',
+            flexShrink: 0,
+            bgcolor: '#05070B',
+            border: '1px solid rgba(255, 255, 255, 0.08)',
+          }}
+        >
           <CardMedia
             component="img"
             image={item.thumbnailUrl || 'https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&fit=crop&q=80&w=800'}
@@ -454,67 +737,133 @@ export const EcosystemCard: React.FC<EcosystemCardProps> = ({
               width: '100%',
               height: '100%',
               objectFit: 'cover',
-              transform: isHovered ? 'scale(1.08)' : 'scale(1.02)',
-              transition: 'transform 0.6s cubic-bezier(0.4, 0, 0.2, 1)',
+              transform: isHovered ? 'scale(1.04)' : 'scale(1)',
+              transition: 'transform 0.65s cubic-bezier(0.22, 1, 0.36, 1)',
             }}
           />
-        </Box>
-
-        {/* Content Container */}
-        <Box sx={{ flexGrow: 1, display: 'flex', flexDirection: 'column', p: 2.5, bgcolor: '#0f172a', zIndex: 2 }}>
-          {/* Button Floating Between Image and Text Area */}
-          <Button
-            fullWidth
-            variant="contained"
+          <Box
             sx={{
-              mt: '-44px',
-              mb: 2,
-              position: 'relative',
-              zIndex: 10,
-              backdropFilter: 'blur(8px)',
-              bgcolor: badgeProps?.pulse ? '#dc2626' : 'rgba(255,255,255,0.15)',
-              color: '#ffffff',
-              fontWeight: 800,
-              py: 1.2,
-              borderRadius: '10px',
-              fontSize: '0.9rem',
-              textTransform: 'none',
-              boxShadow: badgeProps?.pulse ? '0 4px 16px rgba(220,38,38,0.4)' : '0 4px 12px rgba(0,0,0,0.5)',
-              '&:hover': { bgcolor: badgeProps?.pulse ? '#b91c1c' : 'rgba(255,255,255,0.25)' },
+              position: 'absolute',
+              inset: 0,
+              background: 'linear-gradient(180deg, rgba(9,13,22,0.52) 0%, rgba(9,13,22,0.06) 45%, rgba(9,13,22,0.72) 100%)',
+            }}
+          />
+
+          {/* Top Bar: Quiet ON AIR / UPCOMING + Tabular Time */}
+          <Box
+            sx={{
+              position: 'absolute',
+              top: 12,
+              left: 12,
+              right: 12,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 1,
+              zIndex: 2,
             }}
           >
-            {liveStatus === 'live' ? 'Join Livestream Now' : liveStatus === 'upcoming' ? 'Set Reminder' : 'Watch Replay'}
-          </Button>
-
-          {/* Bottom Area: Title, Presenter */}
-          <Box sx={{ mt: 'auto' }}>
-            <Typography
-              variant="h6"
+            <Box
               sx={{
-                fontWeight: 900,
-                color: '#ffffff',
-                lineHeight: 1.25,
-                fontSize: { xs: '1.05rem', sm: '1.15rem' },
-                mb: 1.5,
-                display: '-webkit-box',
-                WebkitLineClamp: 2,
-                WebkitBoxOrient: 'vertical',
-                overflow: 'hidden',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 0.75,
+                px: 1.25,
+                py: 0.45,
+                borderRadius: '999px',
+                bgcolor: 'rgba(9, 13, 22, 0.72)',
+                border: '1px solid rgba(255, 255, 255, 0.14)',
               }}
             >
-              {item.title}
-            </Typography>
+              <Box
+                sx={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: '50%',
+                  bgcolor: accentDot,
+                  ...(isLiveNow ? { animation: `${pulseAnimation} 1.6s infinite` } : {}),
+                }}
+              />
+              <Typography sx={{ fontFamily: 'var(--font-ysabeau-infant)', fontWeight: 800, fontSize: '0.68rem', letterSpacing: '0.09em', color: '#F8FAFC' }}>
+                {statusLabel}
+              </Typography>
+            </Box>
 
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-              <Avatar src={item.authorAvatarUrl} sx={{ width: 32, height: 32, border: '2px solid rgba(255,255,255,0.1)' }} />
-              <Box>
-                <Typography sx={{ fontWeight: 800, fontSize: '0.8rem', color: '#e2e8f0', lineHeight: 1.1 }}>
-                  {item.authorOrOperator}
-                </Typography>
-                <Typography sx={{ fontSize: '0.7rem', color: '#94a3b8', fontWeight: 600 }}>
-                  {item.metaInfo || 'Wed • 7:00 PM WAT'}
+            {cleanSchedule && (
+              <Box
+                sx={{
+                  px: 1.2,
+                  py: 0.4,
+                  borderRadius: '999px',
+                  bgcolor: 'rgba(9, 13, 22, 0.72)',
+                  border: '1px solid rgba(255, 255, 255, 0.12)',
+                }}
+              >
+                <Typography sx={{ fontFamily: 'var(--font-ysabeau-infant)', fontWeight: 700, fontSize: '0.7rem', color: '#E2E8F0', fontVariantNumeric: 'tabular-nums' }}>
+                  {cleanSchedule}
                 </Typography>
               </Box>
+            )}
+          </Box>
+
+          {/* Clean Corner Studio Play Button (never blocks subject's face in center) */}
+          <Box
+            sx={{
+              position: 'absolute',
+              bottom: 12,
+              right: 12,
+              width: 40,
+              height: 40,
+              borderRadius: '50%',
+              bgcolor: isHovered ? '#FFFFFF' : 'rgba(255, 255, 255, 0.92)',
+              color: '#0D1017',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              boxShadow: '0 8px 20px rgba(0, 0, 0, 0.42)',
+              transform: isHovered ? 'scale(1.08)' : 'scale(1)',
+              transition: 'transform 0.25s cubic-bezier(0.22, 1, 0.36, 1)',
+              zIndex: 2,
+            }}
+          >
+            <PlayArrowIcon sx={{ fontSize: 22, ml: 0.2 }} />
+          </Box>
+        </Box>
+
+        {/* Studio Lower Info Panel */}
+        <Box sx={{ flexGrow: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', px: 1.5, pt: 2, pb: 1.25 }}>
+          <Typography
+            variant="h6"
+            sx={{
+              fontFamily: 'var(--font-dosis)',
+              fontWeight: 700,
+              color: '#F8FAFC',
+              lineHeight: 1.22,
+              fontSize: '1.16rem',
+              letterSpacing: '-0.015em',
+              mb: 2,
+              display: '-webkit-box',
+              WebkitLineClamp: 2,
+              WebkitBoxOrient: 'vertical',
+              overflow: 'hidden',
+            }}
+          >
+            {item.title}
+          </Typography>
+
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pt: 1.5, borderTop: '1px solid rgba(255, 255, 255, 0.08)' }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.1, minWidth: 0 }}>
+              <Avatar src={item.authorAvatarUrl} sx={{ width: 26, height: 26, border: '1px solid rgba(255, 255, 255, 0.2)' }} />
+              <Typography sx={{ fontFamily: 'var(--font-ysabeau-infant)', fontWeight: 700, fontSize: '0.82rem', color: '#CBD5E1', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {item.authorOrOperator}
+              </Typography>
+            </Box>
+
+            <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, color: isHovered ? '#FFFFFF' : '#94A3B8', transition: 'color 0.2s ease', flexShrink: 0 }}>
+              <Typography sx={{ fontFamily: 'var(--font-ysabeau-infant)', fontWeight: 700, fontSize: '0.78rem' }}>
+                {isLiveNow ? 'Join live' : isUpcoming ? 'Details' : 'Watch'}
+              </Typography>
+              <ArrowForwardIcon sx={{ fontSize: 15, transform: isHovered ? 'translateX(3px)' : 'none', transition: 'transform 0.25s ease' }} />
             </Box>
           </Box>
         </Box>
@@ -633,10 +982,10 @@ export const EcosystemCard: React.FC<EcosystemCardProps> = ({
       <Box
         sx={{
           position: 'relative',
-          width: variant === 'compact' ? '96%' : '92%',
+          width: '92%',
           mx: 'auto',
-          mt: variant === 'compact' ? 0.5 : 1,
-          pt: variant === 'compact' ? '45%' : '52%',
+          mt: 1,
+          pt: '52%',
           bgcolor: '#0f172a',
           borderRadius: '24px 24px 0 0',
           overflow: 'hidden',
@@ -691,7 +1040,7 @@ export const EcosystemCard: React.FC<EcosystemCardProps> = ({
               lineHeight: 1.3,
               fontSize: { xs: '1rem', sm: '1.1rem' },
               letterSpacing: '-0.01em',
-              mb: 1.8,
+              mb: 1.25,
               display: '-webkit-box',
               WebkitLineClamp: 2,
               WebkitBoxOrient: 'vertical',
@@ -701,7 +1050,16 @@ export const EcosystemCard: React.FC<EcosystemCardProps> = ({
             {item.title}
           </Typography>
 
-          {renderTickerTape()}
+          {/* Clean Reading Time & Date (replaces ticker tape) */}
+          <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, mb: 1.75, color: '#64748b' }}>
+            <AccessTimeOutlinedIcon sx={{ fontSize: 15, color: '#64748b' }} />
+            <Typography sx={{ fontFamily: 'var(--font-ysabeau-infant)', fontWeight: 700, fontSize: '0.8rem', color: '#475569', fontVariantNumeric: 'tabular-nums' }}>
+              {item.metaInfo || '5 min read'}
+              {(item as any).dateAdded
+                ? ` · ${new Date((item as any).dateAdded).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`
+                : ''}
+            </Typography>
+          </Box>
         </Box>
 
         {/* FOOTER: Smaller & Ultra-Premium Author Name & Organization Section */}

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useState, useEffect, useCallback } from 'react';
+import React, { useRef, useState, useCallback } from 'react';
 import { Box, Typography, Container, IconButton, Skeleton } from '@mui/material';
 import ArrowBackIosNewIcon from '@mui/icons-material/ArrowBackIosNew';
 import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos';
@@ -21,49 +21,93 @@ export default function Swimlane({ lane }: { lane: any }) {
 
   const itemsToDisplay: EcosystemItem[] = lane.items && lane.items.length > 0 ? lane.items : [];
 
-  // Event-driven sequencing: no timer, each card drives the next
+  // Event-driven sequencing for card tickers without hijacking user scroll
   const advanceToNextCard = useCallback(() => {
     setActiveTickerIndex((prev) => (prev + 1) % Math.max(1, itemsToDisplay.length));
   }, [itemsToDisplay.length]);
 
-  // Smoothly scroll the newly active card to center
-  useEffect(() => {
-    if (!scrollRef.current) return;
-    const container = scrollRef.current;
-    const child = container.children[activeTickerIndex] as HTMLElement | undefined;
-    if (!child) return;
+  const viewAllHref =
+    lane.id === 'lane-missions'
+      ? '/projects'
+      : lane.id === 'lane-jobs'
+        ? '/careers'
+        : lane.id === 'lane-articles'
+          ? '/learn?type=article'
+          : lane.id === 'lane-livestreams'
+            ? '/learn?type=livestream'
+            : '/learn';
 
-    const scrollTarget = child.offsetLeft - (container.clientWidth / 2) + (child.clientWidth / 2);
-    container.scrollTo({
-      left: Math.max(0, scrollTarget),
-      behavior: 'smooth',
-    });
-  }, [activeTickerIndex]);
+  const cardWidthSx =
+    lane.id === 'lane-livestreams'
+      ? { xs: 310, md: 400 }
+      : lane.id === 'lane-missions'
+        ? { xs: 330, md: 470 }
+        : { xs: 280, md: 350 };
 
   return (
-    <Box id={lane.id} sx={{ mb: { xs: 2, md: 3 }, scrollMarginTop: '120px' }}>
+    <Box id={lane.id} sx={{ mb: { xs: 2.5, md: 4 }, scrollMarginTop: '120px' }}>
       <Container maxWidth="xl" sx={{ px: { xs: 2, md: 6 } }}>
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: { xs: 1.5, md: 2 }, position: 'relative', zIndex: 2 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 1, md: 2 } }}>
-            <Box sx={{ width: { xs: 8, md: 12 }, height: { xs: 8, md: 12 }, borderRadius: '50%', bgcolor: lane.color }} />
-            <Link href={`/categories/${lane.id.replace('lane-', '')}`} style={{ textDecoration: 'none' }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 1, md: 1.75 } }}>
+            <Box sx={{ width: { xs: 8, md: 10 }, height: { xs: 8, md: 10 }, borderRadius: '50%', bgcolor: lane.color }} />
+            <Link href={viewAllHref} style={{ textDecoration: 'none' }}>
               <Typography 
                 variant="h4" 
-                sx={{ fontWeight: 900, color: '#0f172a', fontSize: { xs: '1.05rem', md: '1.6rem' }, cursor: 'pointer', '&:hover': { opacity: 0.8 } }}
+                sx={{ fontFamily: 'var(--font-dosis)', fontWeight: 800, color: '#0f172a', fontSize: { xs: '1.15rem', md: '1.6rem' }, letterSpacing: '-0.02em', cursor: 'pointer', '&:hover': { opacity: 0.78 } }}
               >
                 {lane.title}
               </Typography>
             </Link>
-            {lane.newCount > 0 && (
-              <Box sx={{ bgcolor: `${lane.color}15`, color: lane.color, px: { xs: 1, md: 1.5 }, py: { xs: 0.25, md: 0.5 }, borderRadius: '8px', fontSize: { xs: '0.65rem', md: '0.85rem' }, fontWeight: 800, display: { xs: 'none', sm: 'block' } }}>
-                {lane.newCount} Total
-              </Box>
+            {lane.totalCount > 0 && (
+              <Typography sx={{ fontFamily: 'var(--font-ysabeau-infant)', fontSize: '0.82rem', fontWeight: 700, color: '#64748b', display: { xs: 'none', sm: 'inline' }, fontVariantNumeric: 'tabular-nums' }}>
+                {lane.totalCount}
+              </Typography>
             )}
+          </Box>
+
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <Link href={viewAllHref} style={{ textDecoration: 'none' }}>
+              <Typography sx={{ fontFamily: 'var(--font-ysabeau-infant)', fontWeight: 700, fontSize: '0.85rem', color: '#475569', mr: 1, '&:hover': { color: '#0f172a' } }}>
+                See all
+              </Typography>
+            </Link>
+            <IconButton
+              aria-label={`Scroll ${lane.title} left`}
+              onClick={scrollLeft}
+              size="small"
+              sx={{
+                display: { xs: 'none', sm: 'inline-flex' },
+                width: 34,
+                height: 34,
+                bgcolor: '#ffffff',
+                border: '1px solid #e2e8f0',
+                color: '#334155',
+                '&:hover': { bgcolor: '#f8fafc', color: '#0f172a' },
+              }}
+            >
+              <ArrowBackIosNewIcon sx={{ fontSize: '0.8rem' }} />
+            </IconButton>
+            <IconButton
+              aria-label={`Scroll ${lane.title} right`}
+              onClick={scrollRight}
+              size="small"
+              sx={{
+                display: { xs: 'none', sm: 'inline-flex' },
+                width: 34,
+                height: 34,
+                bgcolor: '#ffffff',
+                border: '1px solid #e2e8f0',
+                color: '#334155',
+                '&:hover': { bgcolor: '#f8fafc', color: '#0f172a' },
+              }}
+            >
+              <ArrowForwardIosIcon sx={{ fontSize: '0.8rem' }} />
+            </IconButton>
           </Box>
         </Box>
         
         {/* Scroll container */}
-        <Box sx={{ position: 'relative', width: '100%', mr: 'calc(-50vw + 50%)', py: 4, my: -4 }}>
+        <Box sx={{ position: 'relative', width: '100%', mr: 'calc(-50vw + 50%)', py: 3, my: -3 }}>
           <Box 
             ref={scrollRef}
             sx={{ 
@@ -71,7 +115,7 @@ export default function Swimlane({ lane }: { lane: any }) {
               gap: 3, 
               overflowX: 'auto', 
               pt: 2,
-              pb: 6,
+              pb: 5,
               px: 4,
               mx: -4,
               scrollBehavior: 'smooth',
@@ -80,7 +124,7 @@ export default function Swimlane({ lane }: { lane: any }) {
           >
             {itemsToDisplay.length > 0 ? (
               itemsToDisplay.map((item, idx) => (
-                <Box key={item.id} sx={{ width: lane.id === 'lane-livestreams' ? { xs: 320, md: 480 } : lane.id === 'lane-top-stories' ? { xs: 260, md: 300 } : { xs: 280, md: 360 }, flexShrink: 0, pt: 1 }}>
+                <Box key={item.id} sx={{ width: cardWidthSx, flexShrink: 0, pt: 1 }}>
                   <EcosystemCard 
                     item={item} 
                     themeColor={lane.color} 
@@ -95,7 +139,7 @@ export default function Swimlane({ lane }: { lane: any }) {
               ))
             ) : (
               Array.from({ length: 4 }).map((_, idx) => (
-                <Box key={`skel-${idx}`} sx={{ width: lane.id === 'lane-livestreams' ? { xs: 320, md: 480 } : lane.id === 'lane-top-stories' ? { xs: 260, md: 300 } : { xs: 280, md: 360 }, flexShrink: 0, pt: 1 }}>
+                <Box key={`skel-${idx}`} sx={{ width: cardWidthSx, flexShrink: 0, pt: 1 }}>
                   <Skeleton variant="rectangular" width="100%" height={240} sx={{ borderRadius: '24px', bgcolor: 'rgba(0,0,0,0.03)' }} />
                 </Box>
               ))
@@ -104,31 +148,30 @@ export default function Swimlane({ lane }: { lane: any }) {
             {/* VIEW ALL CARD */}
             <Box 
               component={Link}
-              href={`/categories/${lane.id.replace('lane-', '')}`}
+              href={viewAllHref}
               sx={{ 
-                minWidth: { xs: '160px', sm: '220px' }, 
+                minWidth: { xs: '160px', sm: '200px' }, 
+                mt: lane.id === 'lane-missions' ? '64px' : 0,
                 scrollSnapAlign: 'start',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
                 justifyContent: 'center',
                 bgcolor: '#f8fafc',
-                borderRadius: { xs: 2, sm: 4 },
-                border: '2px dashed #e2e8f0',
+                borderRadius: '20px',
+                border: '1px solid #e2e8f0',
                 textDecoration: 'none',
-                color: lane.color,
-                transition: 'all 0.3s ease',
+                color: '#334155',
+                transition: 'all 0.25s ease',
                 '&:hover': {
-                  bgcolor: lane.color,
+                  bgcolor: '#0f172a',
                   color: '#ffffff',
-                  borderStyle: 'solid',
-                  borderColor: lane.color,
-                  boxShadow: `0 20px 40px -10px ${lane.color}80`
+                  borderColor: '#0f172a',
                 }
               }}
             >
-              <ArrowForwardIosIcon sx={{ fontSize: '2rem', mb: 2 }} />
-              <Typography sx={{ fontWeight: 800, fontSize: { xs: '0.85rem', sm: '1rem' } }}>
+              <ArrowForwardIosIcon sx={{ fontSize: '1.4rem', mb: 1.5 }} />
+              <Typography sx={{ fontFamily: 'var(--font-ysabeau-infant)', fontWeight: 800, fontSize: '0.92rem' }}>
                 View All {lane.totalCount ? `(${lane.totalCount})` : ''}
               </Typography>
             </Box>

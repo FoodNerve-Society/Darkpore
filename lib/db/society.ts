@@ -157,6 +157,7 @@ export interface SupportCampaign {
   totalPledges: number;
   nervePointsReward: number;
   deadline: string;
+  launchDate?: string | null;
   imageUrl: string;
   organizer: string;
   status: CampaignStatus;
@@ -482,6 +483,7 @@ export async function getCampaigns(options?: {
       totalPledges,
       nervePointsReward: 0,
       deadline: r.deadline.toISOString(),
+      launchDate: r.launchDate ? r.launchDate.toISOString() : null,
       imageUrl: r.imageUrl || '',
       organizer: r.organizer?.name || 'FoodNerve Desk',
       status: normalizeCampaignStatus(r.status),

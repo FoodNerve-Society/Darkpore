@@ -56,7 +56,7 @@ export default async function CareersPage() {
             {/* Hero Section */}
             <Box sx={{ 
                 pt: { xs: 13, md: 16 }, 
-                pb: { xs: 7, md: 9 }, 
+                pb: { xs: 4, md: 5 }, 
                 position: 'relative',
                 zIndex: 2
             }}>
@@ -118,32 +118,31 @@ export default async function CareersPage() {
                                 letterSpacing: '-0.015em',
                             }}
                         >
-                            Get Paid to Write — Student &amp; Staff Writers
+                            Get Paid to Write (Student &amp; Staff Writers)
                         </Typography>
                         <Typography sx={{ color: '#6b7280', fontSize: '0.88rem', mt: 0.25 }}>
                             ₦25,000/week (paid weekly) · On-site in Ikorodu (5 days/week, flexible) · Rent-free flat, Starlink &amp; 24/7 solar
                         </Typography>
                     </Box>
 
-                    <Button
-                        component={Link}
-                        href="/writers"
-                        endIcon={<ArrowForwardIcon />}
-                        sx={{
-                            flexShrink: 0,
-                            minHeight: 42,
-                            px: 2.5,
-                            borderRadius: '10px',
-                            bgcolor: '#1B5E20',
-                            color: '#ffffff',
-                            fontWeight: 600,
-                            fontSize: '0.88rem',
-                            textTransform: 'none',
-                            '&:hover': { bgcolor: '#144818' },
-                        }}
-                    >
-                        Apply
-                    </Button>
+                    <Link href="/writers" style={{ textDecoration: 'none', flexShrink: 0 }}>
+                        <Button
+                            endIcon={<ArrowForwardIcon />}
+                            sx={{
+                                minHeight: 42,
+                                px: 2.5,
+                                borderRadius: '10px',
+                                bgcolor: '#1B5E20',
+                                color: '#ffffff',
+                                fontWeight: 600,
+                                fontSize: '0.88rem',
+                                textTransform: 'none',
+                                '&:hover': { bgcolor: '#144818' },
+                            }}
+                        >
+                            Apply
+                        </Button>
+                    </Link>
                 </Box>
             </Container>
 

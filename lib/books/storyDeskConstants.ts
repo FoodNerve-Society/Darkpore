@@ -91,6 +91,75 @@ export interface PublicBookStoryRollup {
   byChapter: PublicChapterStoryStats[];
 }
 
+export interface PublicBookCharacterCard {
+  id: string;
+  chapterNumber: number;
+  slotKind: StorySlotKind;
+  slotIndex: number;
+  isPublicOnBook: boolean;
+  isVerified: boolean;
+  status: StorySlotStatus;
+  displayName: string;
+  roleOrHeadline: string;
+  region: string;
+  publicPhotoUrl: string | null;
+  verifiedFactsCount: number;
+}
+
+export interface PublicBookCharacterDetail {
+  id: string;
+  campaignId: string;
+  bookSlug: string;
+  bookTitle: string;
+  chapterNumber: number;
+  chapterTitle: string;
+  chapterQuestion: string;
+  slotKind: StorySlotKind;
+  isVerified: boolean;
+  displayName: string;
+  roleOrHeadline: string;
+  continent: ContinentOption | '';
+  country: string;
+  publicPhotoUrl: string | null;
+  publicResearchSummary: string;
+  verifiedFacts: Array<{
+    id: string;
+    dateOrYear: string;
+    statement: string;
+    sourceTitle: string;
+    sourceUrl: string;
+  }>;
+  researcherCredit: {
+    name: string;
+    username: string | null;
+    avatarUrl: string | null;
+    profileHref: string | null;
+  } | null;
+  hasGuestSelfUpdateFlow: boolean;
+  updatedAt: string;
+}
+
+export interface WorkerBookCharacterDraft {
+  id: string;
+  campaignId: string;
+  chapterNumber: number;
+  slotKind: StorySlotKind;
+  slotIndex: number;
+  subjectFullName: string;
+  subjectRoleOrHeadline: string;
+  continent: ContinentOption | '';
+  country: string;
+  publicPhotoUrl: string | null;
+  publicResearchSummary: string;
+  publicFacts: PublicFactItem[];
+  factChecks: Record<string, FactCheckEntry>;
+  consentTier: GuestConsentTier | '';
+  isPublicOnBook: boolean;
+  status: StorySlotStatus;
+  lastEditedByName: string | null;
+  updatedAt: string;
+}
+
 export interface RedactedStorySlotCard {
   id: string;
   campaignId: string;
@@ -399,6 +468,113 @@ export function isInterviewRecordedStatus(status: string): boolean {
 
 export function getSlotKindLabel(slotKind: StorySlotKind): string {
   return slotKind === 'countercase' ? 'Countercase' : 'Human Story';
+}
+
+const VALID_STORY_STATUS_SET = new Set<StorySlotStatus>([
+  'empty',
+  'claim_pending',
+  'mapping',
+  'ready_for_outreach',
+  'changes_requested',
+  'guest_invited',
+  'guest_responded',
+  'locked',
+]);
+
+export function buildPublicBookCharacterCard(row: {
+  id: string;
+  chapterNumber: number;
+  slotKind: string;
+  slotIndex: number;
+  isPublicOnBook: boolean;
+  status: string;
+  subjectFullName: string;
+  subjectRoleOrHeadline: string;
+  continent: string;
+  country: string;
+  publicPhotoUrl: string | null;
+  publicFactsJson: string;
+  factChecksJson: string;
+  consentTier: string;
+}): PublicBookCharacterCard {
+  const slotKind: StorySlotKind =
+    row.slotKind === 'countercase' ? 'countercase' : 'human_story';
+  const status: StorySlotStatus = VALID_STORY_STATUS_SET.has(
+    row.status as StorySlotStatus,
+  )
+    ? (row.status as StorySlotStatus)
+    : 'empty';
+  const cleanContinent = VALID_CONTINENT_SET.has((row.continent || '').trim())
+    ? (row.continent || '').trim()
+    : '';
+
+  if (!row.isPublicOnBook) {
+    return {
+      id: row.id,
+      chapterNumber: row.chapterNumber,
+      slotKind,
+      slotIndex: row.slotIndex,
+      isPublicOnBook: false,
+      isVerified: false,
+      status,
+      displayName: '',
+      roleOrHeadline: '',
+      region: cleanContinent,
+      publicPhotoUrl: null,
+      verifiedFactsCount: 0,
+    };
+  }
+
+  let parsedFacts: Array<{ id?: unknown }> = [];
+  let parsedChecks: Record<string, { verdict?: unknown }> = {};
+  try {
+    const f = JSON.parse(row.publicFactsJson || '[]');
+    if (Array.isArray(f)) parsedFacts = f;
+  } catch {
+    parsedFacts = [];
+  }
+  try {
+    const c = JSON.parse(row.factChecksJson || '{}');
+    if (c && typeof c === 'object' && !Array.isArray(c)) {
+      parsedChecks = c as Record<string, { verdict?: unknown }>;
+    }
+  } catch {
+    parsedChecks = {};
+  }
+
+  let verifiedFactsCount = 0;
+  for (const fact of parsedFacts) {
+    const id = typeof fact?.id === 'string' ? fact.id.trim() : '';
+    if (id && parsedChecks[id]?.verdict === 'accurate') {
+      verifiedFactsCount += 1;
+    }
+  }
+
+  const isPseudonym = row.consentTier === 'pseudonym';
+  const displayName = isPseudonym
+    ? 'Protected Subject (Pseudonym)'
+    : (row.subjectFullName || '').trim();
+  const roleOrHeadline = (row.subjectRoleOrHeadline || '').trim();
+  const region = isPseudonym
+    ? cleanContinent
+    : [(row.country || '').trim(), cleanContinent].filter(Boolean).join(', ');
+  const publicPhotoUrl = isPseudonym ? null : row.publicPhotoUrl || null;
+  const isVerified = status === 'locked' || verifiedFactsCount > 0;
+
+  return {
+    id: row.id,
+    chapterNumber: row.chapterNumber,
+    slotKind,
+    slotIndex: row.slotIndex,
+    isPublicOnBook: true,
+    isVerified,
+    status,
+    displayName,
+    roleOrHeadline,
+    region,
+    publicPhotoUrl,
+    verifiedFactsCount,
+  };
 }
 
 export function computePublicBookStoryRollup(

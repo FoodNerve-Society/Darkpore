@@ -6,11 +6,14 @@ import { revalidatePath } from 'next/cache';
 import { Resend } from 'resend';
 import { prisma } from '@/lib/db/client';
 import { adminAuth } from '@/lib/firebase/admin';
+import { foodTenantConfig } from '@/lib/cms/food';
+import { resolveBookActorRole } from '@/lib/actions/booksAndProjects';
 import {
   CALL_CHANNEL_OPTIONS,
   CONSENT_TIER_OPTIONS,
   CONTINENT_OPTIONS,
   GUEST_CONSENT_VERSION,
+  buildPublicBookCharacterCard,
   buildVipGuestInterviewUrl,
   buildVipGuestInviteEmail,
   buildVipGuestInviteWhatsAppUrl,
@@ -25,11 +28,14 @@ import {
   type GuestMediaEntry,
   type MissingQuestionItem,
   type PeerReferralEntry,
+  type PublicBookCharacterCard,
+  type PublicBookCharacterDetail,
   type PublicFactItem,
   type RedactedStorySlotCard,
   type StorySlotKind,
   type StorySlotStatus,
   type VipGuestDossierPayload,
+  type WorkerBookCharacterDraft,
 } from '@/lib/books/storyDeskConstants';
 
 // ============================================================
@@ -648,14 +654,27 @@ function serializeGuestDossierPayload(
   };
 }
 
-function revalidateBookAndSupportPaths(campaignId: string, slug?: string | null) {
+function revalidateBookAndSupportPaths(
+  campaignId: string,
+  slug?: string | null,
+  characterSlotId?: string | null
+) {
   const cleanSlug = (slug || campaignId).trim();
-  safeRevalidatePaths([
+  const paths = [
+    '/books',
+    `/books/${cleanSlug}`,
     '/innovations/books',
     `/innovations/books/${cleanSlug}`,
     '/modular-society/foodnerve/support',
     `/modular-society/foodnerve/support/${campaignId}`,
-  ]);
+  ];
+  if (characterSlotId) {
+    paths.push(
+      `/books/${cleanSlug}/stories/${characterSlotId}`,
+      `/innovations/books/${cleanSlug}/stories/${characterSlotId}`
+    );
+  }
+  safeRevalidatePaths(paths);
 }
 
 function sortCanonicalSlots<
@@ -2534,5 +2553,694 @@ export async function submitGuestInnerCircleByToken(
     success: true,
     dossier: serializeGuestDossierPayload(updated),
     contributionId,
+  };
+}
+
+// ============================================================
+// 6. LINKED WORKER CHARACTER WORKBENCH & PUBLIC CHARACTER READS
+// ============================================================
+
+function sanitizeSafeCharacterPhotoUrl(raw?: string | null): {
+  valid: boolean;
+  value: string | null;
+} {
+  if (raw === undefined || raw === null) {
+    return { valid: true, value: null };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { valid: true, value: null };
+  }
+  if (trimmed.length > 600) {
+    return { valid: false, value: null };
+  }
+  if (trimmed.startsWith('/images/') && !trimmed.includes('..')) {
+    return { valid: true, value: trimmed };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return { valid: true, value: trimmed };
+    }
+  } catch {
+    return { valid: false, value: null };
+  }
+  return { valid: false, value: null };
+}
+
+function findCharacterCmsProfileHref(name: string): string | null {
+  const norm = name
+    .replace(/^Dr\.?\s+/i, '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  if (!norm) return null;
+  const people = foodTenantConfig.people || [];
+  const matched = people.find(
+    (p) =>
+      p.name
+        .replace(/^Dr\.?\s+/i, '')
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, ' ') === norm
+  );
+  return matched ? `/team/${matched.slug}` : null;
+}
+
+function serializeWorkerCharacterDraft(
+  row: {
+    id: string;
+    campaignId: string;
+    chapterNumber: number;
+    slotKind: string;
+    slotIndex: number;
+    subjectFullName: string;
+    subjectRoleOrHeadline: string;
+    continent: string;
+    country: string;
+    publicPhotoUrl: string | null;
+    publicResearchSummary: string;
+    publicFactsJson: string;
+    factChecksJson: string;
+    consentTier: string;
+    isPublicOnBook: boolean;
+    status: string;
+    lastEditedByUserId: string | null;
+    updatedAt: Date;
+  },
+  editorNameMap?: Map<string, string>
+): WorkerBookCharacterDraft {
+  return {
+    id: row.id,
+    campaignId: row.campaignId,
+    chapterNumber: row.chapterNumber,
+    slotKind: normalizeSlotKind(row.slotKind),
+    slotIndex: row.slotIndex,
+    subjectFullName: row.subjectFullName,
+    subjectRoleOrHeadline: row.subjectRoleOrHeadline,
+    continent: normalizeContinent(row.continent),
+    country: row.country,
+    publicPhotoUrl: row.publicPhotoUrl ?? null,
+    publicResearchSummary: row.publicResearchSummary || '',
+    publicFacts: sanitizePublicFacts(parseJsonSafe(row.publicFactsJson, [])),
+    factChecks: sanitizeFactChecks(parseJsonSafe(row.factChecksJson, {})),
+    consentTier: normalizeConsentTier(row.consentTier),
+    isPublicOnBook: Boolean(row.isPublicOnBook),
+    status: normalizeSlotStatus(row.status),
+    lastEditedByName: row.lastEditedByUserId
+      ? editorNameMap?.get(row.lastEditedByUserId) ?? null
+      : null,
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export async function getWorkerChapterCharacters(
+  campaignId: string,
+  idToken: string,
+  fallbackUid?: string | null
+): Promise<{
+  allowed: boolean;
+  canPublish: boolean;
+  characters: WorkerBookCharacterDraft[];
+  error?: string;
+}> {
+  try {
+    const actor = await resolveBookActorRole(campaignId, idToken, fallbackUid);
+    if (!actor.canEditCharacters) {
+      return {
+        allowed: false,
+        canPublish: false,
+        characters: [],
+        error: 'Only linked book team members or admins can access character drafts.',
+      };
+    }
+
+    const cleanKey = (campaignId || '').trim();
+    const campaign = await prisma.campaign.findFirst({
+      where: { OR: [{ id: cleanKey }, { slug: cleanKey }] },
+      select: { id: true },
+    });
+    if (!campaign) {
+      return {
+        allowed: false,
+        canPublish: false,
+        characters: [],
+        error: 'Book campaign not found.',
+      };
+    }
+
+    const rows = await prisma.bookStorySlot.findMany({
+      where: { campaignId: campaign.id },
+      select: {
+        id: true,
+        campaignId: true,
+        chapterNumber: true,
+        slotKind: true,
+        slotIndex: true,
+        subjectFullName: true,
+        subjectRoleOrHeadline: true,
+        continent: true,
+        country: true,
+        publicPhotoUrl: true,
+        publicResearchSummary: true,
+        publicFactsJson: true,
+        factChecksJson: true,
+        consentTier: true,
+        isPublicOnBook: true,
+        status: true,
+        lastEditedByUserId: true,
+        updatedAt: true,
+      },
+    });
+
+    const editorIds = Array.from(
+      new Set(
+        rows
+          .map((r) => r.lastEditedByUserId)
+          .filter((v): v is string => Boolean(v))
+      )
+    );
+    const editors =
+      editorIds.length > 0
+        ? await prisma.user.findMany({
+            where: { id: { in: editorIds } },
+            select: { id: true, name: true },
+          })
+        : [];
+    const editorNameMap = new Map(editors.map((u) => [u.id, u.name]));
+
+    const ordered = sortCanonicalSlots(rows);
+    return {
+      allowed: true,
+      canPublish: actor.canPublishCharacters,
+      characters: ordered.map((row) =>
+        serializeWorkerCharacterDraft(row, editorNameMap)
+      ),
+    };
+  } catch (error) {
+    console.error('Error loading worker chapter characters:', error);
+    return {
+      allowed: false,
+      canPublish: false,
+      characters: [],
+      error: 'Could not load chapter characters.',
+    };
+  }
+}
+
+export interface CreateOrUpdateBookCharacterInput {
+  campaignId: string;
+  idToken: string;
+  fallbackUid?: string | null;
+  slotId?: string | null;
+  chapterNumber: number;
+  slotKind?: StorySlotKind;
+  subjectFullName: string;
+  subjectRoleOrHeadline?: string;
+  continent?: ContinentOption | '';
+  country?: string;
+  publicPhotoUrl?: string | null;
+  publicResearchSummary?: string;
+  publicFacts?: PublicFactItem[];
+  consentTier?: GuestConsentTier | '';
+}
+
+export async function createOrUpdateBookCharacter(
+  input: CreateOrUpdateBookCharacterInput
+): Promise<{
+  success: boolean;
+  character?: WorkerBookCharacterDraft;
+  error?: string;
+}> {
+  try {
+    const actor = await resolveBookActorRole(
+      input.campaignId,
+      input.idToken,
+      input.fallbackUid
+    );
+    if (!actor.canEditCharacters || !actor.userId) {
+      return {
+        success: false,
+        error: 'Only linked book team members or admins can create or edit characters.',
+      };
+    }
+
+    const cleanCampaignKey = (input.campaignId || '').trim();
+    const campaign = await prisma.campaign.findFirst({
+      where: { OR: [{ id: cleanCampaignKey }, { slug: cleanCampaignKey }] },
+      select: { id: true, slug: true },
+    });
+    if (!campaign) {
+      return { success: false, error: 'Book campaign not found.' };
+    }
+
+    const subjectFullName = (input.subjectFullName || '').trim().slice(0, 160);
+    if (subjectFullName.length < 2) {
+      return {
+        success: false,
+        error: 'Character name must be at least 2 characters.',
+      };
+    }
+
+    const chapterNumber = Math.floor(Number(input.chapterNumber));
+    if (!Number.isFinite(chapterNumber) || chapterNumber < 1 || chapterNumber > 99) {
+      return {
+        success: false,
+        error: 'Chapter number must be between 1 and 99.',
+      };
+    }
+
+    const slotKind = normalizeSlotKind(input.slotKind || 'human_story');
+    const subjectRoleOrHeadline = (input.subjectRoleOrHeadline || '')
+      .trim()
+      .slice(0, 220);
+    const continent = normalizeContinent(input.continent);
+    if (
+      input.continent !== undefined &&
+      input.continent.trim() !== '' &&
+      !continent
+    ) {
+      return { success: false, error: 'Please select a valid continent.' };
+    }
+    const country = (input.country || '').trim().slice(0, 100);
+    const photoCheck = sanitizeSafeCharacterPhotoUrl(input.publicPhotoUrl);
+    if (!photoCheck.valid) {
+      return {
+        success: false,
+        error: 'Photo URL must be a valid http(s) link or /images/... path.',
+      };
+    }
+    const publicResearchSummary = (input.publicResearchSummary || '')
+      .trim()
+      .slice(0, 4000);
+    const consentTier = normalizeConsentTier(input.consentTier);
+
+    const sanitizedFacts =
+      input.publicFacts !== undefined
+        ? sanitizePublicFacts(input.publicFacts)
+        : undefined;
+    if (sanitizedFacts) {
+      for (const fact of sanitizedFacts) {
+        if (fact.sourceUrl && !/^https?:\/\//i.test(fact.sourceUrl)) {
+          return {
+            success: false,
+            error: 'Every fact source link must start with http:// or https://.',
+          };
+        }
+      }
+    }
+
+    const editorNameMap = new Map<string, string>();
+    if (actor.displayName) {
+      editorNameMap.set(actor.userId, actor.displayName);
+    }
+
+    const cleanSlotId = (input.slotId || '').trim();
+    if (cleanSlotId) {
+      const existing = await prisma.bookStorySlot.findFirst({
+        where: { id: cleanSlotId, campaignId: campaign.id },
+        select: { id: true, status: true, publicFactsJson: true, publicPhotoUrl: true },
+      });
+      if (!existing) {
+        return { success: false, error: 'Character slot not found for this book.' };
+      }
+
+      const nextStatus = existing.status === 'empty' ? 'mapping' : existing.status;
+      // Never allow this worker action to modify isPublicOnBook or factChecksJson
+      const updated = await prisma.bookStorySlot.update({
+        where: { id: existing.id },
+        data: {
+          subjectFullName,
+          ...(input.subjectRoleOrHeadline !== undefined
+            ? { subjectRoleOrHeadline }
+            : {}),
+          ...(input.continent !== undefined ? { continent } : {}),
+          ...(input.country !== undefined ? { country } : {}),
+          ...(input.publicPhotoUrl !== undefined
+            ? { publicPhotoUrl: photoCheck.value }
+            : {}),
+          ...(input.publicResearchSummary !== undefined
+            ? { publicResearchSummary }
+            : {}),
+          ...(sanitizedFacts !== undefined
+            ? { publicFactsJson: JSON.stringify(sanitizedFacts) }
+            : {}),
+          ...(input.consentTier !== undefined ? { consentTier } : {}),
+          status: nextStatus,
+          lastEditedByUserId: actor.userId,
+        },
+        select: {
+          id: true,
+          campaignId: true,
+          chapterNumber: true,
+          slotKind: true,
+          slotIndex: true,
+          subjectFullName: true,
+          subjectRoleOrHeadline: true,
+          continent: true,
+          country: true,
+          publicPhotoUrl: true,
+          publicResearchSummary: true,
+          publicFactsJson: true,
+          factChecksJson: true,
+          consentTier: true,
+          isPublicOnBook: true,
+          status: true,
+          lastEditedByUserId: true,
+          updatedAt: true,
+        },
+      });
+
+      revalidateBookAndSupportPaths(campaign.id, campaign.slug, updated.id);
+      return {
+        success: true,
+        character: serializeWorkerCharacterDraft(updated, editorNameMap),
+      };
+    }
+
+    const maxAgg = await prisma.bookStorySlot.aggregate({
+      where: {
+        campaignId: campaign.id,
+        chapterNumber,
+        slotKind,
+      },
+      _max: { slotIndex: true },
+    });
+    const nextSlotIndex = (maxAgg._max.slotIndex ?? 0) + 1;
+
+    const created = await prisma.bookStorySlot.create({
+      data: {
+        campaignId: campaign.id,
+        chapterNumber,
+        slotKind,
+        slotIndex: nextSlotIndex,
+        status: 'mapping',
+        subjectFullName,
+        subjectRoleOrHeadline,
+        continent,
+        country,
+        publicPhotoUrl: photoCheck.value,
+        publicResearchSummary,
+        publicFactsJson: JSON.stringify(sanitizedFacts ?? []),
+        consentTier,
+        isPublicOnBook: false,
+        lastEditedByUserId: actor.userId,
+      },
+      select: {
+        id: true,
+        campaignId: true,
+        chapterNumber: true,
+        slotKind: true,
+        slotIndex: true,
+        subjectFullName: true,
+        subjectRoleOrHeadline: true,
+        continent: true,
+        country: true,
+        publicPhotoUrl: true,
+        publicResearchSummary: true,
+        publicFactsJson: true,
+        factChecksJson: true,
+        consentTier: true,
+        isPublicOnBook: true,
+        status: true,
+        lastEditedByUserId: true,
+        updatedAt: true,
+      },
+    });
+
+    revalidateBookAndSupportPaths(campaign.id, campaign.slug, created.id);
+    return {
+      success: true,
+      character: serializeWorkerCharacterDraft(created, editorNameMap),
+    };
+  } catch (error) {
+    console.error('Error creating or updating book character:', error);
+    return {
+      success: false,
+      error: 'Could not save character draft right now.',
+    };
+  }
+}
+
+export interface SetCharacterPublicAndVerificationInput {
+  campaignId: string;
+  slotId: string;
+  idToken: string;
+  fallbackUid?: string | null;
+  isPublicOnBook?: boolean;
+  factChecks?: Record<string, FactCheckEntry>;
+  status?: 'locked' | 'mapping';
+}
+
+export async function setCharacterPublicAndVerificationAdmin(
+  input: SetCharacterPublicAndVerificationInput
+): Promise<{
+  success: boolean;
+  character?: WorkerBookCharacterDraft;
+  publicCard?: PublicBookCharacterCard;
+  error?: string;
+}> {
+  try {
+    const actor = await resolveBookActorRole(
+      input.campaignId,
+      input.idToken,
+      input.fallbackUid
+    );
+    if (!actor.canPublishCharacters || !actor.userId) {
+      return {
+        success: false,
+        error:
+          'Only Society Admins or linked Co-Authors can publish characters or verify facts.',
+      };
+    }
+
+    const cleanCampaignKey = (input.campaignId || '').trim();
+    const cleanSlotId = (input.slotId || '').trim();
+    if (!cleanCampaignKey || !cleanSlotId) {
+      return { success: false, error: 'Missing campaign or character slot ID.' };
+    }
+
+    const campaign = await prisma.campaign.findFirst({
+      where: { OR: [{ id: cleanCampaignKey }, { slug: cleanCampaignKey }] },
+      select: { id: true, slug: true },
+    });
+    if (!campaign) {
+      return { success: false, error: 'Book campaign not found.' };
+    }
+
+    const existing = await prisma.bookStorySlot.findFirst({
+      where: { id: cleanSlotId, campaignId: campaign.id },
+      select: { id: true, isCurrentMinor: true, subjectFullName: true },
+    });
+    if (!existing) {
+      return { success: false, error: 'Character slot not found for this book.' };
+    }
+
+    if (input.isPublicOnBook === true && existing.isCurrentMinor) {
+      return {
+        success: false,
+        error: 'Cannot publish a subject who is currently under 18 on the public book page.',
+      };
+    }
+
+    if (
+      input.status !== undefined &&
+      input.status !== 'locked' &&
+      input.status !== 'mapping'
+    ) {
+      return {
+        success: false,
+        error: 'Status toggle must be either "locked" or "mapping".',
+      };
+    }
+
+    const sanitizedChecks =
+      input.factChecks !== undefined
+        ? sanitizeFactChecks(input.factChecks)
+        : undefined;
+
+    const updated = await prisma.bookStorySlot.update({
+      where: { id: existing.id },
+      data: {
+        ...(input.isPublicOnBook !== undefined
+          ? { isPublicOnBook: Boolean(input.isPublicOnBook) }
+          : {}),
+        ...(sanitizedChecks !== undefined
+          ? { factChecksJson: JSON.stringify(sanitizedChecks) }
+          : {}),
+        ...(input.status !== undefined ? { status: input.status } : {}),
+        lastEditedByUserId: actor.userId,
+      },
+      select: {
+        id: true,
+        campaignId: true,
+        chapterNumber: true,
+        slotKind: true,
+        slotIndex: true,
+        subjectFullName: true,
+        subjectRoleOrHeadline: true,
+        continent: true,
+        country: true,
+        publicPhotoUrl: true,
+        publicResearchSummary: true,
+        publicFactsJson: true,
+        factChecksJson: true,
+        consentTier: true,
+        isPublicOnBook: true,
+        status: true,
+        lastEditedByUserId: true,
+        updatedAt: true,
+      },
+    });
+
+    const editorNameMap = new Map<string, string>();
+    if (actor.displayName) {
+      editorNameMap.set(actor.userId, actor.displayName);
+    }
+
+    revalidateBookAndSupportPaths(campaign.id, campaign.slug, updated.id);
+
+    return {
+      success: true,
+      character: serializeWorkerCharacterDraft(updated, editorNameMap),
+      publicCard: buildPublicBookCharacterCard(updated),
+    };
+  } catch (error) {
+    console.error('Error updating character publication/verification:', error);
+    return {
+      success: false,
+      error: 'Could not update character visibility or verification right now.',
+    };
+  }
+}
+
+export async function getPublicBookCharacterById(
+  bookSlug: string,
+  slotId: string
+): Promise<PublicBookCharacterDetail | null> {
+  const cleanSlug = (bookSlug || '').trim();
+  const cleanSlotId = (slotId || '').trim();
+  if (!cleanSlug || !cleanSlotId) return null;
+
+  // Strictly public-safe select: NEVER queries private contact, vetting, guest answers, or media
+  const row = await prisma.bookStorySlot.findFirst({
+    where: {
+      id: cleanSlotId,
+      isPublicOnBook: true,
+      campaign: {
+        tier: 'book',
+        OR: [{ slug: cleanSlug }, { id: cleanSlug }],
+      },
+    },
+    select: {
+      id: true,
+      campaignId: true,
+      chapterNumber: true,
+      slotKind: true,
+      status: true,
+      isPublicOnBook: true,
+      subjectFullName: true,
+      subjectRoleOrHeadline: true,
+      continent: true,
+      country: true,
+      publicPhotoUrl: true,
+      publicResearchSummary: true,
+      publicFactsJson: true,
+      factChecksJson: true,
+      consentTier: true,
+      assignedUserId: true,
+      lastEditedByUserId: true,
+      guestLinkUnlockedAt: true,
+      updatedAt: true,
+      campaign: {
+        select: {
+          id: true,
+          slug: true,
+          title: true,
+          chaptersJson: true,
+        },
+      },
+    },
+  });
+
+  if (!row || !row.isPublicOnBook) {
+    return null;
+  }
+
+  const allFacts = sanitizePublicFacts(parseJsonSafe(row.publicFactsJson, []));
+  const factChecks = sanitizeFactChecks(parseJsonSafe(row.factChecksJson, {}));
+  const verifiedFacts = allFacts
+    .filter((fact) => factChecks[fact.id]?.verdict === 'accurate')
+    .map((fact) => ({
+      id: fact.id,
+      dateOrYear: fact.dateOrYear,
+      statement: fact.statement,
+      sourceTitle: fact.sourceTitle,
+      sourceUrl: fact.sourceUrl,
+    }));
+
+  const isPseudonym = row.consentTier === 'pseudonym';
+  const continent = normalizeContinent(row.continent);
+  const displayName = isPseudonym
+    ? 'Protected Subject (Pseudonym)'
+    : row.subjectFullName.trim();
+  const country = isPseudonym ? '' : row.country.trim();
+  const publicPhotoUrl = isPseudonym ? null : row.publicPhotoUrl ?? null;
+
+  const { chapterTitle, chapterQuestion } = extractChapterMeta(
+    row.campaign.chaptersJson,
+    row.chapterNumber
+  );
+
+  let researcherCredit: PublicBookCharacterDetail['researcherCredit'] = null;
+  const creditUserId = row.lastEditedByUserId || row.assignedUserId;
+  if (creditUserId) {
+    const researcher = await prisma.user.findUnique({
+      where: { id: creditUserId },
+      select: {
+        name: true,
+        username: true,
+        avatarUrl: true,
+      },
+    });
+    if (researcher) {
+      researcherCredit = {
+        name: researcher.name,
+        username: researcher.username ?? null,
+        avatarUrl: researcher.avatarUrl ?? null,
+        profileHref: findCharacterCmsProfileHref(researcher.name),
+      };
+    }
+  }
+
+  const status = normalizeSlotStatus(row.status);
+  const isVerified = status === 'locked' || verifiedFacts.length > 0;
+  const hasGuestSelfUpdateFlow = Boolean(
+    row.guestLinkUnlockedAt &&
+      (status === 'guest_invited' ||
+        status === 'guest_responded' ||
+        status === 'locked')
+  );
+
+  return {
+    id: row.id,
+    campaignId: row.campaignId,
+    bookSlug: row.campaign.slug || row.campaign.id,
+    bookTitle: row.campaign.title,
+    chapterNumber: row.chapterNumber,
+    chapterTitle,
+    chapterQuestion,
+    slotKind: normalizeSlotKind(row.slotKind),
+    isVerified,
+    displayName,
+    roleOrHeadline: row.subjectRoleOrHeadline.trim(),
+    continent,
+    country,
+    publicPhotoUrl,
+    publicResearchSummary: (row.publicResearchSummary || '').trim(),
+    verifiedFacts,
+    researcherCredit,
+    hasGuestSelfUpdateFlow,
+    updatedAt: row.updatedAt.toISOString(),
   };
 }

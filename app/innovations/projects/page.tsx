@@ -37,20 +37,11 @@ export async function generateMetadata(): Promise<Metadata> {
       url: 'https://foodnerve.com/projects',
       siteName: 'FoodNerve',
       type: 'website',
-      images: [
-        {
-          url: '/images/writers-og-1200x630.jpg',
-          width: 1200,
-          height: 630,
-          alt: 'FoodNerve Books & Projects',
-        },
-      ],
     },
     twitter: {
       card: 'summary_large_image',
       title: 'Books & Projects | FoodNerve',
       description,
-      images: ['/images/writers-og-1200x630.jpg'],
     },
   };
 }
@@ -192,14 +183,14 @@ export default async function BooksAndProjectsPage() {
                     {project.description}
                   </Typography>
                 </Box>
-                <Button
-                  component={Link}
-                  href={`/projects/${project.id}`}
-                  variant="contained"
-                  sx={{ alignSelf: 'flex-start', textTransform: 'none', fontWeight: 700 }}
-                >
-                  View project
-                </Button>
+                <Link href={`/projects/${project.id}`} style={{ textDecoration: 'none', alignSelf: 'flex-start' }}>
+                  <Button
+                    variant="contained"
+                    sx={{ textTransform: 'none', fontWeight: 700 }}
+                  >
+                    View project
+                  </Button>
+                </Link>
               </Card>
             </Grid>
           ))}

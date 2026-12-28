@@ -575,11 +575,13 @@ export default function ChallengePage() {
                   },
                 }}
               >
-                <CardActionArea
-                  component={Link}
+                <Link
                   href={`/${challenge.id}/${update.subcategoryId}/${update.section}/${update.id}`}
-                  sx={{ p: { xs: 2.5, md: 3.5 }, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
+                  style={{ textDecoration: 'none', color: 'inherit', display: 'block' }}
                 >
+                  <CardActionArea
+                    sx={{ p: { xs: 2.5, md: 3.5 }, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
+                  >
                   <Box sx={{ flex: 1, minWidth: 0 }}>
                     <Box sx={{ display: 'flex', gap: 1, mb: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
                       <PremiumChip
@@ -634,6 +636,7 @@ export default function ChallengePage() {
                     <ArrowForwardIcon sx={{ ml: 0.5, fontSize: 13 }} />
                   </Box>
                 </CardActionArea>
+                </Link>
               </Card>
             </motion.div>
           ))}

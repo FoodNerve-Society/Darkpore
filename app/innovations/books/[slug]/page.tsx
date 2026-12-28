@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { cache } from 'react';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import BookOrProjectDetailView from '@/components/books/BookOrProjectDetailView';
@@ -6,13 +6,15 @@ import { getBookOrProjectBySlugOrId } from '@/lib/actions/booksAndProjects';
 
 export const revalidate = 60;
 
+const getCachedBook = cache(async (slug: string) => getBookOrProjectBySlugOrId(slug));
+
 interface BookDetailPageProps {
   params: Promise<{ slug: string }>;
 }
 
 export async function generateMetadata({ params }: BookDetailPageProps): Promise<Metadata> {
   const { slug } = await params;
-  const item = await getBookOrProjectBySlugOrId(slug);
+  const item = await getCachedBook(slug);
 
   if (!item) {
     return {
@@ -53,7 +55,7 @@ export async function generateMetadata({ params }: BookDetailPageProps): Promise
 
 export default async function PublicBookDetailPage({ params }: BookDetailPageProps) {
   const { slug } = await params;
-  const item = await getBookOrProjectBySlugOrId(slug);
+  const item = await getCachedBook(slug);
 
   if (!item) {
     notFound();

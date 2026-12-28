@@ -4,7 +4,9 @@ import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db/client';
 import { adminAuth } from '@/lib/firebase/admin';
 import {
+  buildPublicBookCharacterCard,
   computePublicBookStoryRollup,
+  type PublicBookCharacterCard,
   type PublicBookStoryRollup,
 } from '@/lib/books/storyDeskConstants';
 import {
@@ -12,13 +14,14 @@ import {
   type LearnContentTypeKey,
   type PublicBookSpinoffItem,
 } from '@/lib/learn/learnScopeConstants';
+import { foodTenantConfig } from '@/lib/cms/food';
 
 // ============================================================
 // PUBLIC & ADMIN TYPES
 // ============================================================
 
 export type BookOrProjectTier = 'book' | 'initiative' | 'innovation' | 'venture';
-export type BookOrProjectStatus = 'funding' | 'active_deployment' | 'completed';
+export type BookOrProjectStatus = 'planning' | 'funding' | 'active_deployment' | 'completed';
 export type SupportContributionType =
   | 'copies'
   | 'time'
@@ -27,14 +30,124 @@ export type SupportContributionType =
   | 'land'
   | 'equipment';
 export type ContributionStatus = 'pending' | 'verified' | 'archived';
+export type WorkLogType =
+  | 'research'
+  | 'interview'
+  | 'fact_check'
+  | 'writing'
+  | 'editorial';
+export type CampaignMemberGroup = 'co_author' | 'technical' | 'writer';
+
+export interface CampaignMemberRecord {
+  id: string;
+  userId: string | null;
+  group: CampaignMemberGroup;
+  name: string;
+  fallbackName?: string | null;
+  fallbackAvatarUrl?: string | null;
+  fallbackBio?: string | null;
+  invitedEmail?: string | null;
+  writerApplicationId?: string | null;
+  email?: string | null;
+  username: string | null;
+  avatarUrl: string | null;
+  bio: string | null;
+  verified: boolean;
+  profileHref: string | null;
+  role: string;
+  scope: string | null;
+  status: 'active' | 'alumni';
+  startedAt?: string | null;
+  displayOrder: number;
+}
+
+export interface UpsertCampaignMemberInput {
+  userId?: string | null;
+  group: CampaignMemberGroup;
+  fallbackName?: string | null;
+  fallbackAvatarUrl?: string | null;
+  fallbackBio?: string | null;
+  invitedEmail?: string | null;
+  writerApplicationId?: string | null;
+  role: string;
+  scope?: string | null;
+  status?: 'active' | 'alumni';
+  startedAt?: string | Date | null;
+  displayOrder?: number;
+}
+
+export interface BookActorPermissions {
+  allowed: boolean;
+  isAdmin: boolean;
+  canLogWork: boolean;
+  canEditCharacters: boolean;
+  canPublishCharacters: boolean;
+  userId?: string;
+  displayName?: string;
+  role?: string;
+  group?: CampaignMemberGroup;
+}
+
+export interface FoodNerveUserSearchItem {
+  id: string;
+  name: string;
+  email: string;
+  username: string | null;
+  avatarUrl: string | null;
+  bio: string | null;
+  verified: boolean;
+}
+
+export interface PublicWorkLogEntry {
+  id: string;
+  campaignId: string;
+  authorName: string;
+  authorHandle?: string | null;
+  authorAvatarUrl: string | null;
+  authorGroup?: CampaignMemberGroup | null;
+  chapterNumber: number | null;
+  workType: WorkLogType;
+  publicSummary: string;
+  imageUrl?: string | null;
+  createdAt: string;
+}
+
+export interface PublicWriterDossier {
+  applicationId: string;
+  selectionRank: number;
+  selectedWritersCount: number;
+  totalApplicantsCount: number;
+  roleTrack: string;
+  university: string;
+  fieldOfStudy: string;
+  academicLevel: string;
+  videoUrl: string | null;
+  videoMethod: string;
+  personalAntiAiText: string;
+  boyStoryText: string;
+  appliedAt: string;
+}
+
+export interface LinkedAccountSummary {
+  userId: string | null;
+  username: string | null;
+  avatarUrl: string | null;
+  bio: string | null;
+  verified: boolean;
+  profileHref: string | null;
+}
 
 export interface TeamMemberEntry {
   name: string;
   role: string;
   status: 'active' | 'alumni';
+  group?: CampaignMemberGroup;
   handle?: string;
   avatarUrl?: string;
   scope?: string;
+  startedAt?: string | null;
+  linkedAccount?: LinkedAccountSummary | null;
+  writerDossier?: PublicWriterDossier | null;
 }
 
 export interface ChapterOrMilestoneEntry {
@@ -70,6 +183,7 @@ export interface BookOrProjectRecord {
   verifiedSupportersCount: number;
   totalPledges: number;
   deadline: string;
+  launchDate: string | null;
   status: BookOrProjectStatus;
   isFeatured: boolean;
   originTag: string | null;
@@ -91,7 +205,9 @@ export interface BookOrProjectRecord {
 export interface BookOrProjectDetailRecord extends BookOrProjectRecord {
   publicSupporters: PublicSupporterEntry[];
   storyRollup: PublicBookStoryRollup | null;
+  publicCharacters: PublicBookCharacterCard[];
   spinoffMaterials: PublicBookSpinoffItem[];
+  workLogs: PublicWorkLogEntry[];
 }
 
 export interface CampaignContributionRecord {
@@ -122,6 +238,7 @@ export interface UpsertCampaignAdminInput {
   description: string;
   imageUrl?: string | null;
   deadline?: string | Date;
+  launchDate?: string | Date | null;
   status?: BookOrProjectStatus;
   isFeatured?: boolean;
   originTag?: string | null;
@@ -191,7 +308,74 @@ const VALID_CONTRIBUTION_STATUSES = new Set<ContributionStatus>([
   'archived',
 ]);
 
+const VALID_WORK_LOG_TYPES = new Set<WorkLogType>([
+  'research',
+  'interview',
+  'fact_check',
+  'writing',
+  'editorial',
+]);
+
+const VALID_MEMBER_GROUPS = new Set<CampaignMemberGroup>([
+  'co_author',
+  'technical',
+  'writer',
+]);
+
+function normalizeMemberGroup(raw?: string | null): CampaignMemberGroup | null {
+  const lower = (raw || '').trim().toLowerCase();
+  if (VALID_MEMBER_GROUPS.has(lower as CampaignMemberGroup)) {
+    return lower as CampaignMemberGroup;
+  }
+  return null;
+}
+
+function normalizePersonKey(raw: string): string {
+  return raw
+    .replace(/^Dr\.?\s+/i, '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+function findCmsProfileHrefByName(name: string): string | null {
+  const normName = normalizePersonKey(name);
+  if (!normName) return null;
+  const cmsPeople = foodTenantConfig.people || [];
+  const matched = cmsPeople.find((p) => normalizePersonKey(p.name) === normName);
+  return matched ? `/team/${matched.slug}` : null;
+}
+
+function sanitizeSafeImageUrl(raw?: string | null): {
+  valid: boolean;
+  value: string | null;
+} {
+  if (raw === undefined || raw === null) {
+    return { valid: true, value: null };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { valid: true, value: null };
+  }
+  if (trimmed.length > 600) {
+    return { valid: false, value: null };
+  }
+  if (trimmed.startsWith('/images/') && !trimmed.includes('..')) {
+    return { valid: true, value: trimmed };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return { valid: true, value: trimmed };
+    }
+  } catch {
+    return { valid: false, value: null };
+  }
+  return { valid: false, value: null };
+}
+
 const PUBLIC_CAMPAIGN_STATUSES = [
+  'planning',
   'published',
   'active_deployment',
   'funding',
@@ -213,6 +397,7 @@ function normalizeTier(raw?: string | null): BookOrProjectTier {
 
 function normalizeStatus(raw?: string | null): BookOrProjectStatus {
   const lower = (raw || '').trim().toLowerCase();
+  if (lower === 'planning') return 'planning';
   if (lower === 'completed' || lower === 'funded') return 'completed';
   if (lower === 'funding') return 'funding';
   return 'active_deployment';
@@ -232,6 +417,14 @@ function normalizeContributionStatus(raw?: string | null): ContributionStatus {
     return lower as ContributionStatus;
   }
   return 'pending';
+}
+
+function normalizeWorkLogType(raw?: string | null): WorkLogType | null {
+  const lower = (raw || '').trim().toLowerCase();
+  if (VALID_WORK_LOG_TYPES.has(lower as WorkLogType)) {
+    return lower as WorkLogType;
+  }
+  return null;
 }
 
 function parseJsonArray<T>(raw?: string | null): T[] {
@@ -365,6 +558,7 @@ interface RawCampaignForSerialization {
   imageUrl: string | null;
   backerCount: number;
   deadline: Date;
+  launchDate: Date | null;
   status: string;
   isFeatured: boolean;
   originTag: string | null;
@@ -407,6 +601,7 @@ function serializeCampaign(row: RawCampaignForSerialization): BookOrProjectRecor
     verifiedSupportersCount,
     totalPledges,
     deadline: row.deadline.toISOString(),
+    launchDate: row.launchDate ? row.launchDate.toISOString() : null,
     status: normalizeStatus(row.status),
     isFeatured: Boolean(row.isFeatured),
     originTag: row.originTag,
@@ -576,12 +771,162 @@ export async function getBookOrProjectBySlugOrId(
           createdAt: true,
         },
       },
+      members: {
+        orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
+        include: {
+          user: {
+            select: {
+              id: true,
+              name: true,
+              username: true,
+              avatarUrl: true,
+              bio: true,
+              verified: true,
+            },
+          },
+          // HARD PRIVACY WALL: never select email, whatsappPhone, dateOfBirth, schoolAgeProofUrl, lastCgpa, flatmateOk, or internalNotes
+          writerApplication: {
+            select: {
+              id: true,
+              roleTrack: true,
+              university: true,
+              academicLevel: true,
+              fieldOfStudy: true,
+              videoMethod: true,
+              videoUrl: true,
+              personalAntiAiText: true,
+              boyStoryText: true,
+              createdAt: true,
+            },
+          },
+        },
+      },
+      workLogs: {
+        orderBy: { createdAt: 'desc' },
+        take: 40,
+        select: {
+          id: true,
+          campaignId: true,
+          userId: true,
+          authorName: true,
+          authorAvatarUrl: true,
+          chapterNumber: true,
+          workType: true,
+          publicSummary: true,
+          imageUrl: true,
+          createdAt: true,
+          user: {
+            select: {
+              username: true,
+            },
+          },
+        },
+      },
     },
   });
 
   if (!row) return null;
 
   const base = serializeCampaign(row);
+
+  // Populate team STRICTLY from CampaignMember rows (never leak legacy unlinked teamJson mock names)
+  const visibleMembers = row.members.filter((member) => {
+    const group = normalizeMemberGroup(member.group);
+    if (!group) return false;
+    return Boolean(member.user || member.fallbackName?.trim());
+  });
+
+  const selectedWritersCount = visibleMembers.filter(
+    (member) => normalizeMemberGroup(member.group) === 'writer',
+  ).length;
+  const linkedWritersCount = visibleMembers.filter((member) =>
+    Boolean(member.writerApplicationId && member.writerApplication),
+  ).length;
+
+  let totalApplicantsCount = linkedWritersCount;
+  if (linkedWritersCount > 0) {
+    const liveApplicationsCount = await prisma.writerApplication.count();
+    totalApplicantsCount =
+      liveApplicationsCount > 0 ? liveApplicationsCount : linkedWritersCount;
+  }
+
+  let writerRankCounter = 0;
+  const resolvedTeam: TeamMemberEntry[] = [];
+  for (const member of visibleMembers) {
+    const group = normalizeMemberGroup(member.group);
+    if (!group) continue;
+
+    if (group === 'writer') {
+      writerRankCounter += 1;
+    }
+
+    const displayName = member.user?.name || member.fallbackName?.trim() || '';
+    if (!displayName) continue;
+
+    const profileHref = findCmsProfileHrefByName(displayName);
+    const resolvedAvatarUrl =
+      member.user?.avatarUrl || member.fallbackAvatarUrl || null;
+    const resolvedBio = member.user?.bio || member.fallbackBio || null;
+    const startedAt = member.startedAt ? member.startedAt.toISOString() : null;
+
+    const app = member.writerApplication;
+    const writerDossier: PublicWriterDossier | null = app
+      ? {
+          applicationId: app.id,
+          selectionRank: group === 'writer' ? writerRankCounter : 1,
+          selectedWritersCount: Math.max(selectedWritersCount, 1),
+          totalApplicantsCount: Math.max(
+            totalApplicantsCount,
+            selectedWritersCount,
+            1,
+          ),
+          roleTrack: app.roleTrack || 'student_writer',
+          university: app.university || '',
+          fieldOfStudy: app.fieldOfStudy || '',
+          academicLevel: app.academicLevel || '',
+          videoUrl: app.videoUrl?.trim() ? app.videoUrl.trim() : null,
+          videoMethod: app.videoMethod || '',
+          personalAntiAiText: app.personalAntiAiText || '',
+          boyStoryText: app.boyStoryText || '',
+          appliedAt: app.createdAt.toISOString(),
+        }
+      : null;
+
+    const linkedAccount: LinkedAccountSummary | null = member.user
+      ? {
+          userId: member.user.id,
+          username: member.user.username ?? null,
+          avatarUrl: resolvedAvatarUrl,
+          bio: resolvedBio,
+          verified: Boolean(member.userId),
+          profileHref,
+        }
+      : profileHref || resolvedAvatarUrl || resolvedBio
+        ? {
+            userId: null,
+            username: null,
+            avatarUrl: resolvedAvatarUrl,
+            bio: resolvedBio,
+            verified: false,
+            profileHref,
+          }
+        : null;
+
+    resolvedTeam.push({
+      name: displayName,
+      role: member.role,
+      status: member.status === 'alumni' ? 'alumni' : 'active',
+      group,
+      handle: member.user?.username || undefined,
+      avatarUrl: resolvedAvatarUrl || undefined,
+      scope: member.scope || undefined,
+      startedAt,
+      linkedAccount,
+      writerDossier,
+    });
+  }
+  base.team = resolvedTeam;
+
   const publicSupporters: PublicSupporterEntry[] = row.contributions
     .filter((c) => c.status === 'verified' && c.isPublicCreditOk)
     .map((c) => ({
@@ -594,16 +939,39 @@ export async function getBookOrProjectBySlugOrId(
     }));
 
   let storyRollup: PublicBookStoryRollup | null = null;
+  let publicCharacters: PublicBookCharacterCard[] = [];
   if (base.tier === 'book') {
     const slotRows = await prisma.bookStorySlot.findMany({
       where: { campaignId: row.id },
       select: {
+        id: true,
         chapterNumber: true,
+        slotKind: true,
+        slotIndex: true,
+        isPublicOnBook: true,
         status: true,
+        subjectFullName: true,
+        subjectRoleOrHeadline: true,
         continent: true,
+        country: true,
+        publicPhotoUrl: true,
+        publicFactsJson: true,
+        factChecksJson: true,
+        consentTier: true,
       },
     });
     storyRollup = computePublicBookStoryRollup(slotRows);
+    publicCharacters = [...slotRows]
+      .sort((a, b) => {
+        if (a.chapterNumber !== b.chapterNumber) {
+          return a.chapterNumber - b.chapterNumber;
+        }
+        if (a.slotKind !== b.slotKind) {
+          return a.slotKind === 'human_story' ? -1 : 1;
+        }
+        return a.slotIndex - b.slotIndex;
+      })
+      .map((slot) => buildPublicBookCharacterCard(slot));
   }
 
   const VALID_SPINOFF_TYPES = new Set<LearnContentTypeKey>([
@@ -663,11 +1031,45 @@ export async function getBookOrProjectBySlugOrId(
     };
   });
 
+  const memberGroupByUserId = new Map<string, CampaignMemberGroup>();
+  const memberGroupByName = new Map<string, CampaignMemberGroup>();
+  for (const member of row.members) {
+    const group = normalizeMemberGroup(member.group);
+    if (!group) continue;
+    if (member.userId) memberGroupByUserId.set(member.userId, group);
+    const displayName = member.user?.name || member.fallbackName || '';
+    if (displayName.trim()) {
+      memberGroupByName.set(normalizePersonKey(displayName), group);
+    }
+  }
+
+  const workLogs: PublicWorkLogEntry[] = row.workLogs.map((entry) => {
+    const resolvedGroup: CampaignMemberGroup =
+      (entry.userId ? memberGroupByUserId.get(entry.userId) : undefined) ||
+      memberGroupByName.get(normalizePersonKey(entry.authorName)) ||
+      'writer';
+    return {
+      id: entry.id,
+      campaignId: entry.campaignId,
+      authorName: entry.authorName,
+      authorHandle: entry.user?.username ?? null,
+      authorAvatarUrl: entry.authorAvatarUrl ?? null,
+      authorGroup: resolvedGroup,
+      chapterNumber: entry.chapterNumber ?? null,
+      workType: normalizeWorkLogType(entry.workType) || 'writing',
+      publicSummary: entry.publicSummary,
+      imageUrl: entry.imageUrl ?? null,
+      createdAt: entry.createdAt.toISOString(),
+    };
+  });
+
   return {
     ...base,
     publicSupporters,
     storyRollup,
+    publicCharacters,
     spinoffMaterials,
+    workLogs,
   };
 }
 
@@ -817,6 +1219,22 @@ export async function upsertCampaignAdmin(
       return { success: false, error: 'Invalid target date / deadline.' };
     }
 
+    let parsedLaunchDate: Date | null | undefined;
+    if (payload.launchDate !== undefined) {
+      if (
+        payload.launchDate === null ||
+        (typeof payload.launchDate === 'string' && payload.launchDate.trim() === '')
+      ) {
+        parsedLaunchDate = null;
+      } else {
+        const candidate = new Date(payload.launchDate);
+        if (Number.isNaN(candidate.getTime())) {
+          return { success: false, error: 'Invalid launch date.' };
+        }
+        parsedLaunchDate = candidate;
+      }
+    }
+
     const cleanedContributionTypes = Array.isArray(payload.contributionTypes) && payload.contributionTypes.length > 0
       ? Array.from(
           new Set(
@@ -865,6 +1283,7 @@ export async function upsertCampaignAdmin(
           description,
           imageUrl,
           deadline: parsedDeadline,
+          ...(parsedLaunchDate !== undefined ? { launchDate: parsedLaunchDate } : {}),
           status,
           isFeatured,
           originTag,
@@ -896,6 +1315,7 @@ export async function upsertCampaignAdmin(
           raisedAmount: 0,
           backerCount: 0,
           deadline: parsedDeadline,
+          launchDate: parsedLaunchDate ?? null,
           status,
           isFeatured,
           originTag,
@@ -920,6 +1340,10 @@ export async function upsertCampaignAdmin(
     const record = serializeCampaign(saved);
     safeRevalidatePaths([
       '/',
+      '/books',
+      `/books/${record.slug}`,
+      '/projects',
+      `/projects/${record.slug}`,
       '/innovations',
       '/innovations/books',
       `/innovations/books/${record.slug}`,
@@ -1101,5 +1525,805 @@ export async function updateContributionStatusAdmin(
   } catch (error) {
     console.error('Error updating contribution status:', error);
     return { success: false, error: 'Could not update contribution status.' };
+  }
+}
+
+// ============================================================
+// 5. CAMPAIGN MEMBER ADMIN MANAGEMENT & FOODNERVE ACCOUNT SEARCH
+// ============================================================
+
+export async function searchFoodNerveUsersByEmail(
+  query: string,
+  idToken: string,
+  fallbackUid?: string | null,
+): Promise<{
+  success: boolean;
+  users: FoodNerveUserSearchItem[];
+  error?: string;
+}> {
+  try {
+    const verification = await verifySocietyAdmin(idToken, fallbackUid);
+    if (!verification.ok) {
+      return {
+        success: false,
+        users: [],
+        error: verification.error || 'Admin access required.',
+      };
+    }
+
+    const cleaned = (query || '').trim();
+    if (cleaned.length < 2) {
+      return { success: true, users: [] };
+    }
+
+    const rows = await prisma.user.findMany({
+      where: {
+        OR: [
+          { email: { contains: cleaned } },
+          { username: { contains: cleaned } },
+        ],
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        username: true,
+        avatarUrl: true,
+        bio: true,
+        verified: true,
+      },
+      orderBy: [{ verified: 'desc' }, { name: 'asc' }],
+      take: 10,
+    });
+
+    return {
+      success: true,
+      users: rows.map((u) => ({
+        id: u.id,
+        name: u.name,
+        email: u.email,
+        username: u.username ?? null,
+        avatarUrl: u.avatarUrl ?? null,
+        bio: u.bio ?? null,
+        verified: Boolean(u.verified),
+      })),
+    };
+  } catch (error) {
+    console.error('Error searching FoodNerve users by email:', error);
+    return {
+      success: false,
+      users: [],
+      error: 'Could not search FoodNerve accounts right now.',
+    };
+  }
+}
+
+function serializeCampaignMemberAdmin(row: {
+  id: string;
+  userId: string | null;
+  group: string;
+  fallbackName: string | null;
+  fallbackAvatarUrl: string | null;
+  fallbackBio: string | null;
+  invitedEmail: string | null;
+  writerApplicationId: string | null;
+  role: string;
+  scope: string | null;
+  status: string;
+  startedAt: Date | null;
+  displayOrder: number;
+  user?: {
+    id: string;
+    name: string;
+    email: string;
+    username: string | null;
+    avatarUrl: string | null;
+    bio: string | null;
+    verified: boolean;
+  } | null;
+}): CampaignMemberRecord {
+  const group = normalizeMemberGroup(row.group) || 'writer';
+  const name = row.user?.name || row.fallbackName?.trim() || 'Unnamed Member';
+  return {
+    id: row.id,
+    userId: row.userId,
+    group,
+    name,
+    fallbackName: row.fallbackName ?? null,
+    fallbackAvatarUrl: row.fallbackAvatarUrl ?? null,
+    fallbackBio: row.fallbackBio ?? null,
+    invitedEmail: row.invitedEmail ?? null,
+    writerApplicationId: row.writerApplicationId ?? null,
+    email: row.user?.email ?? row.invitedEmail ?? null,
+    username: row.user?.username ?? null,
+    avatarUrl: row.user?.avatarUrl ?? row.fallbackAvatarUrl ?? null,
+    bio: row.user?.bio ?? row.fallbackBio ?? null,
+    verified: Boolean(row.userId),
+    profileHref: findCmsProfileHrefByName(name),
+    role: row.role,
+    scope: row.scope ?? null,
+    status: row.status === 'alumni' ? 'alumni' : 'active',
+    startedAt: row.startedAt ? row.startedAt.toISOString() : null,
+    displayOrder: row.displayOrder,
+  };
+}
+
+export async function getCampaignMembersAdmin(
+  campaignId: string,
+  idToken: string,
+  fallbackUid?: string | null,
+): Promise<{
+  success: boolean;
+  members: CampaignMemberRecord[];
+  error?: string;
+}> {
+  try {
+    const verification = await verifySocietyAdmin(idToken, fallbackUid);
+    if (!verification.ok) {
+      return {
+        success: false,
+        members: [],
+        error: verification.error || 'Admin access required.',
+      };
+    }
+
+    const cleanedKey = (campaignId || '').trim();
+    if (!cleanedKey) {
+      return { success: false, members: [], error: 'Missing campaign reference.' };
+    }
+
+    const campaign = await prisma.campaign.findFirst({
+      where: { OR: [{ id: cleanedKey }, { slug: cleanedKey }] },
+      select: { id: true },
+    });
+    if (!campaign) {
+      return { success: false, members: [], error: 'Book or project not found.' };
+    }
+
+    const rows = await prisma.campaignMember.findMany({
+      where: { campaignId: campaign.id },
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            username: true,
+            avatarUrl: true,
+            bio: true,
+            verified: true,
+          },
+        },
+      },
+      orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
+    });
+
+    return {
+      success: true,
+      members: rows.map((row) => serializeCampaignMemberAdmin(row)),
+    };
+  } catch (error) {
+    console.error('Error loading campaign members:', error);
+    return {
+      success: false,
+      members: [],
+      error: 'Could not load campaign members.',
+    };
+  }
+}
+
+export async function upsertCampaignMembersAdmin(
+  campaignId: string,
+  members: UpsertCampaignMemberInput[],
+  idToken: string,
+  fallbackUid?: string | null,
+): Promise<{
+  success: boolean;
+  members?: CampaignMemberRecord[];
+  error?: string;
+}> {
+  try {
+    const verification = await verifySocietyAdmin(idToken, fallbackUid);
+    if (!verification.ok) {
+      return { success: false, error: verification.error || 'Admin access required.' };
+    }
+
+    const cleanedKey = (campaignId || '').trim();
+    if (!cleanedKey) {
+      return { success: false, error: 'Missing campaign reference.' };
+    }
+    if (!Array.isArray(members)) {
+      return { success: false, error: 'Members payload must be a list.' };
+    }
+
+    const campaign = await prisma.campaign.findFirst({
+      where: { OR: [{ id: cleanedKey }, { slug: cleanedKey }] },
+      select: { id: true, slug: true },
+    });
+    if (!campaign) {
+      return { success: false, error: 'Book or project not found.' };
+    }
+
+    const prepared: Array<{
+      campaignId: string;
+      userId: string | null;
+      group: CampaignMemberGroup;
+      fallbackName: string | null;
+      fallbackAvatarUrl: string | null;
+      fallbackBio: string | null;
+      invitedEmail: string | null;
+      writerApplicationId: string | null;
+      role: string;
+      scope: string | null;
+      status: 'active' | 'alumni';
+      startedAt: Date | null;
+      displayOrder: number;
+    }> = [];
+    const seenUserIds = new Set<string>();
+    const seenApplicationIds = new Set<string>();
+
+    for (let idx = 0; idx < members.length; idx++) {
+      const entry = members[idx];
+      if (!entry || typeof entry !== 'object') {
+        return { success: false, error: `Invalid member entry at position ${idx + 1}.` };
+      }
+      const group = normalizeMemberGroup(entry.group);
+      if (!group) {
+        return {
+          success: false,
+          error: `Member #${idx + 1} has an invalid group. Expected co_author, technical, or writer.`,
+        };
+      }
+
+      const role = (entry.role || '').trim().slice(0, 140);
+      if (!role) {
+        return { success: false, error: `Member #${idx + 1} requires a role title.` };
+      }
+
+      const rawUserId = typeof entry.userId === 'string' && entry.userId.trim()
+        ? entry.userId.trim()
+        : null;
+      const rawFallback = typeof entry.fallbackName === 'string' && entry.fallbackName.trim()
+        ? entry.fallbackName.trim().slice(0, 120)
+        : null;
+
+      if (!rawUserId && !rawFallback) {
+        return {
+          success: false,
+          error: `Member #${idx + 1} requires either a linked FoodNerve account or a display name.`,
+        };
+      }
+
+      if (rawUserId) {
+        if (seenUserIds.has(rawUserId)) {
+          return {
+            success: false,
+            error: 'The same FoodNerve user cannot be added twice to the same campaign.',
+          };
+        }
+        seenUserIds.add(rawUserId);
+      }
+
+      const avatarCheck = sanitizeSafeImageUrl(entry.fallbackAvatarUrl);
+      if (!avatarCheck.valid) {
+        return {
+          success: false,
+          error: `Member #${idx + 1} has an invalid fallback avatar URL.`,
+        };
+      }
+
+      const fallbackBio =
+        typeof entry.fallbackBio === 'string' && entry.fallbackBio.trim()
+          ? entry.fallbackBio.trim().slice(0, 400)
+          : null;
+
+      let invitedEmail: string | null = null;
+      if (typeof entry.invitedEmail === 'string' && entry.invitedEmail.trim()) {
+        const cleanedEmail = entry.invitedEmail.trim().toLowerCase();
+        if (!EMAIL_PATTERN.test(cleanedEmail)) {
+          return {
+            success: false,
+            error: `Member #${idx + 1} has an invalid invited email address.`,
+          };
+        }
+        invitedEmail = cleanedEmail;
+      }
+
+      const writerApplicationId =
+        typeof entry.writerApplicationId === 'string' && entry.writerApplicationId.trim()
+          ? entry.writerApplicationId.trim()
+          : null;
+      if (writerApplicationId) {
+        seenApplicationIds.add(writerApplicationId);
+      }
+
+      let startedAt: Date | null = null;
+      if (entry.startedAt !== undefined && entry.startedAt !== null && entry.startedAt !== '') {
+        const parsedStartedAt = new Date(entry.startedAt);
+        if (Number.isNaN(parsedStartedAt.getTime())) {
+          return {
+            success: false,
+            error: `Member #${idx + 1} has an invalid start date.`,
+          };
+        }
+        startedAt = parsedStartedAt;
+      }
+
+      const scope = typeof entry.scope === 'string' && entry.scope.trim()
+        ? entry.scope.trim().slice(0, 240)
+        : null;
+      const status: 'active' | 'alumni' = entry.status === 'alumni' ? 'alumni' : 'active';
+      const displayOrder =
+        typeof entry.displayOrder === 'number' && Number.isFinite(entry.displayOrder)
+          ? Math.floor(entry.displayOrder)
+          : idx;
+
+      prepared.push({
+        campaignId: campaign.id,
+        userId: rawUserId,
+        group,
+        fallbackName: rawFallback,
+        fallbackAvatarUrl: avatarCheck.value,
+        fallbackBio,
+        invitedEmail,
+        writerApplicationId,
+        role,
+        scope,
+        status,
+        startedAt,
+        displayOrder,
+      });
+    }
+
+    if (seenUserIds.size > 0) {
+      const requestedIds = Array.from(seenUserIds);
+      const existingUsers = await prisma.user.findMany({
+        where: { id: { in: requestedIds } },
+        select: { id: true },
+      });
+      const existingIdSet = new Set(existingUsers.map((u) => u.id));
+      const missingIds = requestedIds.filter((id) => !existingIdSet.has(id));
+      if (missingIds.length > 0) {
+        return {
+          success: false,
+          error: `Linked FoodNerve user account not found (${missingIds[0]}).`,
+        };
+      }
+    }
+
+    if (seenApplicationIds.size > 0) {
+      const requestedAppIds = Array.from(seenApplicationIds);
+      const existingApps = await prisma.writerApplication.findMany({
+        where: { id: { in: requestedAppIds } },
+        select: { id: true },
+      });
+      const existingAppSet = new Set(existingApps.map((a) => a.id));
+      const missingAppIds = requestedAppIds.filter((id) => !existingAppSet.has(id));
+      if (missingAppIds.length > 0) {
+        return {
+          success: false,
+          error: `Linked writer application not found (${missingAppIds[0]}).`,
+        };
+      }
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.campaignMember.deleteMany({
+        where: { campaignId: campaign.id },
+      });
+      if (prepared.length > 0) {
+        await tx.campaignMember.createMany({
+          data: prepared,
+        });
+      }
+    });
+
+    const refreshed = await prisma.campaignMember.findMany({
+      where: { campaignId: campaign.id },
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            username: true,
+            avatarUrl: true,
+            bio: true,
+            verified: true,
+          },
+        },
+      },
+      orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
+    });
+
+    const slug = campaign.slug || campaign.id;
+    safeRevalidatePaths([
+      '/',
+      '/books',
+      `/books/${slug}`,
+      '/projects',
+      `/projects/${slug}`,
+      '/innovations',
+      '/innovations/books',
+      `/innovations/books/${slug}`,
+      '/innovations/projects',
+      `/innovations/projects/${slug}`,
+      '/modular-society/foodnerve/support',
+      `/modular-society/foodnerve/support/${campaign.id}`,
+    ]);
+
+    return {
+      success: true,
+      members: refreshed.map((row) => serializeCampaignMemberAdmin(row)),
+    };
+  } catch (error) {
+    console.error('Error upserting campaign members:', error);
+    return {
+      success: false,
+      error: 'Could not save campaign members right now.',
+    };
+  }
+}
+
+// ============================================================
+// 6. ACTOR PERMISSIONS & LIVE WRITER ACTIVITY LOG
+// ============================================================
+
+interface ResolvedBookActorInternal {
+  permissions: BookActorPermissions;
+  error?: string;
+  campaign?: { id: string; slug: string | null };
+  user?: { id: string; name: string; username: string | null; avatarUrl: string | null };
+}
+
+async function resolveBookActorContext(
+  campaignId: string,
+  idToken: string,
+  fallbackUid?: string | null,
+): Promise<ResolvedBookActorInternal> {
+  const denied = (error: string): ResolvedBookActorInternal => ({
+    permissions: {
+      allowed: false,
+      isAdmin: false,
+      canLogWork: false,
+      canEditCharacters: false,
+      canPublishCharacters: false,
+    },
+    error,
+  });
+
+  const cleanedCampaignId = (campaignId || '').trim();
+  const trimmedToken = (idToken || '').trim();
+  const trimmedFallbackUid = (fallbackUid || '').trim();
+
+  if (!cleanedCampaignId) {
+    return denied('Missing campaign reference.');
+  }
+
+  let verifiedUid: string | null = null;
+  let verifiedEmail: string | null = null;
+
+  if (trimmedToken) {
+    try {
+      const decoded = await adminAuth.verifyIdToken(trimmedToken);
+      verifiedUid = typeof decoded.uid === 'string' ? decoded.uid : null;
+      verifiedEmail = typeof decoded.email === 'string' ? decoded.email.toLowerCase() : null;
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (
+        message === 'DEV_MISSING_ADMIN_KEYS' &&
+        process.env.NODE_ENV === 'development' &&
+        trimmedFallbackUid
+      ) {
+        verifiedUid = trimmedFallbackUid;
+      } else {
+        return denied('Authentication verification failed.');
+      }
+    }
+  } else if (
+    process.env.NODE_ENV === 'development' &&
+    !process.env.FIREBASE_PRIVATE_KEY &&
+    trimmedFallbackUid
+  ) {
+    verifiedUid = trimmedFallbackUid;
+  } else {
+    return denied('Missing authentication token.');
+  }
+
+  const lookupFilters: Array<{ firebaseUid?: string; id?: string; email?: string }> = [];
+  if (verifiedUid) {
+    lookupFilters.push({ firebaseUid: verifiedUid });
+    lookupFilters.push({ id: verifiedUid });
+  }
+  if (verifiedEmail) {
+    lookupFilters.push({ email: verifiedEmail });
+  }
+  if (lookupFilters.length === 0) {
+    return denied('Unable to resolve authenticated user.');
+  }
+
+  const [user, campaign] = await Promise.all([
+    prisma.user.findFirst({
+      where: { OR: lookupFilters },
+      include: {
+        organizationMembers: {
+          include: {
+            organization: { select: { isPlatformOwner: true } },
+          },
+        },
+      },
+    }),
+    prisma.campaign.findFirst({
+      where: { OR: [{ id: cleanedCampaignId }, { slug: cleanedCampaignId }] },
+      select: { id: true, slug: true },
+    }),
+  ]);
+
+  if (!user) {
+    return denied('Society user record not found.');
+  }
+  if (!campaign) {
+    return denied('Book or project not found.');
+  }
+
+  const isRoleAdmin = user.role === 'admin' || user.role === 'super_admin';
+  const isPlatformOwnerMember = user.organizationMembers.some(
+    (m) =>
+      Boolean(m.organization?.isPlatformOwner) &&
+      (m.role === 'owner' || m.role === 'admin'),
+  );
+  const isAdmin = isRoleAdmin || isPlatformOwnerMember;
+
+  let activeMember = await prisma.campaignMember.findFirst({
+    where: {
+      campaignId: campaign.id,
+      userId: user.id,
+      status: 'active',
+    },
+    select: {
+      group: true,
+      role: true,
+    },
+  });
+
+  if (!activeMember && user.email) {
+    const normalizedUserEmail = user.email.trim().toLowerCase();
+    const unlinkedCandidates = await prisma.campaignMember.findMany({
+      where: {
+        campaignId: campaign.id,
+        userId: null,
+        invitedEmail: { not: null },
+      },
+      select: {
+        id: true,
+        group: true,
+        role: true,
+        status: true,
+        invitedEmail: true,
+      },
+    });
+    const matchedInvite = unlinkedCandidates.find(
+      (candidate) =>
+        (candidate.invitedEmail || '').trim().toLowerCase() === normalizedUserEmail,
+    );
+
+    if (matchedInvite) {
+      try {
+        await prisma.campaignMember.update({
+          where: { id: matchedInvite.id },
+          data: { userId: user.id },
+        });
+        const slug = campaign.slug || campaign.id;
+        safeRevalidatePaths([
+          `/books/${slug}`,
+          `/projects/${slug}`,
+          `/innovations/books/${slug}`,
+          `/innovations/projects/${slug}`,
+          `/modular-society/foodnerve/support/${campaign.id}`,
+        ]);
+        if (matchedInvite.status === 'active') {
+          activeMember = {
+            group: matchedInvite.group,
+            role: matchedInvite.role,
+          };
+        }
+      } catch (linkError) {
+        // Race-safe fallback if another concurrent request linked this user first
+        console.warn('Auto-link campaign member skipped:', linkError);
+      }
+    }
+  }
+
+  const memberGroup = activeMember ? normalizeMemberGroup(activeMember.group) : null;
+  const canLogWork = isAdmin || Boolean(activeMember);
+  const canEditCharacters = isAdmin || Boolean(activeMember);
+  const canPublishCharacters = isAdmin || memberGroup === 'co_author';
+  const allowed = canLogWork || canEditCharacters || canPublishCharacters;
+
+  if (!allowed) {
+    return denied('Only linked book team members or admins can perform this action.');
+  }
+
+  return {
+    permissions: {
+      allowed: true,
+      isAdmin,
+      canLogWork,
+      canEditCharacters,
+      canPublishCharacters,
+      userId: user.id,
+      displayName: user.name,
+      role: activeMember?.role || (isAdmin ? 'Admin' : 'Contributor'),
+      ...(memberGroup ? { group: memberGroup } : {}),
+    },
+    campaign: { id: campaign.id, slug: campaign.slug },
+    user: {
+      id: user.id,
+      name: user.name,
+      username: user.username ?? null,
+      avatarUrl: user.avatarUrl ?? null,
+    },
+  };
+}
+
+export async function resolveBookActorRole(
+  campaignId: string,
+  idToken: string,
+  fallbackUid?: string | null,
+): Promise<BookActorPermissions> {
+  try {
+    const resolved = await resolveBookActorContext(campaignId, idToken, fallbackUid);
+    return resolved.permissions;
+  } catch (error) {
+    console.error('Error resolving book actor role:', error);
+    return {
+      allowed: false,
+      isAdmin: false,
+      canLogWork: false,
+      canEditCharacters: false,
+      canPublishCharacters: false,
+    };
+  }
+}
+
+export async function checkBookWorkerPermissions(
+  campaignId: string,
+  idToken: string,
+  fallbackUid?: string | null,
+): Promise<BookActorPermissions> {
+  return resolveBookActorRole(campaignId, idToken, fallbackUid);
+}
+
+export async function checkCanLogBookWork(
+  campaignId: string,
+  idToken: string,
+  fallbackUid?: string | null,
+): Promise<{ allowed: boolean; displayName?: string; role?: string }> {
+  const perms = await resolveBookActorRole(campaignId, idToken, fallbackUid);
+  if (!perms.canLogWork) {
+    return { allowed: false };
+  }
+  return {
+    allowed: true,
+    displayName: perms.displayName,
+    role: perms.role,
+  };
+}
+
+export async function submitBookWorkLog(input: {
+  campaignId: string;
+  idToken: string;
+  fallbackUid?: string | null;
+  chapterNumber?: number | null;
+  workType: WorkLogType;
+  publicSummary: string;
+  imageUrl?: string | null;
+  privateNote?: string | null;
+}): Promise<{ success: boolean; log?: PublicWorkLogEntry; error?: string }> {
+  try {
+    const resolved = await resolveBookActorContext(
+      input.campaignId,
+      input.idToken,
+      input.fallbackUid,
+    );
+    if (!resolved.permissions.canLogWork || !resolved.campaign || !resolved.user) {
+      return {
+        success: false,
+        error: resolved.error || 'Only linked team members or admins can log work.',
+      };
+    }
+
+    const workType = normalizeWorkLogType(input.workType);
+    if (!workType) {
+      return { success: false, error: 'Please pick a valid work type.' };
+    }
+
+    const publicSummary = (input.publicSummary || '').trim();
+    if (publicSummary.length < 8 || publicSummary.length > 500) {
+      return {
+        success: false,
+        error: 'Summary must be between 8 and 500 characters.',
+      };
+    }
+
+    const imageCheck = sanitizeSafeImageUrl(input.imageUrl);
+    if (!imageCheck.valid) {
+      return {
+        success: false,
+        error: 'Image URL must be a valid http(s) link or /images/... path.',
+      };
+    }
+
+    const privateNote =
+      typeof input.privateNote === 'string' && input.privateNote.trim()
+        ? input.privateNote.trim().slice(0, 1000)
+        : null;
+
+    let chapterNumber: number | null = null;
+    if (input.chapterNumber !== undefined && input.chapterNumber !== null) {
+      const parsedChapter = Math.floor(Number(input.chapterNumber));
+      if (!Number.isFinite(parsedChapter) || parsedChapter < 1 || parsedChapter > 99) {
+        return { success: false, error: 'Chapter number must be between 1 and 99.' };
+      }
+      chapterNumber = parsedChapter;
+    }
+
+    const created = await prisma.campaignWorkLog.create({
+      data: {
+        campaignId: resolved.campaign.id,
+        userId: resolved.user.id,
+        authorName: resolved.permissions.displayName || resolved.user.name,
+        authorAvatarUrl: resolved.user.avatarUrl,
+        chapterNumber,
+        workType,
+        publicSummary,
+        imageUrl: imageCheck.value,
+        privateNote,
+      },
+      select: {
+        id: true,
+        campaignId: true,
+        authorName: true,
+        authorAvatarUrl: true,
+        chapterNumber: true,
+        workType: true,
+        publicSummary: true,
+        imageUrl: true,
+        createdAt: true,
+      },
+    });
+
+    const slug = resolved.campaign.slug || resolved.campaign.id;
+    safeRevalidatePaths([
+      `/books/${slug}`,
+      `/projects/${slug}`,
+      `/innovations/books/${slug}`,
+      `/innovations/projects/${slug}`,
+      `/modular-society/foodnerve/support/${resolved.campaign.id}`,
+    ]);
+
+    return {
+      success: true,
+      log: {
+        id: created.id,
+        campaignId: created.campaignId,
+        authorName: created.authorName,
+        authorHandle: resolved.user.username ?? null,
+        authorAvatarUrl: created.authorAvatarUrl ?? null,
+        authorGroup:
+          resolved.permissions.group ?? (resolved.permissions.isAdmin ? 'technical' : 'writer'),
+        chapterNumber: created.chapterNumber ?? null,
+        workType: normalizeWorkLogType(created.workType) || workType,
+        publicSummary: created.publicSummary,
+        imageUrl: created.imageUrl ?? null,
+        createdAt: created.createdAt.toISOString(),
+      },
+    };
+  } catch (error) {
+    console.error('Error submitting book work log:', error);
+    return {
+      success: false,
+      error: 'Could not save your progress update right now. Please try again.',
+    };
   }
 }

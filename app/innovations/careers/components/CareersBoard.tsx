@@ -496,7 +496,7 @@ export default function CareersBoard({
   }[selectedTier] || null;
 
   return (
-    <Container maxWidth="xl" sx={{ mt: -6, position: "relative", zIndex: 10, px: { xs: 2, sm: 3, md: 6 } }}>
+    <Container maxWidth="xl" sx={{ mt: 0, position: "relative", zIndex: 10, px: { xs: 2, sm: 3, md: 6 } }}>
       
       {/* ── 1. GLOBAL SEARCH BAR (ATOP THE PILLS) ── */}
       <Box sx={{ maxWidth: 640, mx: "auto", mb: 3 }}>
