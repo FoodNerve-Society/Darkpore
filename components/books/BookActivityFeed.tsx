@@ -852,14 +852,9 @@ export default function BookActivityFeed({
               </Stack>
             )}
 
-            {/* Independent X-style cards with grouped corner radii and scroll-triggered upward vertical flip */}
+            {/* Independent X-style cards with grouped corner radii and lightweight scroll reveal */}
             {filteredLogs.length > 0 ? (
-              <Stack
-                spacing={1.15}
-                sx={{
-                  perspective: '1100px',
-                }}
-              >
+              <Stack spacing={1.15}>
                 {filteredLogs.map((entry, idx) => {
                   const total = filteredLogs.length;
                   const cardRadius =
@@ -889,20 +884,14 @@ export default function BookActivityFeed({
                     <motion.article
                       key={entry.id}
                       initial={
-                        prefersReducedMotion
-                          ? { opacity: 1 }
-                          : { opacity: 0, y: 26, rotateX: 16, scale: 0.975 }
+                        prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 12 }
                       }
-                      whileInView={{ opacity: 1, y: 0, rotateX: 0, scale: 1 }}
+                      whileInView={{ opacity: 1, y: 0 }}
                       viewport={{ once: true, amount: 0.16 }}
                       transition={{
-                        duration: 0.54,
-                        delay: Math.min(idx, 3) * 0.06,
+                        duration: 0.38,
+                        delay: Math.min(idx, 3) * 0.05,
                         ease: [0.22, 1, 0.36, 1],
-                      }}
-                      style={{
-                        transformOrigin: 'center top',
-                        willChange: 'transform, opacity',
                       }}
                     >
                       <Box

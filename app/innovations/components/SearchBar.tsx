@@ -40,7 +40,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({ value, onChange, themeColo
                 <InputBase
                     sx={{ ml: 1, flex: 1 }}
                     placeholder="Search ecosystem"
-                    inputProps={{ 'aria-label': 'search ecosystem' }}
+                    slotProps={{ input: { 'aria-label': 'search ecosystem' } }}
                     value={value}
                     onChange={(e) => onChange(e.target.value)}
                 />

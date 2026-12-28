@@ -24,7 +24,10 @@ export async function generateMetadata({ params }: BookDetailPageProps): Promise
   }
 
   const description = item.subtitle || item.description.slice(0, 180);
-  const ogImage = item.imageUrl || '/images/writers-og-1200x630.jpg';
+  const ogImage =
+    item.slug === 'these-sons-shall-rise'
+      ? 'https://foodnerve.com/images/books/og-these-sons-shall-rise.jpg'
+      : 'https://foodnerve.com/images/books/og-foodnerve-books.jpg';
 
   return {
     title: item.title,
@@ -40,6 +43,7 @@ export async function generateMetadata({ params }: BookDetailPageProps): Promise
           url: ogImage,
           width: 1200,
           height: 630,
+          type: 'image/jpeg',
           alt: item.title,
         },
       ],
@@ -48,7 +52,15 @@ export async function generateMetadata({ params }: BookDetailPageProps): Promise
       card: 'summary_large_image',
       title: `${item.title} | FoodNerve Books`,
       description,
-      images: [ogImage],
+      images: [
+        {
+          url: ogImage,
+          width: 1200,
+          height: 630,
+          type: 'image/jpeg',
+          alt: item.title,
+        },
+      ],
     },
   };
 }

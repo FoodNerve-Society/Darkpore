@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import {
   Avatar,
@@ -70,12 +70,15 @@ export function TwitterVerifiedBadge({ size = 17 }: { size?: number }) {
 export function formatTenureSince(
   startedAt?: string | null,
   unit: 'book' | 'desk' = 'book',
+  hydrated = true,
 ): string | null {
   if (!startedAt) return null;
   const parsed = new Date(startedAt);
   if (Number.isNaN(parsed.getTime())) return null;
 
   const dateLabel = UTC_DATE_FORMATTER.format(parsed);
+  if (!hydrated) return `Started ${dateLabel}`;
+
   const now = new Date();
   const todayUtcMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   const startUtcMs = Date.UTC(
@@ -168,6 +171,12 @@ export default function WriterDossierModal({
   onClose,
   member,
 }: WriterDossierModalProps) {
+  const hydrated = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
+
   if (!member) return null;
 
   const dossier = member.writerDossier ?? null;
@@ -177,6 +186,7 @@ export default function WriterDossierModal({
   const tenureLabel = formatTenureSince(
     member.startedAt,
     member.group === 'writer' ? 'desk' : 'book',
+    hydrated,
   );
   const appliedDateLabel = formatUtcDate(dossier?.appliedAt);
   const videoUrl = dossier?.videoUrl?.trim() || null;
@@ -207,6 +217,8 @@ export default function WriterDossierModal({
         },
         paper: {
           sx: {
+            m: { xs: 1.25, sm: 4 },
+            width: { xs: 'calc(100% - 20px)', sm: '100%' },
             borderRadius: '26px',
             overflow: 'hidden',
             background:
@@ -497,16 +509,17 @@ export default function WriterDossierModal({
                   boxShadow: '0 14px 30px -18px rgba(15, 23, 42, 0.45)',
                 }}
               >
-                <video
+                <Box
+                  component="video"
                   controls
                   playsInline
                   preload="metadata"
                   src={videoUrl}
-                  style={{
+                  sx={{
                     width: '100%',
-                    maxHeight: 360,
+                    maxHeight: { xs: 250, sm: 360 },
                     display: 'block',
-                    backgroundColor: '#0F172A',
+                    bgcolor: '#0F172A',
                   }}
                 />
               </Box>

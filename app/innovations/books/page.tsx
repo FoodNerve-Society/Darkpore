@@ -22,11 +22,21 @@ export async function generateMetadata(): Promise<Metadata> {
       url: 'https://foodnerve.com/books',
       siteName: 'FoodNerve',
       type: 'website',
+      images: [
+        {
+          url: 'https://foodnerve.com/images/books/og-foodnerve-books.jpg',
+          width: 1200,
+          height: 630,
+          type: 'image/jpeg',
+          alt: 'FoodNerve Books',
+        },
+      ],
     },
     twitter: {
       card: 'summary_large_image',
       title: 'FoodNerve Books | Primary-source research built in the open',
       description,
+      images: ['https://foodnerve.com/images/books/og-foodnerve-books.jpg'],
     },
   };
 }

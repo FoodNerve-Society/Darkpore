@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
@@ -184,8 +184,11 @@ const stickerSheen = keyframes`
   }
 `;
 
-const PARCHMENT_GRAIN_URI =
-  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.3'/%3E%3C/svg%3E\")";
+const HERO_ARCH_MASK_URI =
+  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cpath fill='black' d='M 0 0 L 100 0 L 100 100 Q 50 81 0 100 Z'/%3E%3C/svg%3E\")";
+
+const HERO_ARCH_MASK_MOBILE_URI =
+  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cpath fill='black' d='M 0 0 L 100 0 L 100 100 Q 50 93 0 100 Z'/%3E%3C/svg%3E\")";
 
 interface ContributionTypeMeta {
   shortLabel: string;
@@ -290,6 +293,7 @@ function formatDateShort(iso: string): string {
       month: 'short',
       day: 'numeric',
       year: 'numeric',
+      timeZone: 'UTC',
     });
   } catch {
     return '';
@@ -331,15 +335,15 @@ function LaunchBookSticker({
       aria-label={`${badgeLabel}, ${ariaDetail}`}
       sx={{
         position: 'absolute',
-        bottom: { xs: -16, sm: -18 },
-        right: { xs: -10, sm: -22 },
+        bottom: { xs: -14, sm: -18 },
+        right: { xs: -8, sm: -22 },
         zIndex: 6,
         overflow: 'hidden',
         display: 'inline-flex',
         alignItems: 'center',
-        gap: 1.05,
-        px: { xs: 1.65, sm: 1.95 },
-        py: { xs: 0.88, sm: 1 },
+        gap: { xs: 0.85, sm: 1.05 },
+        px: { xs: 1.4, sm: 1.95 },
+        py: { xs: 0.78, sm: 1 },
         borderRadius: '14px',
         border: '1px solid rgba(114, 74, 34, 0.42)',
         background: isPublished
@@ -358,13 +362,13 @@ function LaunchBookSticker({
           content: '""',
           position: 'absolute',
           inset: 0,
-          backgroundImage: PARCHMENT_GRAIN_URI,
-          mixBlendMode: 'multiply',
-          opacity: 0.48,
+          background:
+            'radial-gradient(circle at 18% 22%, rgba(255, 252, 240, 0.42) 0%, transparent 52%), radial-gradient(circle at 86% 84%, rgba(120, 72, 26, 0.16) 0%, transparent 58%), linear-gradient(115deg, rgba(255, 250, 235, 0.18) 0%, transparent 45%, rgba(114, 70, 26, 0.12) 100%)',
           pointerEvents: 'none',
         },
         '&::after': {
           content: '""',
+          display: { xs: 'none', sm: 'block' },
           position: 'absolute',
           top: 0,
           bottom: 0,
@@ -518,11 +522,12 @@ function AuthorsHeroSticker({
       sx={{
         position: 'relative',
         overflow: 'hidden',
+        maxWidth: '100%',
         display: 'inline-flex',
         alignItems: 'center',
-        gap: 1.25,
-        px: { xs: 1.4, sm: 1.75 },
-        py: 0.78,
+        gap: { xs: 0.85, sm: 1.25 },
+        px: { xs: 1.1, sm: 1.75 },
+        py: { xs: 0.58, sm: 0.78 },
         borderRadius: '14px',
         border: '1px solid rgba(114, 74, 34, 0.42)',
         background: 'linear-gradient(135deg, #F5E8CC 0%, #E9D3AA 52%, #DCBF8C 100%)',
@@ -530,7 +535,7 @@ function AuthorsHeroSticker({
         cursor: 'pointer',
         textAlign: 'left',
         fontFamily: SANS_FONT,
-        transform: 'rotate(2deg)',
+        transform: { xs: 'rotate(1deg)', sm: 'rotate(2deg)' },
         transformOrigin: 'center center',
         boxShadow:
           '0 14px 28px -8px rgba(15, 10, 6, 0.44), 0 4px 10px -2px rgba(15, 10, 6, 0.26), inset 0 0 14px rgba(107, 65, 24, 0.22), inset 0 1px 0 rgba(255, 250, 238, 0.65)',
@@ -540,13 +545,13 @@ function AuthorsHeroSticker({
           content: '""',
           position: 'absolute',
           inset: 0,
-          backgroundImage: PARCHMENT_GRAIN_URI,
-          mixBlendMode: 'multiply',
-          opacity: 0.48,
+          background:
+            'radial-gradient(circle at 18% 22%, rgba(255, 252, 240, 0.42) 0%, transparent 52%), radial-gradient(circle at 86% 84%, rgba(120, 72, 26, 0.16) 0%, transparent 58%), linear-gradient(115deg, rgba(255, 250, 235, 0.18) 0%, transparent 45%, rgba(114, 70, 26, 0.12) 100%)',
           pointerEvents: 'none',
         },
         '&::after': {
           content: '""',
+          display: { xs: 'none', sm: 'block' },
           position: 'absolute',
           top: 0,
           bottom: 0,
@@ -595,14 +600,14 @@ function AuthorsHeroSticker({
                 },
               }}
               sx={{
-                width: { xs: 30, sm: 34 },
-                height: { xs: 30, sm: 34 },
-                ml: idx > 0 ? -1.1 : 0,
+                width: { xs: 26, sm: 34 },
+                height: { xs: 26, sm: 34 },
+                ml: idx > 0 ? { xs: -0.9, sm: -1.1 } : 0,
                 border: '2px solid #F4E7CA',
                 bgcolor: idx === 0 ? '#3E1A14' : '#2B1708',
                 color: '#FDF4E3',
                 fontFamily: SERIF_FONT,
-                fontSize: '0.72rem',
+                fontSize: { xs: '0.64rem', sm: '0.72rem' },
                 fontWeight: 700,
                 boxShadow: '0 2px 6px rgba(20, 10, 4, 0.3)',
                 transition: 'margin-left 0.28s cubic-bezier(0.34, 1.56, 0.64, 1)',
@@ -660,13 +665,13 @@ function AuthorsHeroSticker({
           component="span"
           sx={{
             display: 'block',
-            fontSize: '0.6rem',
+            fontSize: { xs: '0.54rem', sm: '0.6rem' },
             fontWeight: 800,
             letterSpacing: '0.1em',
             textTransform: 'uppercase',
             color: '#6B421D',
             lineHeight: 1.1,
-            mb: 0.25,
+            mb: 0.2,
           }}
         >
           {authors.length > 1 ? 'Co-Authors' : 'Author'}
@@ -675,7 +680,7 @@ function AuthorsHeroSticker({
           component="span"
           sx={{
             display: 'block',
-            fontSize: { xs: '0.73rem', sm: '0.78rem' },
+            fontSize: { xs: '0.68rem', sm: '0.78rem' },
             fontWeight: 800,
             color: '#2B1708',
             lineHeight: 1.2,
@@ -719,7 +724,7 @@ function DetailBookCover({
           position: 'relative',
           width: '100%',
           aspectRatio: '3 / 4',
-          maxWidth: { xs: 250, sm: 280, md: 310 },
+          maxWidth: { xs: 196, sm: 250, md: 310 },
           mx: 'auto',
           borderRadius: '4px 16px 16px 4px',
           overflow: 'hidden',
@@ -787,15 +792,15 @@ function DetailBookCover({
             justifyContent: 'space-between',
             alignItems: 'center',
             textAlign: 'center',
-            p: { xs: 2.75, sm: 3.25 },
-            pl: { xs: 3.5, sm: 4 },
+            p: { xs: 2, sm: 3.25 },
+            pl: { xs: 2.75, sm: 4 },
           }}
         >
           <Box sx={{ width: '100%' }}>
             <Typography
               sx={{
                 fontFamily: SANS_FONT,
-                fontSize: '0.62rem',
+                fontSize: { xs: '0.52rem', sm: '0.62rem' },
                 fontWeight: 700,
                 letterSpacing: '0.18em',
                 textTransform: 'uppercase',
@@ -808,7 +813,7 @@ function DetailBookCover({
             <Typography
               sx={{
                 fontFamily: SERIF_FONT,
-                fontSize: { xs: '1.8rem', sm: '2.1rem' },
+                fontSize: { xs: '1.35rem', sm: '1.85rem', md: '2.1rem' },
                 fontWeight: 600,
                 lineHeight: 1.04,
                 letterSpacing: '-0.02em',
@@ -827,7 +832,10 @@ function DetailBookCover({
                 key={author.name}
                 sx={{
                   fontFamily: SERIF_FONT,
-                  fontSize: idx === 0 ? '0.78rem' : '0.68rem',
+                  fontSize:
+                    idx === 0
+                      ? { xs: '0.62rem', sm: '0.78rem' }
+                      : { xs: '0.55rem', sm: '0.68rem' },
                   fontWeight: idx === 0 ? 600 : 500,
                   letterSpacing: '0.08em',
                   textTransform: 'uppercase',
@@ -855,7 +863,7 @@ function DetailBookCover({
         position: 'relative',
         width: '100%',
         aspectRatio: '3 / 4',
-        maxWidth: { xs: 250, sm: 280, md: 300 },
+        maxWidth: { xs: 196, sm: 250, md: 300 },
         mx: 'auto',
         borderRadius: '4px 16px 16px 4px',
         overflow: 'hidden',
@@ -951,13 +959,13 @@ function HeroTypewriterBlock({
         aria-live="off"
         sx={{
           fontFamily: SERIF_FONT,
-          fontSize: { xs: '2rem', sm: '2.65rem', md: '3.15rem' },
+          fontSize: { xs: '1.68rem', sm: '2.5rem', md: '3.15rem' },
           fontWeight: 500,
           lineHeight: 1.1,
           letterSpacing: '-0.025em',
           color: theme.ink,
           maxWidth: '21ch',
-          minHeight: { xs: '5.5rem', sm: '6.8rem', md: '7.6rem' },
+          minHeight: { xs: '5.4rem', sm: '6.8rem', md: '7.6rem' },
           mb: 1.75,
         }}
       >
@@ -1092,7 +1100,11 @@ export interface BookOrProjectDetailViewProps {
 }
 
 export default function BookOrProjectDetailView({ item }: BookOrProjectDetailViewProps) {
-  const heroArchClipId = `hero-arch-${useId().replace(/:/g, '')}`;
+  const hydrated = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
   const isBook = item.tier === 'book';
   const presentation = useMemo(
     () => resolveBookPresentation(item.slug, item.title, item.imageUrl),
@@ -1570,27 +1582,13 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
         sx={{
           position: 'relative',
           color: theme.ink,
-          pt: { xs: 13, md: 15.5 },
-          pb: { xs: 2, md: 10.5 },
+          pt: { xs: 14, sm: 14.5, md: 15.5 },
+          pb: { xs: 12, sm: 12, md: 10.5 },
           overflowX: 'clip',
           overflowY: 'visible',
         }}
       >
-        {/* Static transparent SVG clipPath for the open-book concave bottom arch */}
-        <svg
-          aria-hidden="true"
-          width="0"
-          height="0"
-          style={{ position: 'absolute', pointerEvents: 'none' }}
-        >
-          <defs>
-            <clipPath id={heroArchClipId} clipPathUnits="objectBoundingBox">
-              <path d="M 0 0 L 1 0 L 1 1 Q 0.5 0.81 0 1 Z" />
-            </clipPath>
-          </defs>
-        </svg>
-
-        {/* Dark hero backdrop + ambient bloom clipped cleanly by the animated open-book arch */}
+        {/* Dark hero backdrop + ambient bloom masked cleanly by the open-book concave bottom arch */}
         <Box
           aria-hidden="true"
           sx={{
@@ -1600,8 +1598,12 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
             pointerEvents: 'none',
             zIndex: 0,
             background: theme.barGradient,
-            clipPath: `url(#${heroArchClipId})`,
-            WebkitClipPath: `url(#${heroArchClipId})`,
+            maskImage: { xs: HERO_ARCH_MASK_MOBILE_URI, md: HERO_ARCH_MASK_URI },
+            WebkitMaskImage: { xs: HERO_ARCH_MASK_MOBILE_URI, md: HERO_ARCH_MASK_URI },
+            maskSize: '100% 100%',
+            WebkitMaskSize: '100% 100%',
+            maskRepeat: 'no-repeat',
+            WebkitMaskRepeat: 'no-repeat',
           }}
         >
           <Box
@@ -1623,8 +1625,8 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
               justifyContent: 'space-between',
               alignItems: 'center',
               flexWrap: 'wrap',
-              gap: 1.5,
-              mb: { xs: 3.5, md: 4.5 },
+              gap: { xs: 1, sm: 1.5 },
+              mb: { xs: 2.25, md: 4.5 },
             }}
           >
             <Link
@@ -1657,10 +1659,10 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
 
           <Grid
             container
-            spacing={{ xs: 4, md: 7 }}
+            spacing={{ xs: 3.25, md: 7 }}
             sx={{
               alignItems: { xs: 'center', md: 'flex-end' },
-              flexDirection: { xs: 'column-reverse', md: 'row' },
+              flexDirection: { xs: 'column', md: 'row' },
             }}
           >
             {/* LEFT: Soft-cover book bridging halfway across the open-book arch + hand-placed release sticker */}
@@ -1669,14 +1671,14 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
               sx={{
                 position: 'relative',
                 zIndex: 3,
-                mb: { xs: -16, sm: -18, md: -24 },
+                mb: { xs: 0, md: -24 },
               }}
             >
               <Box
                 sx={{
                   position: 'relative',
                   width: '100%',
-                  maxWidth: { xs: 250, sm: 280, md: 310 },
+                  maxWidth: { xs: 196, sm: 250, md: 310 },
                   mx: 'auto',
                 }}
               >
@@ -1881,8 +1883,8 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
                       sx={{
                         borderColor: 'rgba(255, 245, 232, 0.3)',
                         color: theme.ink,
-                        bgcolor: 'rgba(255, 255, 255, 0.06)',
-                        backdropFilter: 'blur(8px)',
+                        bgcolor: 'rgba(255, 255, 255, 0.08)',
+                        backdropFilter: { xs: 'none', sm: 'blur(8px)' },
                         fontFamily: SANS_FONT,
                         fontWeight: 600,
                         fontSize: '0.94rem',
@@ -1917,7 +1919,7 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
             position: 'relative',
             width: '100%',
             scrollMarginTop: '96px',
-            pt: { xs: 20, sm: 22, md: 20 },
+            pt: { xs: 2.5, sm: 4, md: 20 },
             px: 2,
           }}
         >
@@ -2121,7 +2123,7 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
             width: '100%',
             overflowX: 'clip',
             scrollMarginTop: '96px',
-            pt: { xs: 20, sm: 22, md: 20 },
+            pt: { xs: 2.5, sm: 4, md: 20 },
           }}
         >
         {/* Frosted tab bar: rounded top, flatter bottom with clean breathing space above the section */}
@@ -2133,25 +2135,25 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
             alignItems: 'center',
             position: 'relative',
             zIndex: 3,
-            px: 2,
+            px: { xs: 1.25, sm: 2 },
             mb: { xs: 1.5, sm: 2 },
           }}
         >
-          <Box sx={{ position: 'relative', width: 'max-content', maxWidth: '100%' }}>
+          <Box sx={{ position: 'relative', width: { xs: '100%', sm: 'max-content' }, maxWidth: '100%' }}>
             <Box
               role="tablist"
               aria-label={isBook ? 'Book sections' : 'Project sections'}
               sx={{
                 width: '100%',
                 display: 'flex',
-                justifyContent: { xs: 'flex-start', sm: 'center' },
+                justifyContent: { xs: 'space-between', sm: 'center' },
                 alignItems: 'center',
                 overflowX: 'auto',
-                p: 0.75,
-                gap: 1.1,
-                bgcolor: 'rgba(251, 247, 238, 0.84)',
-                backdropFilter: 'blur(20px) saturate(140%)',
-                WebkitBackdropFilter: 'blur(20px) saturate(140%)',
+                p: { xs: 0.55, sm: 0.75 },
+                gap: { xs: 0.3, sm: 1.1 },
+                bgcolor: { xs: 'rgba(251, 247, 238, 0.96)', sm: 'rgba(251, 247, 238, 0.84)' },
+                backdropFilter: { xs: 'none', sm: 'blur(10px)' },
+                WebkitBackdropFilter: { xs: 'none', sm: 'blur(10px)' },
                 borderRadius: '30px 30px 10px 10px',
                 border: '1px solid rgba(180, 145, 95, 0.24)',
                 boxShadow:
@@ -2184,8 +2186,9 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
                     aria-controls={`book-tabpanel-${tab.key}`}
                     onClick={() => selectDetailTab(tab.key)}
                     sx={{
-                      px: { xs: 2, sm: 2.8 },
-                      py: 1.15,
+                      flex: { xs: '1 1 auto', sm: '0 0 auto' },
+                      px: { xs: 0.75, sm: 2.8 },
+                      py: { xs: 0.95, sm: 1.15 },
                       position: 'relative',
                       zIndex: 2,
                       border: 'none',
@@ -2193,7 +2196,7 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
                       color: active ? '#ffffff' : '#475569',
                       cursor: 'pointer',
                       whiteSpace: 'nowrap',
-                      transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
+                      transition: 'color 0.25s ease',
                       borderRadius: tabRadius,
                       outline: 'none',
                       '&:hover': {
@@ -2208,7 +2211,8 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
                       sx={{
                         display: 'flex',
                         flexDirection: 'row',
-                        gap: 1,
+                        justifyContent: 'center',
+                        gap: { xs: 0.45, sm: 1 },
                         alignItems: 'center',
                         position: 'relative',
                         zIndex: 2,
@@ -2228,7 +2232,7 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
                             fontFamily: SANS_FONT,
                             fontWeight: active ? 900 : 700,
                             textTransform: 'none',
-                            fontSize: { xs: '0.85rem', sm: '0.92rem' },
+                            fontSize: { xs: '0.75rem', sm: '0.92rem' },
                             letterSpacing: '-0.01em',
                           }}
                         >
@@ -2242,9 +2246,9 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
                             sx={{
                               position: 'absolute',
                               top: -2,
-                              right: -7,
-                              width: 6.5,
-                              height: 6.5,
+                              right: { xs: -6, sm: -7 },
+                              width: { xs: 5.5, sm: 6.5 },
+                              height: { xs: 5.5, sm: 6.5 },
                               borderRadius: '999px',
                               bgcolor: active ? '#FEF08A' : '#10b981',
                               boxShadow: active
@@ -2265,11 +2269,11 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
                           sx={{
                             bgcolor: active ? 'rgba(255,255,255,0.25)' : 'rgba(0,0,0,0.06)',
                             color: active ? '#ffffff' : '#64748b',
-                            ml: tab.liveDot ? 0.5 : 0,
-                            px: 0.9,
+                            ml: tab.liveDot ? { xs: 0.3, sm: 0.5 } : 0,
+                            px: { xs: 0.55, sm: 0.9 },
                             py: 0.2,
                             borderRadius: '999px',
-                            fontSize: '0.7rem',
+                            fontSize: { xs: '0.64rem', sm: '0.7rem' },
                             fontWeight: 800,
                             fontVariantNumeric: 'tabular-nums',
                           }}
@@ -2300,11 +2304,11 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
           </Box>
         </Box>
 
-        {/* CONTINUOUS 120FPS GPU CAROUSEL TRACK: 80%-WIDE TINTED GLASS SECTIONS WITH REAL ANGLED PEEKING NEIGHBORS */}
+        {/* CONTINUOUS CAROUSEL TRACK ON DESKTOP; ACTIVE-ONLY 95% CARD ON PHONES (PURE CSS, SSR-SAFE) */}
         <Box sx={{ width: '100%', maxWidth: '100%', overflowX: 'clip', overflowY: 'visible', pt: 2, pb: 6 }}>
           <Box
             sx={{
-              width: { xs: '92%', sm: '86%', md: '80%' },
+              width: { xs: '95%', sm: '86%', md: '80%' },
               maxWidth: 1280,
               mx: 'auto',
               overflow: 'visible',
@@ -2314,12 +2318,14 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
               sx={{
                 display: 'flex',
                 alignItems: 'flex-start',
-                gap: '24px',
-                transform: `translate3d(calc(-${activeTabIndex} * (100% + 24px)), 0, 0)`,
+                gap: { xs: 0, sm: '24px' },
+                transform: {
+                  xs: 'none',
+                  sm: `translate3d(calc(-${activeTabIndex} * (100% + 24px)), 0, 0)`,
+                },
                 transition: prefersReducedMotion
                   ? 'none'
-                  : 'transform 0.56s cubic-bezier(0.22, 1, 0.36, 1)',
-                willChange: 'transform',
+                  : { xs: 'none', sm: 'transform 0.56s cubic-bezier(0.22, 1, 0.36, 1)' },
               }}
             >
               {detailTabs.map((tab, idx) => {
@@ -2335,35 +2341,44 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
                     aria-labelledby={`book-tab-${tab.key}`}
                     sx={{
                       position: 'relative',
+                      display: { xs: isActive ? 'block' : 'none', sm: 'block' },
                       flex: '0 0 100%',
                       width: '100%',
                       minWidth: 0,
                       background: glass.surface,
                       border: `1px solid ${glass.border}`,
                       borderRadius: '10px 10px 34px 34px',
-                      p: { xs: 2.5, sm: 4, md: 5.5 },
+                      p: { xs: 2, sm: 4, md: 5.5 },
                       boxShadow: `${glass.shadow}, inset 0 1px 0 rgba(255, 253, 246, 0.94)`,
                       opacity: isActive ? 1 : 0.74,
                       maxHeight: isActive ? 'none' : 500,
                       overflow: isActive ? 'visible' : 'hidden',
-                      transform: isActive
-                        ? 'rotate(0deg) scale(1)'
-                        : offset < 0
-                          ? 'rotate(-2.2deg) scale(0.955)'
-                          : 'rotate(2.2deg) scale(0.955)',
+                      transform: {
+                        xs: 'none',
+                        sm: isActive
+                          ? 'rotate(0deg) scale(1)'
+                          : offset < 0
+                            ? 'rotate(-2.2deg) scale(0.955)'
+                            : 'rotate(2.2deg) scale(0.955)',
+                      },
                       transformOrigin: offset < 0 ? 'top right' : 'top left',
                       transition: prefersReducedMotion
                         ? 'none'
-                        : 'transform 0.56s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.42s ease, box-shadow 0.42s ease',
-                      willChange: 'transform, opacity',
+                        : {
+                            xs: 'none',
+                            sm: 'transform 0.56s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.42s ease, box-shadow 0.42s ease',
+                          },
                       ...(!isActive && {
                         cursor: 'pointer',
                         '&:hover': {
                           opacity: 0.94,
-                          transform:
-                            offset < 0
-                              ? 'rotate(-1deg) translateX(8px) scale(0.97)'
-                              : 'rotate(1deg) translateX(-8px) scale(0.97)',
+                          transform: {
+                            xs: 'none',
+                            sm:
+                              offset < 0
+                                ? 'rotate(-1deg) translateX(8px) scale(0.97)'
+                                : 'rotate(1deg) translateX(-8px) scale(0.97)',
+                          },
                         },
                       }),
                     }}
@@ -2578,7 +2593,7 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
 
                 <Grid container spacing={2}>
                   {bookAuthors.map((author, idx) => {
-                    const authorTenure = formatTenureSince(author.startedAt, 'book');
+                    const authorTenure = formatTenureSince(author.startedAt, 'book', hydrated);
                     return (
                       <Grid key={author.name} size={{ xs: 12, sm: bookAuthors.length > 1 ? 6 : 12 }}>
                         <Box
@@ -2773,7 +2788,7 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
                 <Grid container spacing={2}>
                   {technicalAndSupportingTeam.map((member) => {
                     const linked = member.linkedAccount;
-                    const memberTenure = formatTenureSince(member.startedAt, 'book');
+                    const memberTenure = formatTenureSince(member.startedAt, 'book', hydrated);
                     const isVerifiedAccount = Boolean(linked?.userId);
                     return (
                       <Grid key={`${member.name}-${member.role}`} size={{ xs: 12, md: 6 }}>
@@ -3010,7 +3025,7 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
                     const linked = member.linkedAccount;
                     const dossier = member.writerDossier ?? null;
                     const isVerifiedAccount = Boolean(linked?.userId);
-                    const writerTenure = formatTenureSince(member.startedAt, 'desk');
+                    const writerTenure = formatTenureSince(member.startedAt, 'desk', hydrated);
                     const hasDossier = Boolean(dossier);
                     const academicTeaser = dossier
                       ? [dossier.university, dossier.fieldOfStudy].filter(Boolean).join(' · ')
@@ -4030,14 +4045,14 @@ function ChapterLedgerRow({
   const showPeopleStrip = isBook && (canEditCharacters || publicCharacters.length > 0);
   const hasWatercolorStoryboard = isBook;
   const parentsIllustrationIndex = ((Math.max(1, chapter.number) - 1) % 13) + 1;
-  const parentsIllustrationSrc = `/images/books/illustrations/ch${parentsIllustrationIndex}-parents-asking.png?v=3`;
+  const parentsIllustrationSrc = `/images/books/illustrations/ch${parentsIllustrationIndex}-parents-asking.webp`;
   const isDrJokeTurn = chapter.number % 2 === 1;
   const coAuthorSpeakerLabel = isDrJokeTurn
     ? 'Dr. Joke Sanwo-Olu (Co-Author) answers'
     : 'Dr. Adefolami (Co-Author) answers';
   const coAuthorPortraitSrc = isDrJokeTurn
-    ? '/images/books/illustrations/coauthor-ibijoke-answering.png'
-    : '/images/books/illustrations/ch1-dr-adefolami-answering.png?v=2';
+    ? '/images/books/illustrations/coauthor-ibijoke-answering.webp'
+    : '/images/books/illustrations/ch1-dr-adefolami-answering.webp';
   const coAuthorPortraitAlt = isDrJokeTurn
     ? 'Watercolor portrait of Dr. Joke Sanwo-Olu in ivory and gold Nigerian attire'
     : 'Watercolor portrait of Dr. Adefolami Agunbiade in a charcoal suit and crimson tie';
@@ -4176,8 +4191,9 @@ function ChapterLedgerRow({
                     alt={`Watercolor illustration of parents reflecting on Chapter ${chapter.number}`}
                     sx={{
                       width: '100%',
-                      maxWidth: { xs: 290, sm: 320, md: 330 },
-                      height: 'auto',
+                      maxWidth: { xs: 215, sm: 320, md: 330 },
+                      aspectRatio: '4 / 3',
+                      objectFit: 'contain',
                       display: 'block',
                       mx: { xs: 'auto', sm: 0 },
                     }}
@@ -4276,8 +4292,9 @@ function ChapterLedgerRow({
                     src={coAuthorPortraitSrc}
                     alt={coAuthorPortraitAlt}
                     sx={{
-                      width: { xs: 140, sm: 156, md: 170 },
-                      height: 'auto',
+                      width: { xs: 112, sm: 156, md: 170 },
+                      aspectRatio: '3 / 4',
+                      objectFit: 'contain',
                       display: 'block',
                       flexShrink: 0,
                     }}
@@ -5158,7 +5175,7 @@ function ChapterStoryStack({
         </Box>
       )}
 
-      {/* Responsive glassy square card grid — all people visible at a glance */}
+      {/* Responsive glassy card grid — 4/5 portrait on phones so full 2-line names never clip, 1/1 square on sm+ */}
       <Box
         sx={{
           display: 'grid',
@@ -5167,7 +5184,7 @@ function ChapterStoryStack({
             sm: 'repeat(2, minmax(0, 1fr))',
             md: 'repeat(4, minmax(0, 1fr))',
           },
-          gap: { xs: 1.5, sm: 2 },
+          gap: { xs: 1.25, sm: 2 },
           pt: 0.5,
         }}
       >
@@ -5178,7 +5195,7 @@ function ChapterStoryStack({
             <Box
               sx={{
                 position: 'relative',
-                aspectRatio: '1 / 1',
+                aspectRatio: { xs: '4 / 5', sm: '1 / 1' },
                 borderRadius: '20px',
                 overflow: 'hidden',
                 bgcolor: accentColor,
@@ -5251,7 +5268,7 @@ function ChapterStoryStack({
                 }}
               />
 
-              {/* Worker edit icon button (hidden from public readers) */}
+              {/* Worker edit icon button (hidden from public readers; left-aligned on xs so top-right arrow never collides) */}
               {canEditCharacters && card.draft && (
                 <Box
                   component="button"
@@ -5264,28 +5281,55 @@ function ChapterStoryStack({
                   }}
                   sx={{
                     position: 'absolute',
-                    top: 10,
-                    right: 10,
+                    top: { xs: 8, sm: 10 },
+                    left: { xs: 8, sm: 'auto' },
+                    right: { xs: 'auto', sm: 10 },
                     zIndex: 3,
                     width: 28,
                     height: 28,
                     borderRadius: '999px',
                     border: '1px solid rgba(255, 255, 255, 0.4)',
-                    bgcolor: 'rgba(15, 23, 42, 0.48)',
+                    bgcolor: 'rgba(15, 23, 42, 0.72)',
                     color: '#FFFFFF',
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     cursor: 'pointer',
-                    backdropFilter: 'blur(8px)',
-                    '&:hover': { bgcolor: 'rgba(15, 23, 42, 0.85)' },
+                    '&:hover': { bgcolor: 'rgba(15, 23, 42, 0.92)' },
                   }}
                 >
                   <Pencil size={12} />
                 </Box>
               )}
 
-              {/* Frosted glass bottom strip: Name + Twitter verified badge on left, round light ArrowRight at bottom right */}
+              {/* Mobile top-right compact arrow so 100% of bottom strip belongs to full name + badge on phones */}
+              {href && (
+                <Box
+                  className="story-card-arrow"
+                  component="span"
+                  aria-hidden="true"
+                  sx={{
+                    display: { xs: 'inline-flex', sm: 'none' },
+                    position: 'absolute',
+                    top: 8,
+                    right: 8,
+                    zIndex: 3,
+                    width: 22,
+                    height: 22,
+                    borderRadius: '999px',
+                    bgcolor: 'rgba(255, 255, 255, 0.92)',
+                    color: SLATE_INK,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    boxShadow: '0 4px 12px rgba(0, 0, 0, 0.24)',
+                    transition: 'transform 0.22s ease, background-color 0.22s ease',
+                  }}
+                >
+                  <ArrowRight size={12} />
+                </Box>
+              )}
+
+              {/* Layered dark-glass bottom strip (zero nested backdropFilter) */}
               <Box
                 sx={{
                   position: 'absolute',
@@ -5293,29 +5337,32 @@ function ChapterStoryStack({
                   right: 0,
                   bottom: 0,
                   zIndex: 2,
-                  px: { xs: 1.25, sm: 1.5 },
-                  py: { xs: 1, sm: 1.15 },
-                  bgcolor: 'rgba(15, 23, 42, 0.3)',
-                  backdropFilter: 'blur(12px) saturate(150%)',
-                  WebkitBackdropFilter: 'blur(12px) saturate(150%)',
-                  borderTop: '1px solid rgba(255, 255, 255, 0.26)',
+                  px: { xs: 1.15, sm: 1.5 },
+                  py: { xs: 0.9, sm: 1.15 },
+                  background:
+                    'linear-gradient(180deg, rgba(15, 23, 42, 0.54) 0%, rgba(15, 23, 42, 0.86) 100%)',
+                  borderTop: '1px solid rgba(255, 255, 255, 0.28)',
+                  boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.22)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  gap: 0.85,
+                  gap: { xs: 0.5, sm: 0.85 },
                 }}
               >
-                <Stack direction="row" spacing={0.55} sx={{ alignItems: 'center', minWidth: 0 }}>
+                <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', minWidth: 0, flex: 1 }}>
                   <Typography
                     sx={{
                       fontFamily: SERIF_FONT,
                       fontStyle: card.isPlaceholder ? 'italic' : 'normal',
-                      fontSize: { xs: '0.92rem', sm: '0.98rem' },
+                      fontSize: { xs: '0.84rem', sm: '0.98rem' },
                       fontWeight: card.isPlaceholder ? 500 : 600,
                       color: card.isPlaceholder ? 'rgba(255, 255, 255, 0.88)' : '#FFFFFF',
-                      lineHeight: 1.15,
+                      lineHeight: { xs: 1.2, sm: 1.15 },
                       textShadow: '0 1px 8px rgba(0, 0, 0, 0.42)',
-                      whiteSpace: 'nowrap',
+                      display: { xs: '-webkit-box', sm: 'block' },
+                      WebkitLineClamp: { xs: 2, sm: 'unset' },
+                      WebkitBoxOrient: 'vertical',
+                      whiteSpace: { xs: 'normal', sm: 'nowrap' },
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
                     }}
@@ -5332,12 +5379,12 @@ function ChapterStoryStack({
                     component="span"
                     aria-hidden="true"
                     sx={{
+                      display: { xs: 'none', sm: 'inline-flex' },
                       width: 26,
                       height: 26,
                       borderRadius: '999px',
                       bgcolor: 'rgba(255, 255, 255, 0.9)',
                       color: SLATE_INK,
-                      display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       flexShrink: 0,

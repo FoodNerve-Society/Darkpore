@@ -56,7 +56,7 @@ const FLAGSHIP_MEMBERS: SeedCampaignMemberSpec[] = [
     role: 'Co-Author',
     scope: 'Co-Author & Lagos State boy-child advocacy guidance',
     startedAt: '2026-10-30T00:00:00.000Z',
-    fallbackAvatarUrl: '/images/books/illustrations/coauthor-ibijoke-answering.png',
+    fallbackAvatarUrl: '/images/books/illustrations/coauthor-ibijoke-answering.webp',
     displayOrder: 0,
   },
   {
@@ -66,7 +66,7 @@ const FLAGSHIP_MEMBERS: SeedCampaignMemberSpec[] = [
     scope: 'Book architecture, investigative interviews & synthesis',
     startedAt: '2026-02-28T00:00:00.000Z',
     invitedEmail: 'adefolami@darkpore.com',
-    fallbackAvatarUrl: '/images/books/illustrations/ch1-dr-adefolami-answering.png?v=2',
+    fallbackAvatarUrl: '/images/books/illustrations/ch1-dr-adefolami-answering.webp',
     displayOrder: 1,
   },
   {
@@ -553,7 +553,7 @@ async function main() {
           'Why some boys thrive while others stall — and what parents, schools, and communities can realistically do.',
         description:
           'An evidence-based, 13-chapter FoodNerve flagship book investigating how boys and young men grow, stumble, recover, and build strong lives across Nigeria and the world. Every chapter puts a common belief on trial through 10 disciplined research components before turning into copies, campus sponsorships, masterclasses, and field guides.',
-        imageUrl: '/images/books/these-sons-shall-rise-fl1c.png',
+        imageUrl: '/images/books/these-sons-shall-rise-fl1c.webp',
         goalAmount: 0,
         raisedAmount: 0,
         deadline: new Date('2026-12-31T23:59:59.000Z'),

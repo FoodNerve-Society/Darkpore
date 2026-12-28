@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 
-export const FLAGSHIP_BOOK_COVER_URL = '/images/books/these-sons-shall-rise-fl1c.png';
+export const FLAGSHIP_BOOK_COVER_URL = '/images/books/these-sons-shall-rise-fl1c.webp';
 
 export interface BookTypewriterSlide {
   main: string;

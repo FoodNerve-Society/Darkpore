@@ -76,13 +76,12 @@ function PremiumAutocomplete<
                             }
                         }
                     }}
-                    // @ts-expect-error InputProps typing conflict with Autocomplete in newer MUI
-                    InputProps={{
-                        ...(params as any).InputProps,
-                        disableUnderline: true,
-                        sx: {
-                            ...(params as any).InputProps?.sx,
-                        }
+                    slotProps={{
+                        ...params.slotProps,
+                        input: {
+                            ...params.slotProps.input,
+                            disableUnderline: true,
+                        },
                     }}
                 />
             )}
