@@ -39,11 +39,6 @@ const pulseAnimation = keyframes`
   100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0); }
 `;
 
-const bookCursorBlink = keyframes`
-  0%, 49% { opacity: 1; }
-  50%, 100% { opacity: 0; }
-`;
-
 function CompactProtrudingBookCard({
   item,
   onNavigate,
@@ -65,7 +60,7 @@ function CompactProtrudingBookCard({
     launchDate: bookItem.launchDate ?? null,
   });
 
-  const { slideIndex, activeSlide, visibleMainText } = useBookTypewriter(slides, isHovered);
+  const { slideIndex, activeSlide } = useBookTypewriter(slides, isHovered);
 
   return (
     <Box
@@ -223,18 +218,20 @@ function CompactProtrudingBookCard({
           />
 
           <Box sx={{ position: 'relative', zIndex: 3 }}>
-            <Typography
-              sx={{
-                fontSize: '0.46rem',
-                fontWeight: 700,
-                letterSpacing: '0.12em',
-                textTransform: 'uppercase',
-                color: theme.accentSoft,
-                mb: 0.35,
-              }}
-            >
-              FoodNerve Press
-            </Typography>
+            {!bookCoverUrl && (
+              <Typography
+                sx={{
+                  fontSize: '0.46rem',
+                  fontWeight: 700,
+                  letterSpacing: '0.12em',
+                  textTransform: 'uppercase',
+                  color: theme.accentSoft,
+                  mb: 0.35,
+                }}
+              >
+                FoodNerve Press
+              </Typography>
+            )}
             <Typography
               sx={{
                 fontFamily: 'var(--font-source-serif), Georgia, serif',
@@ -322,33 +319,30 @@ function CompactProtrudingBookCard({
                 </Typography>
               </Box>
             )}
-            <Typography
-              sx={{
-                fontFamily: 'var(--font-source-serif), Georgia, serif',
-                fontWeight: 500,
-                color: theme.ink,
-                fontSize: { xs: '0.92rem', md: '1.02rem' },
-                lineHeight: 1.24,
-                letterSpacing: '-0.015em',
-                minHeight: { xs: '3.45rem', md: '3.8rem' },
-                mb: 0.6,
-              }}
-            >
-              {visibleMainText}
-              <Box
-                component="span"
-                aria-hidden="true"
-                sx={{
-                  display: 'inline-block',
-                  width: '1.5px',
-                  height: '0.9em',
-                  bgcolor: theme.accent,
-                  ml: '2px',
-                  verticalAlign: '-0.08em',
-                  animation: `${bookCursorBlink} 1s step-end infinite`,
-                }}
-              />
-            </Typography>
+            <Box sx={{ minHeight: { xs: '3.45rem', md: '3.8rem' }, mb: 0.6 }}>
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.div
+                  key={`eco-m-${item.id}-${slideIndex}`}
+                  initial={{ opacity: 0, y: 5 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+                >
+                  <Typography
+                    sx={{
+                      fontFamily: 'var(--font-source-serif), Georgia, serif',
+                      fontWeight: 500,
+                      color: theme.ink,
+                      fontSize: { xs: '0.92rem', md: '1.02rem' },
+                      lineHeight: 1.24,
+                      letterSpacing: '-0.015em',
+                    }}
+                  >
+                    {activeSlide.main}
+                  </Typography>
+                </motion.div>
+              </AnimatePresence>
+            </Box>
 
             <Box sx={{ minHeight: '2.1rem' }}>
               <AnimatePresence mode="wait">

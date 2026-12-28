@@ -36,11 +36,6 @@ const shimmerBar = keyframes`
   100% { transform: translateX(300%); }
 `;
 
-const heroBookCursorBlink = keyframes`
-  0%, 49% { opacity: 1; }
-  50%, 100% { opacity: 0; }
-`;
-
 function HeroProtrudingBookCard({
   href,
   slug,
@@ -73,7 +68,7 @@ function HeroProtrudingBookCard({
     status: status || 'active_deployment',
     launchDate: launchDate ?? null,
   });
-  const { slideIndex, activeSlide, visibleMainText } = useBookTypewriter(
+  const { slideIndex, activeSlide } = useBookTypewriter(
     slides,
     isPaused
   );
@@ -227,19 +222,21 @@ function HeroProtrudingBookCard({
           />
 
           <Box sx={{ position: 'relative', zIndex: 3 }}>
-            <Typography
-              sx={{
-                fontFamily: 'var(--font-ysabeau-infant)',
-                fontSize: '0.6rem',
-                fontWeight: 700,
-                letterSpacing: '0.12em',
-                textTransform: 'uppercase',
-                color: theme.accentSoft,
-                mb: 0.5,
-              }}
-            >
-              FoodNerve Press
-            </Typography>
+            {!resolvedCoverUrl && (
+              <Typography
+                sx={{
+                  fontFamily: 'var(--font-ysabeau-infant)',
+                  fontSize: '0.6rem',
+                  fontWeight: 700,
+                  letterSpacing: '0.12em',
+                  textTransform: 'uppercase',
+                  color: theme.accentSoft,
+                  mb: 0.5,
+                }}
+              >
+                FoodNerve Press
+              </Typography>
+            )}
             <Typography
               sx={{
                 fontFamily: 'var(--font-source-serif), Georgia, serif',
@@ -289,43 +286,40 @@ function HeroProtrudingBookCard({
           }}
         >
           <Box>
-            <Typography
-              component="h3"
-              sx={{
-                fontFamily: 'var(--font-source-serif), Georgia, serif',
-                fontWeight: 500,
-                fontSize: { xs: '1.22rem', md: '1.42rem' },
-                lineHeight: 1.24,
-                letterSpacing: '-0.02em',
-                color: theme.ink,
-                minHeight: { xs: '4rem', md: '3.6rem' },
-                mb: 0.85,
-              }}
-            >
-              {visibleMainText}
-              <Box
-                component="span"
-                aria-hidden="true"
-                sx={{
-                  display: 'inline-block',
-                  width: '2px',
-                  height: '0.9em',
-                  bgcolor: theme.accent,
-                  ml: '3px',
-                  verticalAlign: '-0.08em',
-                  animation: `${heroBookCursorBlink} 1s step-end infinite`,
-                }}
-              />
-            </Typography>
+            <Box sx={{ minHeight: { xs: '4rem', md: '3.6rem' }, mb: 0.85 }}>
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.div
+                  key={`hero-m-${slideIndex}`}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -5 }}
+                  transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+                >
+                  <Typography
+                    component="h3"
+                    sx={{
+                      fontFamily: 'var(--font-source-serif), Georgia, serif',
+                      fontWeight: 500,
+                      fontSize: { xs: '1.22rem', md: '1.42rem' },
+                      lineHeight: 1.24,
+                      letterSpacing: '-0.02em',
+                      color: theme.ink,
+                    }}
+                  >
+                    {activeSlide.main}
+                  </Typography>
+                </motion.div>
+              </AnimatePresence>
+            </Box>
 
             <Box sx={{ minHeight: '1.6rem' }}>
-              <AnimatePresence mode="wait">
+              <AnimatePresence mode="wait" initial={false}>
                 <motion.div
                   key={`hero-q-${slideIndex}`}
-                  initial={{ opacity: 0, y: 4 }}
+                  initial={{ opacity: 0, y: 5 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -3 }}
-                  transition={{ duration: 0.25 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
                 >
                   <Typography
                     sx={{

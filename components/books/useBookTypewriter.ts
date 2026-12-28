@@ -153,7 +153,7 @@ const BOOK_CATALOG_PRESETS: Record<
 > = {
   'these-sons-shall-rise': {
     coverUrl: FLAGSHIP_BOOK_COVER_URL,
-    coverObjectPosition: 'center 42%',
+    coverObjectPosition: 'center 14%',
     theme: BOOK_THEMES.twilightSunrise,
     slides: FLAGSHIP_BOOK_SLIDES,
   },
@@ -247,8 +247,8 @@ export function resolveBookPresentation(
   };
 }
 
-const HOLD_DURATION_MS = 3300;
-const HOLD_TICK_MS = 80;
+const SLIDE_DURATION_MS = 4800;
+const PROGRESS_TICK_MS = 100;
 
 export function useBookTypewriter(
   slides: BookTypewriterSlide[],
@@ -256,91 +256,55 @@ export function useBookTypewriter(
   initialDelayMs = 0
 ) {
   const [slideIndex, setSlideIndex] = useState(0);
-  const [typedChars, setTypedChars] = useState(0);
-  const [holdElapsedMs, setHoldElapsedMs] = useState(0);
-  const [phase, setPhase] = useState<'waiting' | 'typing' | 'holding' | 'erasing'>(
-    initialDelayMs > 0 ? 'waiting' : 'typing'
-  );
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const [started, setStarted] = useState(initialDelayMs <= 0);
 
   const safeSlides = slides.length > 0 ? slides : FLAGSHIP_BOOK_SLIDES;
   const activeSlide = safeSlides[slideIndex % safeSlides.length];
-  const fullText = activeSlide.main;
 
   useEffect(() => {
+    if (started) return;
+    const id = window.setTimeout(() => setStarted(true), initialDelayMs);
+    return () => window.clearTimeout(id);
+  }, [started, initialDelayMs]);
+
+  useEffect(() => {
+    if (!started || safeSlides.length <= 1 || isPaused) return;
     if (
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
     ) {
-      const id = window.setTimeout(() => {
-        setTypedChars(fullText.length);
-        setHoldElapsedMs(HOLD_DURATION_MS);
-      }, 0);
-      return () => window.clearTimeout(id);
+      return;
     }
 
-    if (isPaused && phase === 'holding') return;
-
-    let timer: number;
-
-    if (phase === 'waiting') {
-      timer = window.setTimeout(() => setPhase('typing'), initialDelayMs);
-    } else if (phase === 'typing') {
-      if (typedChars < fullText.length) {
-        timer = window.setTimeout(() => setTypedChars((c) => c + 1), 32);
+    const timer = window.setTimeout(() => {
+      if (elapsedMs + PROGRESS_TICK_MS >= SLIDE_DURATION_MS) {
+        setSlideIndex((idx) => (idx + 1) % safeSlides.length);
+        setElapsedMs(0);
       } else {
-        timer = window.setTimeout(() => {
-          setHoldElapsedMs(0);
-          setPhase('holding');
-        }, 0);
+        setElapsedMs((ms) => ms + PROGRESS_TICK_MS);
       }
-    } else if (phase === 'holding') {
-      if (safeSlides.length <= 1) return;
-      if (holdElapsedMs < HOLD_DURATION_MS) {
-        timer = window.setTimeout(
-          () => setHoldElapsedMs((ms) => Math.min(HOLD_DURATION_MS, ms + HOLD_TICK_MS)),
-          HOLD_TICK_MS
-        );
-      } else {
-        timer = window.setTimeout(() => setPhase('erasing'), 0);
-      }
-    } else {
-      if (typedChars > 0) {
-        timer = window.setTimeout(() => setTypedChars((c) => Math.max(0, c - 2)), 14);
-      } else {
-        timer = window.setTimeout(() => {
-          setSlideIndex((idx) => (idx + 1) % safeSlides.length);
-          setHoldElapsedMs(0);
-          setPhase('typing');
-        }, 160);
-      }
-    }
+    }, PROGRESS_TICK_MS);
 
     return () => window.clearTimeout(timer);
-  }, [phase, typedChars, holdElapsedMs, fullText, safeSlides.length, isPaused, initialDelayMs]);
+  }, [started, elapsedMs, safeSlides.length, isPaused]);
 
   const slideProgress =
-    phase === 'waiting'
-      ? 0
-      : phase === 'typing'
-        ? 0.35 * (typedChars / Math.max(1, fullText.length))
-        : phase === 'holding'
-          ? 0.35 + 0.65 * (holdElapsedMs / HOLD_DURATION_MS)
-          : 1;
+    safeSlides.length <= 1 ? 1 : Math.min(1, elapsedMs / SLIDE_DURATION_MS);
 
   const selectSlide = (nextIndex: number) => {
     if (safeSlides.length === 0) return;
     const bounded = ((nextIndex % safeSlides.length) + safeSlides.length) % safeSlides.length;
     setSlideIndex(bounded);
-    setTypedChars(0);
-    setHoldElapsedMs(0);
-    setPhase('typing');
+    setElapsedMs(0);
+    setStarted(true);
   };
 
   return {
     slideIndex: slideIndex % safeSlides.length,
     totalSlides: safeSlides.length,
     activeSlide,
-    visibleMainText: fullText.slice(0, typedChars),
+    visibleMainText: activeSlide.main,
     slideProgress,
     selectSlide,
   };

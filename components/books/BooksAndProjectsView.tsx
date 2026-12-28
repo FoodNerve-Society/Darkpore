@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Box, Button, Container, Grid, Stack, Typography, keyframes } from '@mui/material';
+import { Box, Button, Container, Grid, Stack, Typography } from '@mui/material';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowRight, ChevronDown } from 'lucide-react';
 import { plusJakartaSans } from '@/theme/fonts';
@@ -38,11 +38,6 @@ import { getBookReleaseStage } from './bookStageHelpers';
 
 const SERIF_FONT = 'var(--font-source-serif), Georgia, serif';
 const SANS_FONT = plusJakartaSans.style.fontFamily;
-
-const cursorBlink = keyframes`
-  0%, 49% { opacity: 1; }
-  50%, 100% { opacity: 0; }
-`;
 
 type FilterTabKey = 'all' | BookOrProjectTier;
 
@@ -225,34 +220,24 @@ function BookMonographCover({
             justifyContent: 'space-between',
             alignItems: 'center',
             textAlign: 'center',
-            p: compact ? 2.25 : { xs: 2.5, sm: 3 },
-            pl: compact ? 3 : { xs: 3.25, sm: 3.75 },
+            pt: compact ? 1.5 : { xs: 1.75, sm: 2.25 },
+            pb: compact ? 2 : { xs: 2.25, sm: 2.75 },
+            px: compact ? 2 : { xs: 2.25, sm: 2.75 },
+            pl: compact ? 2.75 : { xs: 3, sm: 3.5 },
           }}
         >
           <Box sx={{ width: '100%' }}>
             <Typography
               sx={{
-                fontFamily: SANS_FONT,
-                fontSize: compact ? '0.58rem' : '0.62rem',
-                fontWeight: 700,
-                letterSpacing: '0.18em',
-                textTransform: 'uppercase',
-                color: resolvedTheme.accentSoft,
-                mb: 0.7,
-              }}
-            >
-              FoodNerve Press
-            </Typography>
-            <Typography
-              sx={{
                 fontFamily: SERIF_FONT,
-                fontSize: compact ? '1.35rem' : { xs: '1.78rem', sm: '2.05rem' },
+                fontSize: compact ? '1.26rem' : { xs: '1.65rem', sm: '1.92rem' },
                 fontWeight: 600,
-                lineHeight: 1.04,
+                lineHeight: 1.03,
                 letterSpacing: '-0.02em',
                 color: resolvedTheme.ink,
                 mx: 'auto',
-                maxWidth: '12ch',
+                maxWidth: '11ch',
+                textShadow: '0 2px 12px rgba(0, 0, 0, 0.42)',
               }}
             >
               {item.title}
@@ -465,7 +450,7 @@ function ProtrudingFlagshipBookCard({
   const [isPaused, setIsPaused] = useState(false);
   const isPlanning = String(item.status) === 'planning';
   // Gently stagger typewriter start across stacked books so they breathe naturally instead of ticking in lockstep
-  const { slideIndex, activeSlide, visibleMainText } = useBookTypewriter(
+  const { slideIndex, activeSlide } = useBookTypewriter(
     slides,
     isPaused,
     index * 450
@@ -622,44 +607,41 @@ function ProtrudingFlagshipBookCard({
                 </Typography>
               </Box>
             )}
-            <Typography
-              component="h2"
-              aria-live="polite"
-              sx={{
-                fontFamily: SERIF_FONT,
-                fontSize: { xs: '1.42rem', sm: '1.68rem', md: '1.82rem' },
-                fontWeight: 500,
-                lineHeight: 1.24,
-                letterSpacing: '-0.02em',
-                color: theme.ink,
-                minHeight: { xs: '4.4rem', sm: '4.2rem', md: '4.6rem' },
-                mb: 1.15,
-              }}
-            >
-              {visibleMainText}
-              <Box
-                component="span"
-                aria-hidden="true"
-                sx={{
-                  display: 'inline-block',
-                  width: '2px',
-                  height: '0.92em',
-                  bgcolor: theme.accent,
-                  ml: '3px',
-                  verticalAlign: '-0.08em',
-                  animation: `${cursorBlink} 1s step-end infinite`,
-                }}
-              />
-            </Typography>
+            <Box sx={{ minHeight: { xs: '4.4rem', sm: '4.2rem', md: '4.6rem' }, mb: 1.15 }}>
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.div
+                  key={`m-${item.id}-${slideIndex}`}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -5 }}
+                  transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+                >
+                  <Typography
+                    component="h2"
+                    aria-live="polite"
+                    sx={{
+                      fontFamily: SERIF_FONT,
+                      fontSize: { xs: '1.42rem', sm: '1.68rem', md: '1.82rem' },
+                      fontWeight: 500,
+                      lineHeight: 1.24,
+                      letterSpacing: '-0.02em',
+                      color: theme.ink,
+                    }}
+                  >
+                    {activeSlide.main}
+                  </Typography>
+                </motion.div>
+              </AnimatePresence>
+            </Box>
 
             <Box sx={{ minHeight: { xs: '2.8rem', sm: '1.75rem' } }}>
-              <AnimatePresence mode="wait">
+              <AnimatePresence mode="wait" initial={false}>
                 <motion.div
                   key={`q-${item.id}-${slideIndex}`}
                   initial={{ opacity: 0, y: 5 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -4 }}
-                  transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                  transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
                 >
                   <Typography
                     sx={{

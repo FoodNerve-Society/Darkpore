@@ -155,15 +155,6 @@ const pulseSoft = keyframes`
   }
 `;
 
-const cursorBlink = keyframes`
-  0%, 49% {
-    opacity: 1;
-  }
-  50%, 100% {
-    opacity: 0;
-  }
-`;
-
 const sonarPing = keyframes`
   0% {
     transform: scale(0.9);
@@ -188,7 +179,7 @@ const HERO_ARCH_MASK_URI =
   "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cpath fill='black' d='M 0 0 L 100 0 L 100 100 Q 50 81 0 100 Z'/%3E%3C/svg%3E\")";
 
 const HERO_ARCH_MASK_MOBILE_URI =
-  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cpath fill='black' d='M 0 0 L 100 0 L 100 100 Q 50 93 0 100 Z'/%3E%3C/svg%3E\")";
+  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cpath fill='black' d='M 0 0 L 100 0 L 100 100 Q 50 97.5 0 100 Z'/%3E%3C/svg%3E\")";
 
 interface ContributionTypeMeta {
   shortLabel: string;
@@ -535,7 +526,7 @@ function AuthorsHeroSticker({
         cursor: 'pointer',
         textAlign: 'left',
         fontFamily: SANS_FONT,
-        transform: { xs: 'rotate(1deg)', sm: 'rotate(2deg)' },
+        transform: { xs: 'none', sm: 'rotate(2deg)' },
         transformOrigin: 'center center',
         boxShadow:
           '0 14px 28px -8px rgba(15, 10, 6, 0.44), 0 4px 10px -2px rgba(15, 10, 6, 0.26), inset 0 0 14px rgba(107, 65, 24, 0.22), inset 0 1px 0 rgba(255, 250, 238, 0.65)',
@@ -792,34 +783,24 @@ function DetailBookCover({
             justifyContent: 'space-between',
             alignItems: 'center',
             textAlign: 'center',
-            p: { xs: 2, sm: 3.25 },
-            pl: { xs: 2.75, sm: 4 },
+            pt: { xs: 1.5, sm: 2.25 },
+            pb: { xs: 3.1, sm: 2.6 },
+            px: { xs: 1.75, sm: 2.75 },
+            pl: { xs: 2.6, sm: 3.6 },
           }}
         >
           <Box sx={{ width: '100%' }}>
             <Typography
               sx={{
-                fontFamily: SANS_FONT,
-                fontSize: { xs: '0.52rem', sm: '0.62rem' },
-                fontWeight: 700,
-                letterSpacing: '0.18em',
-                textTransform: 'uppercase',
-                color: theme.accentSoft,
-                mb: 0.75,
-              }}
-            >
-              FoodNerve Press
-            </Typography>
-            <Typography
-              sx={{
                 fontFamily: SERIF_FONT,
-                fontSize: { xs: '1.35rem', sm: '1.85rem', md: '2.1rem' },
+                fontSize: { xs: '1.26rem', sm: '1.78rem', md: '1.98rem' },
                 fontWeight: 600,
-                lineHeight: 1.04,
+                lineHeight: 1.03,
                 letterSpacing: '-0.02em',
                 color: theme.ink,
                 mx: 'auto',
-                maxWidth: '12ch',
+                maxWidth: '11ch',
+                textShadow: '0 2px 12px rgba(0, 0, 0, 0.42)',
               }}
             >
               {item.title}
@@ -944,7 +925,7 @@ function HeroTypewriterBlock({
   theme: BookCardTheme;
 }) {
   const [isPaused, setIsPaused] = useState(false);
-  const { slideIndex, totalSlides, activeSlide, visibleMainText, slideProgress, selectSlide } =
+  const { slideIndex, totalSlides, activeSlide, slideProgress, selectSlide } =
     useBookTypewriter(slides, isPaused);
 
   return (
@@ -954,44 +935,62 @@ function HeroTypewriterBlock({
       onFocus={() => setIsPaused(true)}
       onBlur={() => setIsPaused(false)}
     >
-      <Typography
-        component="p"
-        aria-live="off"
-        sx={{
-          fontFamily: SERIF_FONT,
-          fontSize: { xs: '1.68rem', sm: '2.5rem', md: '3.15rem' },
-          fontWeight: 500,
-          lineHeight: 1.1,
-          letterSpacing: '-0.025em',
-          color: theme.ink,
-          maxWidth: '21ch',
-          minHeight: { xs: '5.4rem', sm: '6.8rem', md: '7.6rem' },
-          mb: 1.75,
-        }}
-      >
-        {visibleMainText}
-        <Box
-          component="span"
-          aria-hidden="true"
-          sx={{
-            display: 'inline-block',
-            width: '2.5px',
-            height: '0.84em',
-            ml: '4px',
-            verticalAlign: '-0.06em',
-            bgcolor: theme.accent,
-            borderRadius: '1px',
-            animation: `${cursorBlink} 1s steps(1, end) infinite`,
-            '@media (prefers-reduced-motion: reduce)': {
-              display: 'none',
-            },
-          }}
-        />
-      </Typography>
+      <Box sx={{ minHeight: { xs: '4.15rem', sm: '6.8rem', md: '7.6rem' }, mb: { xs: 1.25, md: 1.5 } }}>
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={`hero-main-${slideIndex}`}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <Typography
+              component="p"
+              aria-live="off"
+              sx={{
+                fontFamily: SERIF_FONT,
+                fontSize: { xs: '1.72rem', sm: '2.5rem', md: '3.15rem' },
+                fontWeight: 500,
+                lineHeight: 1.12,
+                letterSpacing: '-0.025em',
+                color: theme.ink,
+                maxWidth: '21ch',
+              }}
+            >
+              {activeSlide.main}
+            </Typography>
+          </motion.div>
+        </AnimatePresence>
+      </Box>
 
-      {/* Compact typewriter progress rail & count */}
+      <Box sx={{ minHeight: { xs: '2.85rem', md: '2.1rem' }, mb: { xs: 1.5, md: 1.75 } }}>
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={`hero-question-${slideIndex}`}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -5 }}
+            transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <Typography
+              sx={{
+                fontFamily: SANS_FONT,
+                fontSize: { xs: '0.98rem', md: '1.14rem' },
+                fontWeight: 500,
+                lineHeight: 1.48,
+                color: theme.accentSoft,
+                maxWidth: '42ch',
+              }}
+            >
+              {activeSlide.question}
+            </Typography>
+          </motion.div>
+        </AnimatePresence>
+      </Box>
+
+      {/* Compact typewriter progress rail & count sits under the subtext */}
       {totalSlides > 1 && (
-        <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', mb: 1.75 }}>
+        <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', mb: { xs: 2.5, md: 2.25 } }}>
           <Stack
             direction="row"
             spacing={0.7}
@@ -1066,31 +1065,6 @@ function HeroTypewriterBlock({
           </Typography>
         </Stack>
       )}
-
-      <Box sx={{ minHeight: { xs: '3rem', md: '2.1rem' }, mb: 2.25 }}>
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div
-            key={`hero-question-${slideIndex}`}
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -5 }}
-            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-          >
-            <Typography
-              sx={{
-                fontFamily: SANS_FONT,
-                fontSize: { xs: '1.02rem', md: '1.14rem' },
-                fontWeight: 500,
-                lineHeight: 1.45,
-                color: theme.accentSoft,
-                maxWidth: '42ch',
-              }}
-            >
-              {activeSlide.question}
-            </Typography>
-          </motion.div>
-        </AnimatePresence>
-      </Box>
     </Box>
   );
 }
@@ -1583,7 +1557,7 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
           position: 'relative',
           color: theme.ink,
           pt: { xs: 14, sm: 14.5, md: 15.5 },
-          pb: { xs: 12, sm: 12, md: 10.5 },
+          pb: { xs: 9.5, sm: 10, md: 10.5 },
           overflowX: 'clip',
           overflowY: 'visible',
         }}
@@ -1625,8 +1599,8 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
               justifyContent: 'space-between',
               alignItems: 'center',
               flexWrap: 'wrap',
-              gap: { xs: 1, sm: 1.5 },
-              mb: { xs: 2.25, md: 4.5 },
+              gap: { xs: 1.25, sm: 1.5 },
+              mb: { xs: 3.5, md: 4.5 },
             }}
           >
             <Link
@@ -1659,7 +1633,7 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
 
           <Grid
             container
-            spacing={{ xs: 3.25, md: 7 }}
+            spacing={{ xs: 5.5, md: 7 }}
             sx={{
               alignItems: { xs: 'center', md: 'flex-end' },
               flexDirection: { xs: 'column', md: 'row' },
@@ -1707,7 +1681,7 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
             </Grid>
 
             {/* RIGHT: Planning premise OR 4-slide typewriter hook + question */}
-            <Grid size={{ xs: 12, md: 7.8 }} sx={{ pb: { xs: 0, md: 2.5 } }}>
+            <Grid size={{ xs: 12, md: 7.8 }} sx={{ pt: { xs: 1.5, md: 0 }, pb: { xs: 0, md: 2.5 } }}>
               {isPlanning ? (
                 <Box>
                   <Typography
@@ -1790,16 +1764,16 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
 
                   <Stack
                     direction="row"
-                    spacing={{ xs: 2, sm: 3 }}
+                    spacing={{ xs: 1.5, sm: 3 }}
                     useFlexGap
                     sx={{
                       flexWrap: 'wrap',
                       alignItems: 'center',
-                      pt: 1.75,
-                      mb: 3.5,
+                      pt: { xs: 2, md: 1.75 },
+                      mb: { xs: 3.25, md: 3.5 },
                       borderTop: '1px solid rgba(255, 245, 232, 0.14)',
                       color: 'rgba(253, 248, 244, 0.74)',
-                      fontSize: '0.86rem',
+                      fontSize: { xs: '0.8rem', sm: '0.86rem' },
                       fontVariantNumeric: 'tabular-nums',
                     }}
                   >
@@ -1815,7 +1789,15 @@ export default function BookOrProjectDetailView({ item }: BookOrProjectDetailVie
                         <Box component="span" sx={{ fontWeight: 700, color: theme.ink }}>
                           {liveRollup.mappedCount}/{liveRollup.totalSlots}
                         </Box>{' '}
-                        stories mapped{rollupCaption ? ` · ${rollupCaption}` : ''}
+                        stories mapped
+                        {rollupCaption && (
+                          <Box
+                            component="span"
+                            sx={{ display: { xs: 'none', sm: 'inline' } }}
+                          >
+                            {` · ${rollupCaption}`}
+                          </Box>
+                        )}
                       </Box>
                     ) : mappedStoriesCount !== null ? (
                       <Box>
